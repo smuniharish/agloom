@@ -13,7 +13,7 @@ import psycopg
 from agentbarrier.runtime import PostgresRuntimeStore, RuntimeStore
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
-from mcp_capability_router import MCPRuntime
+from mcp_capability_router import MCPRuntime, ResiliencePolicy, RuntimeConfig
 from procrastinate import App, PsycopgConnector
 from psycopg.rows import dict_row
 from psycopg_pool import AsyncConnectionPool
@@ -140,7 +140,7 @@ async def open_worker_runtime(
 ) -> AsyncIterator[WorkerRuntime]:
     """Open everything a worker needs to execute and resume runs.
 
-    `servers` maps MCP server IDs to `MCPRuntime.register_mcp` targets; by
+    `servers` maps MCP server IDs to `RegisterServerRequest` targets; by
     default the deployment's stdio servers from `mcp_servers()`. Each server's
     capabilities are discovered when it is registered (`register_servers`).
     """
@@ -184,7 +184,12 @@ async def open_worker_runtime(
         await pool.open()
         stack.push_async_callback(pool.close)
         mcp = await stack.enter_async_context(
-            MCPRuntime(max_concurrency=4, operation_timeout=45.0)
+            MCPRuntime(
+                RuntimeConfig(
+                    max_concurrency=4,
+                    resilience=ResiliencePolicy(operation_timeout=45.0),
+                )
+            )
         )
         await register_servers(mcp, mcp_servers() if servers is None else servers)
         telemetry = process_telemetry("worker")

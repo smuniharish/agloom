@@ -14,12 +14,15 @@ import asyncio
 
 from _support import real_model, verified_text
 from feedback_manager import (
+    CloseFeedbackRequest,
     FeedbackCategory,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackSource,
     FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 
 from agloom import create_agent
@@ -42,25 +45,31 @@ async def main() -> None:
     print("Before feedback:", verified_text(before, ("5 PM", "5:00", "5pm", "17:00")))
 
     correction = await manager.submit(
-        source=FeedbackSource.HUMAN,
-        category=FeedbackCategory.CORRECTION,
-        target=FeedbackTarget(type=FeedbackTargetType.THREAD, id="support-desk-42"),
-        payload={
-            "text": "Today support closes at 7 PM because of the product launch; "
-            "the published schedule is outdated."
-        },
-        idempotency_key="support-hours-launch-day",
+        SubmitFeedbackRequest(
+            source=FeedbackSource.HUMAN,
+            category=FeedbackCategory.CORRECTION,
+            target=FeedbackTarget(type=FeedbackTargetType.THREAD, id="support-desk-42"),
+            payload={
+                "text": "Today support closes at 7 PM because of the product "
+                "launch; the published schedule is outdated."
+            },
+            idempotency_key="support-hours-launch-day",
+        )
     )
 
     after = await agent.ainvoke(question, config)
     print("After feedback: ", verified_text(after, ("7 PM", "7:00", "7pm", "19:00")))
 
-    applied = await manager.get(correction.feedback_id)
+    feedback_id = FeedbackIdRequest(feedback_id=correction.feedback_id)
+    applied = await manager.get(feedback_id)
     assert applied is not None
     assert applied.status == FeedbackStatus.ACKNOWLEDGED, applied.status
-    await manager.mark_handled(correction.feedback_id)
+    await manager.mark_handled(feedback_id)
     resolved = await manager.resolve(
-        correction.feedback_id, resolution={"schedule_updated": True}
+        CloseFeedbackRequest(
+            feedback_id=correction.feedback_id,
+            resolution={"schedule_updated": True},
+        )
     )
     print(f"Feedback lifecycle: acknowledged by the agent -> {resolved.status}")
 

@@ -17,12 +17,14 @@ import asyncio
 from _support import real_model, verified_text
 from feedback_manager import (
     FeedbackCategory,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackQuery,
     FeedbackSource,
     FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 
 from agloom import LoopPolicy, ModelLoopEvaluator, create_agent
@@ -47,10 +49,12 @@ async def main() -> None:
         feedback=manager,
     )
     editor_note = await manager.submit(
-        source=FeedbackSource.HUMAN,
-        category=FeedbackCategory.CORRECTION,
-        target=FeedbackTarget(type=FeedbackTargetType.THREAD, id=THREAD),
-        payload={"text": "Name the release 'Agloom 1.0.1' in the first bullet."},
+        SubmitFeedbackRequest(
+            source=FeedbackSource.HUMAN,
+            category=FeedbackCategory.CORRECTION,
+            target=FeedbackTarget(type=FeedbackTargetType.THREAD, id=THREAD),
+            payload={"text": "Name the release 'Agloom 1.0.1' in the first bullet."},
+        )
     )
 
     result = await agent.ainvoke_loop(
@@ -63,7 +67,7 @@ async def main() -> None:
     recorded = await manager.query(
         FeedbackQuery(source="evaluator", target_type="run", target_id=state.loop_id)
     )
-    note = await manager.get(editor_note.feedback_id)
+    note = await manager.get(FeedbackIdRequest(feedback_id=editor_note.feedback_id))
     assert state.iteration >= 2, "the first draft cannot know the ticket IDs"
     assert recorded, "the evaluator's feedback is recorded per iteration"
     assert note is not None

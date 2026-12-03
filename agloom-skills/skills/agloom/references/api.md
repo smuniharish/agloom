@@ -31,7 +31,7 @@ All arguments are keyword-only. Only `model` is required.
 | `loop_observer`, `loop_evaluator`, `loop_controller` | protocols | Replace the default loop components. |
 | `feedback` | `feedback_manager.FeedbackManager` | Human feedback for loops. Async only. |
 | `refresh` | `refresh_engine.RefreshEngine` | Source refresh for loops. Async only. |
-| `explainability` | `langgraph_xai.XAIRuntime` | Opt-in decision traces. |
+| `explainability` | `agxai.XAIRuntime` | Opt-in evidence, decisions, and explanations. |
 | `observers` | `Observer` or `Callable[[AgentEvent], object]` | Receive runtime events. |
 | `strategy`, `compiler` | `Strategy`, `ArchitectureCompiler` | Extension points for selection and graph compilation. |
 

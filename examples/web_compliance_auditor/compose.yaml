@@ -32,6 +32,9 @@ services:
     build:
       context: ../..
       dockerfile: examples/web_compliance_auditor/backend.Containerfile
+      # TODO: remove once mcp-capability-router 3.0.0 is on PyPI.
+      additional_contexts:
+        mcp-capability-router: ../../../mcp-capabilty-router
     env_file:
       - path: .env
         required: false

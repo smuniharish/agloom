@@ -28,7 +28,7 @@ from backend.policy import ApprovalDesk, load_policy
 from backend.runner import EvidenceRunner, PublicationOutcomeUnknown, RunServices
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
 from langgraph.checkpoint.memory import InMemorySaver
-from mcp_capability_router import MCPRuntime
+from mcp_capability_router import MCPRuntime, ResiliencePolicy, RuntimeConfig
 from procrastinate import App, JobContext, RetryStrategy
 from procrastinate.exceptions import JobAborted
 from procrastinate.job_context import AbortReason
@@ -186,7 +186,11 @@ def job_context(
 
 @pytest.fixture
 async def mcp_runtime() -> AsyncIterator[MCPRuntime]:
-    async with MCPRuntime(max_concurrency=4, operation_timeout=10.0) as runtime:
+    async with MCPRuntime(
+        RuntimeConfig(
+            max_concurrency=4, resilience=ResiliencePolicy(operation_timeout=10.0)
+        )
+    ) as runtime:
         await register_servers(runtime, fake_mcp_servers())
         yield runtime
 

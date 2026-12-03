@@ -1,15 +1,20 @@
-"""Langfuse tracing of runtime events and LangChain model calls."""
+"""Langfuse tracing of runtime events and LangChain model calls.
+
+Needs the `langfuse` extra: `pip install "agloom[langfuse]"`.
+"""
 
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langfuse import Langfuse
-from langfuse.langchain import CallbackHandler
-
+from agloom.errors import ConfigurationError
 from agloom.observability.base import Observer
 from agloom.observability.events import AgentEvent, EventName
+
+if TYPE_CHECKING:
+    from langfuse import Langfuse
+    from langfuse.langchain import CallbackHandler
 
 _ERROR_EVENTS = frozenset({EventName.EXECUTION_FAILED, EventName.ACTION_FAILED})
 _WARNING_EVENTS = frozenset({EventName.TOOL_CALL_DENIED, EventName.EXECUTION_CANCELLED})
@@ -34,6 +39,7 @@ class LangfuseObserver(Observer):
 
     Raises:
         ValueError: If both `client` and `client_options` are supplied.
+        ConfigurationError: If the `langfuse` extra is not installed.
     """
 
     def __init__(
@@ -46,6 +52,14 @@ class LangfuseObserver(Observer):
     ) -> None:
         if client is not None and client_options:
             raise ValueError("client options cannot be combined with a Langfuse client")
+        try:
+            from langfuse import Langfuse
+            from langfuse.langchain import CallbackHandler
+        except ImportError as error:
+            raise ConfigurationError(
+                "LangfuseObserver needs the langfuse extra: "
+                'pip install "agloom[langfuse]"'
+            ) from error
         self.client = client or Langfuse(**client_options)
         self._callback_handler = callback_handler or CallbackHandler(
             public_key=client_options.get("public_key")

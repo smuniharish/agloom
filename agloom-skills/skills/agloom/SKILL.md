@@ -1,10 +1,26 @@
 ---
 name: agloom
-description: Builds, configures, debugs, and tests Python applications that use Agloom's create_agent on LangChain and LangGraph. Covers automatic or explicit execution selection (DIRECT, ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), bounded recursion, capability routing and MCP, agentbarrier Policy Manager rules and approvals, Loop Engineering, checkpointing and resume, streaming, structured output, and Prometheus or Langfuse observability. Use when code imports agloom, or when a user wants a governed agent that picks its own execution structure on LangChain or LangGraph.
+description: >-
+  Use this skill when building, configuring, debugging, or testing a Python
+  application that uses Agloom's create_agent on LangChain and LangGraph:
+  automatic or explicit execution selection (DIRECT, ReAct, Supervisor,
+  Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), bounded
+  recursion, capability routing and MCP servers, agentbarrier Policy Manager
+  rules and approvals, Loop Engineering, checkpointing and resume, streaming,
+  structured output, and Prometheus or Langfuse observability. Also use it
+  when an Agloom agent pauses, denies a tool, loops too long, or fails. Do not
+  use it to write a custom observer, loop evaluator, or capability filter
+  (use agloom-extend), or for plain LangChain or LangGraph code that does not
+  use Agloom.
 license: Apache-2.0
+compatibility: >-
+  Python 3.12 or newer. Installs agloom 1.x from PyPI; Langfuse needs
+  agloom[langfuse], PostgreSQL or SQLite checkpoints need agloom[postgres]
+  or agloom[sqlite]. scripts/verify_setup.py runs
+  offline in the project's Python environment.
 metadata:
-  package: agloom
-  package-version: "1.0.1"
+  version: "1.0.1"
+  documentation: "https://agloom.readthedocs.io"
 ---
 
 # Agloom
@@ -14,37 +30,71 @@ answers simple requests directly, and runs complex work through one of eight
 topologies. It is a LangChain `Runnable` built on LangChain and LangGraph. The
 application owns models, credentials, tools, persistence, and deployment.
 
-## Before changing code
+## Workflow
 
-1. Check the installed version: `python -c "import agloom; print(agloom.__version__)"`.
-   This skill describes Agloom 1.0.1.
-2. Read the application's `create_agent()` call and note `model`, `tools`,
-   `pattern`, `limits`, `policy`, `checkpointer`, and `loop_policy`.
-3. Start from the closest runnable example in the
-   [examples directory](https://github.com/smuniharish/agloom/tree/master/examples).
-4. Reproduce a failure before fixing it, then run the smallest test that
-   proves the behavior.
+Copy this checklist and keep it current:
 
-Import only from the `agloom` package root. Every public name is exported
-there. Check names and signatures in [references/api.md](references/api.md).
-
-## Build an agent
-
-```python
-from agloom import create_agent
-from langchain_openai import ChatOpenAI
-
-agent = create_agent(model=ChatOpenAI(model="gpt-5"), tools=[search_orders])
-answer = agent.invoke("Which orders shipped late this week?")
-print(answer.text)
+```text
+- [ ] 1. verify_setup.py passes
+- [ ] 2. The create_agent() call and its execution mode are understood
+- [ ] 3. Tools are governed by a PolicyManager with explicit rules
+- [ ] 4. Persistence, loops, and observers configured as the task needs
+- [ ] 5. Behavior proven with a scripted model or the policy test template
+- [ ] 6. Project tests and verify_setup.py pass again
 ```
 
-- Text or message-list input returns an `AIMessage`. Mapping input returns a
-  mapping with `messages`.
-- `ainvoke`, `astream`, and `aresume` are the async forms. Use them inside a
-  running event loop.
-- Agents that use `mcp=`, `feedback=`, or `refresh=` are async only. Their sync
-  `invoke`, `invoke_loop`, `stream`, and `resume` raise `ConfigurationError`.
+1. From the project's Python environment, run this skill's setup check:
+   `python scripts/verify_setup.py`. Fix every `FAIL` line first. It checks
+   the Python version, the agloom release, every core dependency range, and
+   a ReAct run, a policy decision, and a loop with a scripted model. Add
+   `--json` for one JSON object.
+2. Read the application's `create_agent()` call and note `model`, `tools`,
+   `pattern`, `limits`, `policy`, `checkpointer`, and `loop_policy`. Start new
+   work from the closest runnable example in the
+   [examples directory](https://github.com/smuniharish/agloom/tree/master/examples).
+
+   ```python
+   from agloom import create_agent
+
+   agent = create_agent(model=model, tools=[search_orders])
+   answer = agent.invoke("Which orders shipped late this week?")
+   print(answer.text)
+   ```
+
+3. Put every tool behind a `PolicyManager`. The default effect is deny, so
+   every tool needs an allowing rule; declare side-effecting tools
+   consequential so they run exactly once:
+
+   ```python
+   from agentbarrier.runtime import (
+       ArgumentCondition, ConditionOperator, PolicyEffect, PolicyRule,
+       RuntimePolicy, SQLiteRuntimeStore,
+   )
+   from agloom import PolicyManager
+
+   policy = PolicyManager(
+       policy=RuntimePolicy(version="support-v1", rules=(
+           PolicyRule("review large refunds", PolicyEffect.REQUIRE_APPROVAL, tool="refund",
+                      conditions=(ArgumentCondition("amount", ConditionOperator.GT, 100),)),
+           PolicyRule("allow refunds", PolicyEffect.ALLOW, tool="refund"),
+           PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_*"),
+       )),
+       store=SQLiteRuntimeStore("agentbarrier.db"),
+       consequential={"refund": "request_id"},
+   )
+   agent = create_agent(model=model, tools=[refund, lookup_order], policy=policy,
+                        checkpointer=saver, checkpoint_authorizer=owns_thread)
+   ```
+
+4. Add only what the task needs: a checkpointer with a
+   `checkpoint_authorizer` for memory, approvals, and resume; a `LoopPolicy`
+   to iterate toward an objective; `observers=` for telemetry.
+5. Prove the behavior offline. Copy `assets/test_policy_rules.py` into the
+   project's tests and replace its tools and policy with the application's;
+   test agents with a scripted LangChain chat model rather than live calls.
+6. Run the project's formatter, linter, type checker, and tests, then
+   `python scripts/verify_setup.py` again. Do not report the task done until
+   this second run passes.
 
 ## Choose how it executes
 
@@ -60,134 +110,52 @@ print(answer.text)
 
 DIRECT is an execution mode, not a topology. Every topology runs its workers
 and steps as tool-capable LangChain agents with the routed tools and the
-middleware stack. See [references/topologies.md](references/topologies.md)
-for when to use each one and the node names for breakpoints.
+middleware stack.
 
-## Govern tool calls
+## Read more only when needed
 
-Pass a `PolicyManager` to put every tool call behind an
-[agentbarrier](https://pypi.org/project/agentbarrier/) policy:
-
-```python
-from agentbarrier.runtime import (
-    ArgumentCondition, ConditionOperator, PolicyEffect, PolicyRule,
-    RuntimePolicy, SQLiteRuntimeStore,
-)
-from agloom import PolicyManager
-
-policy = PolicyManager(
-    policy=RuntimePolicy(version="support-v1", rules=(
-        PolicyRule("review large refunds", PolicyEffect.REQUIRE_APPROVAL, tool="refund",
-                   conditions=(ArgumentCondition("amount", ConditionOperator.GT, 100),)),
-        PolicyRule("allow refunds", PolicyEffect.ALLOW, tool="refund"),
-        PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_*"),
-    )),
-    store=SQLiteRuntimeStore("agentbarrier.db"),
-    consequential={"refund": "request_id"},
-)
-agent = create_agent(model=model, tools=[refund, lookup_order], policy=policy,
-                     checkpointer=saver, checkpoint_authorizer=owns_thread)
-```
-
-- The default effect is deny, so every tool needs an allowing rule. Rules match
-  tool names with shell-style patterns, and the first match wins.
-- Policies can be a `RuntimePolicy`, a JSON file path, or a mapping, so
-  applications can load their own rules per tenant or environment.
-- Consequential tools get approval binding, exactly-once execution keyed by the
-  business idempotency key, stored-result replay, and audit receipts.
-- Arguments are validated against the tool's schema before the policy judges
-  them, so rules see the values the tool receives; invalid calls go back to the
-  model and never run.
-- A consequential tool that raises has an unknown outcome. With a checkpointer
-  the run pauses until an operator reconciles the action in agentbarrier, then
-  `agent.resume(config)` continues; without one, agentbarrier's
-  `ActionOutcomeUnknown` is raised with the action.
-- `policy.execute(tool, arguments, operation)` governs application operations
-  outside tool calls with the same rules.
-
-Read [references/policy-manager.md](references/policy-manager.md) before
-writing rules, approval flows, or MCP policies.
-
-## Persist, pause, and resume
-
-- A `checkpointer` requires a `checkpoint_authorizer(thread_id) -> bool`.
-  A thread ID is not proof of ownership.
-- Pass `config={"configurable": {"thread_id": ...}}`. With a checkpointer,
-  each turn needs only the new user message.
-- A pause raises `ExecutionPaused` with `.interrupts` and `.thread_id`.
-  Interrupt payload types are `APPROVAL_INTERRUPT`, `RECONCILIATION_INTERRUPT`,
-  `LOOP_INTERRUPT`, and `BREAKPOINT_INTERRUPT`.
-- `agent.resume(config, value)` answers every pending interrupt.
-  `agent.resume(config)` also continues a thread that stopped at a breakpoint
-  or after a crash. Completed tools and loop iterations are not repeated, and
-  the run keeps the plan it paused in.
-- Inside another LangGraph graph, give the agent the graph's checkpointer and
-  pass the node's `config` to `agent.invoke`: pauses become the graph's
-  interrupts, and resuming the graph resumes the agent.
-- `interrupt_before` and `interrupt_after` take topology node names and need
-  exactly one explicit `pattern`.
-
-## Iterate with Loop Engineering
-
-Loops are off by default: one attempt and no extra model calls. Raise
-`LoopPolicy.max_iterations` to let the agent evaluate its result and try again:
-
-```python
-from agloom import LoopPolicy
-
-agent = create_agent(model=model, tools=tools,
-                     loop_policy=LoopPolicy(max_iterations=4, allow_replan=True, max_replans=1))
-result = await agent.ainvoke_loop("Draft the migration plan")
-result.state.termination_reason, result.state.iteration
-```
-
-With more than one iteration and no custom loop observer or evaluator,
-`ModelLoopEvaluator` judges each result against the objective. It only
-recommends steps the policy allows. Human feedback from `resume` or a
-`FeedbackManager` applies to every later iteration. See
-[references/loop-engineering.md](references/loop-engineering.md).
-
-## Stream, structure, and observe
-
-- `agent.stream(task, stream_mode="messages")` yields model tokens.
-  `stream_mode="custom"` yields Agloom events such as `TopologySelected`.
-- `agent.with_structured_output(Schema)` returns a runnable whose result has a
-  validated `.structured` value.
-- `observers=[LoggingObserver(), PrometheusObserver(), LangfuseObserver(...)]`
-  or plain callables receive `AgentEvent`s. Events never contain prompts, tool
-  arguments, or credentials.
-
-MCP servers, middleware (ContextSage, BehaviorWeave, LangChain), feedback,
-source refresh, explainability, and checkpointer packages are covered in
-[references/integrations.md](references/integrations.md).
+| Task | Read |
+| --- | --- |
+| Choosing a topology, node names for breakpoints | [references/topologies.md](references/topologies.md) |
+| Policy rules, approvals, consequential tools, reconciliation, MCP policies | [references/policy-manager.md](references/policy-manager.md) |
+| Iterating with `LoopPolicy`, evaluators, feedback, refresh | [references/loop-engineering.md](references/loop-engineering.md) |
+| MCP servers, ContextSage, BehaviorWeave, feedback, refresh, agxai, persistence, observers | [references/integrations.md](references/integrations.md) |
+| Exact arguments, methods, events, and errors | [references/api.md](references/api.md) |
+| An error, a pause, a denied or missing tool, a loop that won't stop | [references/troubleshooting.md](references/troubleshooting.md) |
 
 ## Rules
 
-- Use LangChain models, tools, middleware, embeddings, and retrievers, and
-  LangGraph checkpointers, interrupts, and commands. Do not build parallel
-  versions of them or of Agloom features.
-- Keep credentials in the environment or a secret store, never in code.
-- Do not bypass the Policy Manager by calling tools directly. Use
+- **Build on LangChain and LangGraph.** Use their models, tools, middleware,
+  checkpointers, interrupts, and commands. Do not build parallel versions of
+  them or of Agloom features.
+- **Never bypass the policy.** Do not call governed tools directly; use
   `agent.execute_capability(name, input)`, which enforces the same policy.
-- Register MCP servers with `refresh=RefreshPolicy(on_register=True)`, or no
-  MCP capabilities are discovered.
-- Let failures surface. Agloom never silently falls back to DIRECT.
-  Do not catch `AgloomError` just to hide it.
-- Do not import private modules (names starting with `_`) or rely on internal
-  configuration keys.
+  Never weaken a rule to make a test pass.
+- **Let failures surface.** Agloom never silently falls back to DIRECT. Do not
+  catch `AgloomError` just to hide it.
+- **Keep secrets out of code.** Credentials come from the environment or a
+  secret store. Import only from the `agloom` package root, never private
+  modules.
 
-## Verify
+## Gotchas
 
-Confirm the observable behavior that motivated the change:
-
-- the selected mode or topology (`TopologySelected` event);
-- tool calls, policy outcomes, and the approval or resume result;
-- loop termination reason and iteration count;
-- the structured value or the raised error.
-
-Test with a scripted LangChain chat model rather than live calls where
-possible. Run the application's formatter, linter, type checker, and tests.
-Troubleshooting steps for common errors are in
-[references/troubleshooting.md](references/troubleshooting.md).
+- Text or message-list input returns an `AIMessage`; mapping input returns a
+  mapping with `messages`.
+- Agents with `mcp=`, `feedback=`, or `refresh=` are async only: their sync
+  `invoke`, `invoke_loop`, `stream`, and `resume` raise `ConfigurationError`.
+- Register MCP servers with `RegisterServerRequest(...,
+  refresh=RefreshPolicy(on_register=True))`, or no MCP capabilities are
+  discovered.
+- A tool the policy denies for every call is never offered, and
+  `execute_capability` reports it as not registered.
+- A checkpointer requires `checkpoint_authorizer(thread_id) -> bool`. A pause
+  raises `ExecutionPaused`; `agent.resume(config, value)` answers it.
+  Completed tools and loop iterations are not repeated.
+- Loops are off by default. With more than one iteration and no custom
+  evaluator, `ModelLoopEvaluator` makes one structured call per iteration;
+  `DefaultLoopEvaluator` completes only on explicit signals.
+- `LangfuseObserver` needs `pip install "agloom[langfuse]"`; without it,
+  creating one raises `ConfigurationError`.
+- `interrupt_before` and `interrupt_after` need exactly one explicit `pattern`.
 
 Full documentation: <https://agloom.readthedocs.io/en/latest/>

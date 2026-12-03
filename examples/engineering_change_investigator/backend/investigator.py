@@ -25,6 +25,7 @@ from feedback_manager import (
     FeedbackSource,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
@@ -253,14 +254,16 @@ class Investigator:
         comment = request.comment or ""
         digest = hashlib.sha256(comment.encode("utf-8")).hexdigest()[:16]
         event = await self._feedback.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.RATING,
-            target=FeedbackTarget(
-                type=FeedbackTargetType.THREAD, id=_thread_id(investigation_id)
-            ),
-            payload={"rating": request.rating, "comment": comment},
-            metadata={"investigation_id": str(investigation_id)},
-            idempotency_key=f"{investigation_id}:{request.rating}:{digest}",
+            SubmitFeedbackRequest(
+                source=FeedbackSource.HUMAN,
+                category=FeedbackCategory.RATING,
+                target=FeedbackTarget(
+                    type=FeedbackTargetType.THREAD, id=_thread_id(investigation_id)
+                ),
+                payload={"rating": request.rating, "comment": comment},
+                metadata={"investigation_id": str(investigation_id)},
+                idempotency_key=f"{investigation_id}:{request.rating}:{digest}",
+            )
         )
         return {"feedback_id": str(event.feedback_id), "status": event.status.value}
 

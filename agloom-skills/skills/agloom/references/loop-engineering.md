@@ -96,7 +96,7 @@ is reported, and the model evaluator never overrides them.
 
 ## Refresh and adaptation
 
-- `refresh=RefreshEngine(source, operation)` with `allow_refresh=True` lets the
+- `refresh=RefreshEngine(RefreshEngineConfig(source=source, operation=operation))` with `allow_refresh=True` lets the
   loop reload stale sources before continuing (async only).
 - `allow_topology_change=True` lets the loop switch topology; it requires
   automatic selection or an allow-list.

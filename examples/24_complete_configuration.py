@@ -31,15 +31,24 @@ from agentbarrier.runtime import (
     RuntimePolicy,
     SQLiteRuntimeStore,
 )
-from contextsage import IntelligentSummarizationMiddleware
+from contextsage import BudgetConfig, ContextSageConfig, ModelBudget, ReductionConfig
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from feedback_manager import (
     FeedbackCategory,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackSource,
     FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
+from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
 from prometheus_client import CollectorRegistry, generate_latest
 
@@ -91,6 +100,27 @@ def authorize(thread_id: str) -> bool:
     return thread_id.startswith(f"{TENANT}:")
 
 
+def summarizer(model: BaseChatModel) -> IntelligentSummarizationMiddleware:
+    """Summarize the history past 60,000 tokens, keeping the last 20 messages."""
+    counter = LangChainTokenCounter()
+    return IntelligentSummarizationMiddleware(
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("tokens", 60_000), keep=("messages", 20)
+                ),
+            )
+        )
+    )
+
+
 async def main() -> None:
     model = real_model()
     events: list[AgentEvent] = []
@@ -107,11 +137,7 @@ async def main() -> None:
             system_prompt="You are Acme's support agent. Be concise and factual.",
             pattern=["react", "planner", "reflection"],
             limits=ExecutionLimits(max_plan_steps=4, max_workers=2),
-            middleware=[
-                IntelligentSummarizationMiddleware(
-                    model, trigger=("tokens", 60_000), keep=("messages", 20)
-                )
-            ],
+            middleware=[summarizer(model)],
             policy=PolicyManager(
                 policy=SUPPORT_POLICY,
                 store=store,
@@ -134,10 +160,14 @@ async def main() -> None:
         )
 
         note = await feedback.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.COMMENT,
-            target=FeedbackTarget(type=FeedbackTargetType.THREAD, id=thread),
-            payload={"text": "Priority account: apologize for the damaged delivery."},
+            SubmitFeedbackRequest(
+                source=FeedbackSource.HUMAN,
+                category=FeedbackCategory.COMMENT,
+                target=FeedbackTarget(type=FeedbackTargetType.THREAD, id=thread),
+                payload={
+                    "text": "Priority account: apologize for the damaged delivery."
+                },
+            )
         )
         try:
             await agent.ainvoke(
@@ -157,7 +187,7 @@ async def main() -> None:
         print(verified_text(answer, "250"))
         store.close()
 
-    acknowledged = await feedback.get(note.feedback_id)
+    acknowledged = await feedback.get(FeedbackIdRequest(feedback_id=note.feedback_id))
     names = [event.name for event in events]
     exposition = generate_latest(metrics).decode()
     assert REFUNDS == ["RF-1001"], REFUNDS

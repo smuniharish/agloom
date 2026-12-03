@@ -1,7 +1,7 @@
 # Observability
 
 Runtime events and the built-in observers. See
-[Observability](../concepts/observability.md) for the event catalog.
+[Observability](../guide/concepts/observability.md) for the event catalog.
 
 ::: agloom.Observer
 

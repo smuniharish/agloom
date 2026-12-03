@@ -96,17 +96,37 @@ class MCPCapability:
 
     async def ainvoke(self, arguments: Any = None) -> Any:
         """Call the tool, read the resource, or render the prompt."""
+        from mcp_capability_router import (
+            CapabilityRequest,
+            ExecuteRequest,
+            PromptRequest,
+        )
+
         if self.capability_type == "tool":
-            return await self.runtime.execute(self.capability_id, arguments or {})
+            return await self.runtime.execute(
+                ExecuteRequest(
+                    capability_id=self.capability_id, arguments=arguments or {}
+                )
+            )
         if self.capability_type == "resource":
             if arguments is not None:
                 raise CapabilityResolutionError("MCP resources do not accept arguments")
-            return await self.runtime.read_resource(self.capability_id)
-        return await self.runtime.get_prompt(self.capability_id, arguments)
+            return await self.runtime.read_resource(
+                CapabilityRequest(capability_id=self.capability_id)
+            )
+        return await self.runtime.get_prompt(
+            PromptRequest(capability_id=self.capability_id, arguments=arguments or {})
+        )
 
     async def as_tool(self) -> BaseTool:
         """Return the LangChain tool that calls this MCP tool."""
-        return await self.runtime.as_tool(self.capability_id, name=self.tool_name)
+        from mcp_capability_router import ToolRequest
+        from mcp_capability_router.integrations.langchain import to_langchain_tool
+
+        routed = await self.runtime.tool(
+            ToolRequest(capability_id=self.capability_id, name=self.tool_name)
+        )
+        return to_langchain_tool(routed)
 
 
 async def mcp_descriptors(runtime: MCPRuntime) -> tuple[CapabilityDescriptor, ...]:

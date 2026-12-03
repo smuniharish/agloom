@@ -33,12 +33,15 @@ Ollama/all-minilm ── embeddings     EXPLABS_* ── ChatOpenAI     Promethe
 - **Worker** (`python -m backend.worker`): a procrastinate worker. Each job
   builds the run's agent with the PostgreSQL checkpointer, the agentbarrier
   policy store, and the process-wide Playwright `MCPRuntime`, then starts or
-  continues the run. The worker registers the Playwright server once at
-  startup with `refresh=RefreshPolicy(on_register=True)`; without a refresh
-  policy (or an explicit `await runtime.refresh()`), mcp-capability-router
-  discovers no capabilities and the agent silently gets no browser tools. The
-  stdio server is configured with `"keep_alive": false`, so it stops when the
-  worker closes the runtime.
+  continues the run. The runtime is built from a `RuntimeConfig`
+  (mcp-capability-router 3), and the worker registers the Playwright server
+  once at startup with `RegisterServerRequest(...,
+  refresh=RefreshPolicy(on_register=True))`; without a refresh policy (or an
+  explicit `await runtime.refresh()`), mcp-capability-router discovers no
+  capabilities and the agent silently gets no browser tools. Preview
+  validation calls the tool with `ExecuteRequest`. The stdio server is
+  configured with `"keep_alive": false`, so it stops when the worker closes
+  the runtime.
 - **Agent** (`backend/agent.py`): `agloom.create_agent` with the `react`
   pattern, recursion disabled (`ExecutionLimits(max_depth=0)`), a
   `LoopPolicy` (5 iterations, 30 minutes of active time, 80 tool calls, 2
@@ -260,7 +263,8 @@ reload.
 `backend/observability.py` turns on Agloom's observers when
 `AGLOOM_OBSERVABILITY_ENABLED=true`: structured logging, Prometheus metrics
 with the `agloom_autonomous_product_studio_` prefix on
-`AGLOOM_METRICS_PORT` (9469), and Langfuse tracing when both Langfuse keys are
+`AGLOOM_METRICS_PORT` (9469), and Langfuse tracing (installed through the
+`agloom[langfuse]` extra) when both Langfuse keys are
 set (`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`; the server is
 `LANGFUSE_BASE_URL`). Besides execution, policy
 (`policy_actions_total{tool,outcome}`), and loop metrics, the API and worker

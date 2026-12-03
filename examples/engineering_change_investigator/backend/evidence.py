@@ -25,9 +25,11 @@ from psycopg_pool import ConnectionPool
 from refresh_engine import (
     DiscoveryResult,
     PlanAction,
+    RefreshOperation,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
+    ResourceSource,
 )
 
 from .governance import EVIDENCE_SEARCH
@@ -187,7 +189,7 @@ def evidence_search_tool(index: EvidenceSearch) -> BaseTool:
     return semantic_change_search
 
 
-class WorkspaceSource:
+class WorkspaceSource(ResourceSource):
     """Discovers the canonical evidence documents of the workspace."""
 
     def __init__(self, workspace: Path) -> None:
@@ -219,7 +221,7 @@ class WorkspaceSource:
         )
 
 
-class IndexOperation:
+class IndexOperation(RefreshOperation):
     """Indexes refreshed documents and removes deleted ones."""
 
     def __init__(self, index: EvidenceStore) -> None:

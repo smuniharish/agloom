@@ -1,10 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
 import pytest
-from mcp_capability_router import RefreshPolicy
+from mcp_capability_router import (
+    RefreshPolicy,
+    RegisterServerRequest,
+    RuntimeConfig,
+    capability_server_id,
+)
 
 from backend import mcp
 
@@ -55,6 +59,7 @@ def test_missing_playwright_server_uses_the_pinned_package(
 
 def test_capability_ids_follow_the_router_convention() -> None:
     assert mcp.RUN_CODE_CAPABILITY == "playwright:tool:browser_run_code_unsafe"
+    assert capability_server_id(mcp.RUN_CODE_CAPABILITY) == mcp.PLAYWRIGHT_SERVER_ID
 
 
 @pytest.mark.anyio
@@ -67,11 +72,11 @@ async def test_browser_validation_can_be_disabled() -> None:
 async def test_the_server_is_registered_with_discovery_on_register(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    registered: list[tuple[str, dict[str, Any], Any]] = []
+    registered: list[RegisterServerRequest] = []
 
     class RecordingRuntime:
-        def __init__(self, **options: Any) -> None:
-            self.options = options
+        def __init__(self, config: RuntimeConfig) -> None:
+            self.config = config
 
         async def __aenter__(self) -> RecordingRuntime:
             return self
@@ -79,19 +84,19 @@ async def test_the_server_is_registered_with_discovery_on_register(
         async def __aexit__(self, *exc_info: object) -> None:
             return None
 
-        async def register_mcp(
-            self, server_id: str, target: dict[str, Any], *, refresh: Any = None
-        ) -> None:
-            registered.append((server_id, target, refresh))
+        async def register(self, request: RegisterServerRequest) -> None:
+            registered.append(request)
 
     monkeypatch.setattr(mcp, "MCPRuntime", RecordingRuntime)
     server = mcp.playwright_server(output_dir=tmp_path, browser="msedge")
     async with mcp.open_mcp_runtime(server) as runtime:
         assert isinstance(runtime, RecordingRuntime)
+        assert runtime.config.max_concurrency == 4
+        assert runtime.config.resilience.operation_timeout == 60.0
 
     # Without a refresh policy the router discovers no capabilities at all.
-    [(server_id, target, refresh)] = registered
-    assert server_id == mcp.PLAYWRIGHT_SERVER_ID
-    assert target == server
-    assert isinstance(refresh, RefreshPolicy)
-    assert refresh.on_register is True
+    [request] = registered
+    assert request.server_id == mcp.PLAYWRIGHT_SERVER_ID
+    assert request.target == server
+    assert isinstance(request.refresh, RefreshPolicy)
+    assert request.refresh.on_register is True

@@ -20,9 +20,11 @@ from psycopg_pool import ConnectionPool
 from refresh_engine import (
     DiscoveryResult,
     PlanAction,
+    RefreshOperation,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
+    ResourceSource,
 )
 
 from .governance import POLICY_SEARCH
@@ -136,7 +138,7 @@ def policy_search_tool(index: PolicySearch) -> BaseTool:
     return search_policies
 
 
-class PolicyFileSource:
+class PolicyFileSource(ResourceSource):
     """Discovers the policies listed in a JSON file."""
 
     def __init__(self, path: Path) -> None:
@@ -179,7 +181,7 @@ class PolicyFileSource:
         return policies
 
 
-class IndexOperation:
+class IndexOperation(RefreshOperation):
     """Indexes refreshed policies and removes deleted ones."""
 
     def __init__(self, index: PolicyCatalog) -> None:

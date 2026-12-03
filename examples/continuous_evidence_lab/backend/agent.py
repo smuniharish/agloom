@@ -11,7 +11,18 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from contextsage import IntelligentSummarizationMiddleware
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ModelBudget,
+    ReductionConfig,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import ToolMessage
@@ -24,9 +35,11 @@ from refresh_engine import (
     DiscoveryResult,
     PlanAction,
     RefreshEngine,
+    RefreshEngineConfig,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
+    ResourceSource,
 )
 
 from agloom import (
@@ -177,7 +190,7 @@ class PublicationGate(AgentMiddleware):
         return blocked if blocked is not None else await handler(request)
 
 
-class WorkspaceRefreshSource:
+class WorkspaceRefreshSource(ResourceSource):
     """Discovers the revisioned evidence records and snapshots them for refresh."""
 
     def __init__(self, path: Path = SOURCES_FILE) -> None:
@@ -265,6 +278,27 @@ def refresh_operation(
     return operation
 
 
+def summarizer(model: BaseChatModel) -> IntelligentSummarizationMiddleware:
+    """ContextSage middleware that summarizes long run histories with `model`."""
+    counter = LangChainTokenCounter()
+    return IntelligentSummarizationMiddleware(
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("tokens", 40_000), keep=("messages", 12)
+                ),
+            )
+        )
+    )
+
+
 def make_agent(
     *,
     model: BaseChatModel,
@@ -295,9 +329,7 @@ def make_agent(
         mcp=mcp,
         middleware=[
             PublicationGate(observer),
-            IntelligentSummarizationMiddleware(
-                model, trigger=("tokens", 40_000), keep=("messages", 12)
-            ),
+            summarizer(model),
         ],
         policy=policy,
         checkpointer=checkpointer,
@@ -305,8 +337,10 @@ def make_agent(
         loop_policy=loop_policy(mode),
         loop_observer=observer,
         refresh=RefreshEngine(
-            refresh_source or WorkspaceRefreshSource(),
-            refresh_operation(store, observer, policy),
+            RefreshEngineConfig(
+                source=refresh_source or WorkspaceRefreshSource(),
+                operation=refresh_operation(store, observer, policy),
+            )
         ),
         observers=observers,
     )

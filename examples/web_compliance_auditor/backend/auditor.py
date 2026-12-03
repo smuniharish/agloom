@@ -23,6 +23,7 @@ from feedback_manager import (
     FeedbackSource,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
@@ -246,16 +247,20 @@ class Auditor:
         correction = request.correction or ""
         digest = hashlib.sha256(correction.encode("utf-8")).hexdigest()[:16]
         event = await self._feedback.submit(
-            source=FeedbackSource.HUMAN,
-            category=(
-                FeedbackCategory.CORRECTION if correction else FeedbackCategory.RATING
-            ),
-            target=FeedbackTarget(
-                type=FeedbackTargetType.THREAD, id=_thread_id(audit_id)
-            ),
-            payload={"rating": request.rating, "correction": correction},
-            metadata={"audit_id": str(audit_id)},
-            idempotency_key=f"{audit_id}:{request.rating}:{digest}",
+            SubmitFeedbackRequest(
+                source=FeedbackSource.HUMAN,
+                category=(
+                    FeedbackCategory.CORRECTION
+                    if correction
+                    else FeedbackCategory.RATING
+                ),
+                target=FeedbackTarget(
+                    type=FeedbackTargetType.THREAD, id=_thread_id(audit_id)
+                ),
+                payload={"rating": request.rating, "correction": correction},
+                metadata={"audit_id": str(audit_id)},
+                idempotency_key=f"{audit_id}:{request.rating}:{digest}",
+            )
         )
         return {"feedback_id": str(event.feedback_id), "status": "recorded"}
 

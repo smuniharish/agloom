@@ -6,10 +6,23 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
+from agxai import XAIRuntime
 from behaviorweave import BehaviorEngine, InterventionType, PolicyRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
-from contextsage import IntelligentSummarizationMiddleware
-from deepagents import CompiledSubAgent, FilesystemMiddleware, create_deep_agent
+from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    ModelBudget,
+    ParsingOptions,
+    ReductionConfig,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from feedback_manager import (
     FeedbackCategory,
     FeedbackManager,
@@ -17,13 +30,20 @@ from feedback_manager import (
     FeedbackSource,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
-from langgraph_xai import XAIRuntime
-from refresh_engine import DiscoveryResult, RefreshEngine, Resource, ResourceSnapshot
+from refresh_engine import (
+    DiscoveryResult,
+    RefreshEngine,
+    RefreshEngineConfig,
+    Resource,
+    ResourceSnapshot,
+    ResourceSource,
+)
 
 from agloom import (
     EventName,
@@ -134,7 +154,7 @@ def test_contextsage_summarizes_long_conversations(
     model: Callable[..., ScriptedChatModel],
 ) -> None:
     def respond(call: Call) -> Any:
-        if "Context Extraction Assistant" in call.last.text:
+        if any("working memory of an AI agent" in m.text for m in call.messages):
             return "Summary: the user asked about orders A-100 and B-200."
         return f"Answered with {len(call.messages)} messages."
 
@@ -146,12 +166,30 @@ def test_contextsage_summarizes_long_conversations(
         )
         conversation.append(AIMessage(content=f"Answer {index} about order B-200."))
     conversation.append(HumanMessage(content="Summarize the status."))
+    counter = LangChainTokenCounter()
     agent = create_agent(
         model=scripted,
         pattern="react",
         middleware=[
             IntelligentSummarizationMiddleware(
-                scripted, trigger=("messages", 6), keep=("messages", 2)
+                LangChainMiddlewareConfig(
+                    context=ContextSageConfig(
+                        model=LangChainSummaryModel(scripted),
+                        budget=BudgetConfig(
+                            target=ModelBudget(128_000),
+                            summary=ModelBudget(64_000),
+                            target_counter=counter,
+                            summary_counter=counter,
+                        ),
+                        reduction=ReductionConfig(
+                            trigger=("messages", 6), keep=("messages", 2)
+                        ),
+                        # Code detection downloads tree-sitter grammars; stay offline.
+                        analysis=AnalysisConfig(
+                            parsing=ParsingOptions(code_detector=None)
+                        ),
+                    )
+                )
             )
         ],
     )
@@ -184,14 +222,16 @@ async def test_feedback_and_refresh_drive_the_loop(
 ) -> None:
     manager = FeedbackManager()
     await manager.submit(
-        source=FeedbackSource.HUMAN,
-        category=FeedbackCategory.CORRECTION,
-        target=FeedbackTarget(type=FeedbackTargetType.THREAD, id="thread-7"),
-        payload={"text": "Cite the source document."},
+        SubmitFeedbackRequest(
+            source=FeedbackSource.HUMAN,
+            category=FeedbackCategory.CORRECTION,
+            target=FeedbackTarget(type=FeedbackTargetType.THREAD, id="thread-7"),
+            payload={"text": "Cite the source document."},
+        )
     )
     refreshed: list[str] = []
 
-    class Source:
+    class Source(ResourceSource):
         async def discover(self) -> DiscoveryResult:
             return DiscoveryResult([Resource("doc-1", version="2")])
 
@@ -203,7 +243,7 @@ async def test_feedback_and_refresh_drive_the_loop(
     ) -> None:
         refreshed.append(resource.resource_id)
 
-    engine = RefreshEngine(Source(), operation)
+    engine = RefreshEngine(RefreshEngineConfig(source=Source(), operation=operation))
 
     def respond(call: Call) -> Any:
         if call.wants("TaskAnalysis"):
@@ -250,50 +290,3 @@ async def test_feedback_and_refresh_drive_the_loop(
     recorded = await manager.query(FeedbackQuery(source=FeedbackSource.EVALUATOR))
     assert recorded
     assert recorded[0].payload["feedback"] == ["Sources are stale."]
-
-
-def test_deep_agents_middleware_inside_agloom(
-    model: Callable[..., ScriptedChatModel],
-) -> None:
-    def respond(call: Call) -> Any:
-        tool_results = [m for m in call.messages if m.type == "tool"]
-        if not tool_results:
-            return tool_call(
-                "write_file", {"file_path": "/notes.md", "content": "Revenue grew 12%."}
-            )
-        if len(tool_results) == 1:
-            return tool_call("read_file", {"file_path": "/notes.md"})
-        return f"Notes: {tool_results[-1].text}"
-
-    scripted = model(respond)
-    agent = create_agent(
-        model=scripted, pattern="react", middleware=[FilesystemMiddleware()]
-    )
-    assert {"write_file", "read_file"} <= set(agent.capabilities.names)
-    answer = agent.invoke("Record and read back the revenue note.")
-    assert "Revenue grew 12%." in answer.text
-
-
-def test_agloom_agent_as_a_deep_agents_subagent(
-    model: Callable[..., ScriptedChatModel],
-) -> None:
-    analyst = create_agent(model=model(None, "Q3 revenue grew 12%."), pattern="react")
-
-    def lead(call: Call) -> Any:
-        if call.last.type == "tool":
-            return f"Lead summary: {call.last.text}"
-        return tool_call(
-            "task",
-            {"description": "Analyze Q3 revenue.", "subagent_type": "analyst"},
-        )
-
-    deep = create_deep_agent(
-        model=model(lead),
-        subagents=[
-            CompiledSubAgent(
-                name="analyst", description="Analyzes revenue data.", runnable=analyst
-            )
-        ],
-    )
-    result = deep.invoke({"messages": [HumanMessage(content="How did Q3 go?")]})
-    assert result["messages"][-1].text == "Lead summary: Q3 revenue grew 12%."

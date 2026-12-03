@@ -3,7 +3,11 @@
 It offers two tools, a runbook resource, and an incident prompt. Use it
 in-process or run it over stdio (MCP clients start it; no banner on stderr):
 
-    await runtime.register_mcp("ops", server, refresh=RefreshPolicy(on_register=True))
+    await runtime.register(
+        RegisterServerRequest(
+            server_id="ops", target=server, refresh=RefreshPolicy(on_register=True)
+        )
+    )
 
     uv run python examples/_mcp_server.py
 """

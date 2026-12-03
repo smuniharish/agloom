@@ -16,6 +16,7 @@ from backend.app import create_app
 from backend.observability import METRICS_NAMESPACE, Telemetry, build_telemetry
 from backend.runtime import Backends, Runtime, open_runtime
 from backend.settings import Settings
+from contextsage import AnalysisConfig, ParsingOptions
 from fastapi import FastAPI
 from feedback_manager.storage import InMemoryFeedbackStore
 from langchain_core.messages import AIMessage
@@ -35,6 +36,8 @@ from .doubles import (
 
 APP_ROOT = Path(__file__).resolve().parent.parent
 FAILING = auditing(report())
+# ContextSage's default code detector downloads tree-sitter grammars.
+OFFLINE_ANALYSIS = AnalysisConfig(parsing=ParsingOptions(code_detector=None))
 
 
 @dataclass
@@ -82,6 +85,7 @@ class Harness:
             model=self.model,
             mcp_targets=self.servers.targets(),
             telemetry=self.telemetry,
+            context_analysis=OFFLINE_ANALYSIS,
         ) as runtime:
             yield runtime
 

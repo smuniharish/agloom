@@ -39,18 +39,21 @@ from backend.stores import (
 )
 from fastapi.testclient import TestClient
 from feedback_manager import (
+    ExecutionContext,
     FeedbackCategory,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackQuery,
     FeedbackSource,
     FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
 from psycopg_pool import ConnectionPool
-from refresh_engine import RefreshEngine
+from refresh_engine import RefreshEngine, RefreshEngineConfig, RefreshRequest
 
-from .conftest import APP_ROOT
+from .conftest import APP_ROOT, OFFLINE_ANALYSIS
 from .doubles import FakeServers, HashEmbeddings, ScriptedChatModel, auditing, report
 
 DATABASE_URL = os.environ.get("COMPLIANCE_TEST_DATABASE_URL", "")
@@ -105,19 +108,25 @@ async def test_policy_refresh_survives_restarts(
     path = policies_copy(tmp_path)
 
     def engine() -> RefreshEngine:
-        return RefreshEngine(PolicyFileSource(path), IndexOperation(index), store=store)
+        return RefreshEngine(
+            RefreshEngineConfig(
+                source=PolicyFileSource(path),
+                operation=IndexOperation(index),
+                store=store,
+            )
+        )
 
     first = engine()
     try:
-        initial = await first.refresh()
+        initial = await first.refresh(RefreshRequest())
     finally:
         await first.close()
     restarted = engine()
     try:
-        unchanged = await restarted.refresh()
+        unchanged = await restarted.refresh(RefreshRequest())
         policies = json.loads(path.read_text(encoding="utf-8"))
         path.write_text(json.dumps(policies[1:]), encoding="utf-8")
-        removed = await restarted.refresh()
+        removed = await restarted.refresh(RefreshRequest())
     finally:
         await restarted.close()
 
@@ -135,28 +144,42 @@ async def test_feedback_store_honours_the_feedback_manager_contract(
     store.initialize()
     manager = FeedbackManager(store=store)
     target = FeedbackTarget(type=FeedbackTargetType.THREAD, id="audit-1")
+
+    def submission(tenant_id: str | None = None) -> SubmitFeedbackRequest:
+        return SubmitFeedbackRequest(
+            source=FeedbackSource.HUMAN,
+            category=FeedbackCategory.CORRECTION,
+            target=target,
+            payload={"rating": "down", "correction": "Labels are present."},
+            execution_context=(
+                ExecutionContext(tenant_id=tenant_id) if tenant_id else None
+            ),
+            idempotency_key="audit-1:down",
+        )
+
     try:
-        first = await manager.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.CORRECTION,
-            target=target,
-            payload={"rating": "down", "correction": "Labels are present."},
-            idempotency_key="audit-1:down",
-        )
-        again = await manager.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.CORRECTION,
-            target=target,
-            payload={"rating": "down", "correction": "Labels are present."},
-            idempotency_key="audit-1:down",
-        )
+        first = await manager.submit(submission())
+        again = await manager.submit(submission())
+        tenant = await manager.submit(submission("tenant-a"))
         assert again.feedback_id == first.feedback_id
-        acknowledged = await manager.acknowledge(first.feedback_id)
+        assert tenant.feedback_id != first.feedback_id
+        acknowledged = await manager.acknowledge(
+            FeedbackIdRequest(feedback_id=first.feedback_id)
+        )
         assert acknowledged.status is FeedbackStatus.ACKNOWLEDGED
         found = await store.query(
-            FeedbackQuery(target_type="thread", target_id="audit-1", newest_first=True)
+            FeedbackQuery(
+                target_type="thread",
+                target_id="audit-1",
+                unscoped_only=True,
+                newest_first=True,
+            )
         )
         assert [event.status for event in found] == [FeedbackStatus.ACKNOWLEDGED]
+        scoped = await store.query(
+            FeedbackQuery(idempotency_key="audit-1:down", tenant_id="tenant-a")
+        )
+        assert [event.feedback_id for event in scoped] == [tenant.feedback_id]
     finally:
         await manager.aclose()
 
@@ -248,6 +271,7 @@ def test_production_wiring_persists_an_audit(
                 model=ScriptedChatModel(responder=auditing(report("pass"))),
                 mcp_targets=FakeServers().targets(),
                 telemetry=build_telemetry(settings, environ={}),
+                context_analysis=OFFLINE_ANALYSIS,
             ) as started:
                 yield started
         finally:

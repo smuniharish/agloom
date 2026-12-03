@@ -34,7 +34,7 @@ accident, and every stop has a typed reason.
 between the model and the tool, by [agentbarrier](https://pypi.org/project/agentbarrier/).
 Tools the policy denies outright are never shown to the model.
 
-**Objectives over runs.** [Loop Engineering](../concepts/loop-engineering.md)
+**Objectives over runs.** [Loop Engineering](../guide/concepts/loop-engineering.md)
 wraps any execution in a deterministic outer loop that measures objective
 progress rather than trusting a single successful run.
 
@@ -60,7 +60,7 @@ observability stack.
 - **Not a model provider or a hosted platform.** Bring any LangChain chat
   model; deploy wherever your application runs.
 - **Not a replacement for LangGraph.** Every topology is a LangGraph graph, and
-  the agent composes with other graphs, including as a Deep Agents sub-agent.
+  the agent composes with other graphs as a node or sub-agent.
 - **Not a sandbox.** Policies decide which tool calls may run; isolate code
   execution and credentials at the tool and infrastructure level.
 
@@ -72,11 +72,8 @@ allowed, approved, and executed exactly once; when long-running work must stop
 for auditable reasons; or when you need one consistent runtime across local
 tools, services, and MCP servers.
 
-If you need a single open-ended agent that plans in files and runs code in a
-sandbox, read [Agloom and Deep Agents](deep-agents.md): the two compose well.
-
 ## Next steps
 
 - [Install Agloom](installation.md) and run the [Quickstart](quickstart.md).
-- Understand the [architecture](../concepts/architecture.md).
-- Browse the [examples](../examples/overview.md).
+- Understand the [architecture](../architecture/index.md).
+- Browse the [examples](../examples/index.md).

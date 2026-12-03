@@ -165,5 +165,5 @@ chained from the tool's error; its `.action` identifies the action.
   application operation under the policy, outside an agent.
 - MCP tools are named `<server_id>__<tool>`, so rules can target them, for
   example `tool="github__*"`.
-- Install `agloom[postgres]` for `PostgresRuntimeStore`, or
-  `agloom[postgres-binary]` on hosts without a PostgreSQL client library.
+- Install `agloom[postgres]` for `PostgresRuntimeStore`; it includes psycopg's
+  bundled libpq and does not require a system PostgreSQL client library.

@@ -1,7 +1,7 @@
 """PostgreSQL checkpointer: durable threads that any worker can resume.
 
-`langgraph-checkpoint-postgres` (install `agloom[postgres]`, or
-`agloom[postgres-binary]` on hosts without a PostgreSQL client library) stores
+`langgraph-checkpoint-postgres` (install `agloom[postgres]`, which includes
+psycopg's bundled libpq) stores
 every checkpoint in PostgreSQL, so paused runs (approvals, breakpoints, human
 intervention) and conversation memory survive restarts and move between
 workers. Call `setup()` once to create the tables. Here one process pauses

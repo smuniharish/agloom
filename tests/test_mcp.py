@@ -14,7 +14,7 @@ from agentbarrier.runtime import (
     SQLiteRuntimeStore,
 )
 from fastmcp import FastMCP
-from mcp_capability_router import MCPRuntime, RefreshPolicy
+from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
 from agloom import (
     CapabilityKind,
@@ -65,8 +65,12 @@ def build_server() -> FastMCP:
 async def runtime() -> AsyncIterator[MCPRuntime]:
     restarts.clear()
     async with MCPRuntime() as mcp:
-        await mcp.register_mcp(
-            "ops", build_server(), refresh=RefreshPolicy(on_register=True)
+        await mcp.register(
+            RegisterServerRequest(
+                server_id="ops",
+                target=build_server(),
+                refresh=RefreshPolicy(on_register=True),
+            )
         )
         yield mcp
 
@@ -171,8 +175,8 @@ async def test_mcp_tools_under_policy(
 async def test_explainability_keeps_routed_tools(
     runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
 ) -> None:
+    from agxai import XAIRuntime
     from langchain_core.tools import tool
-    from langgraph_xai import XAIRuntime
 
     @tool
     def local_lookup(query: str) -> str:

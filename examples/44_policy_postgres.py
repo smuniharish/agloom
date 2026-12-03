@@ -1,8 +1,8 @@
 """Policy store on PostgreSQL: shared approvals, exactly-once effects, reconciliation.
 
 In production, keep agentbarrier's runtime state in PostgreSQL with
-`agentbarrier.runtime.PostgresRuntimeStore` (install `agloom[postgres]`, or
-`agloom[postgres-binary]` on hosts without a PostgreSQL client library).
+`agentbarrier.runtime.PostgresRuntimeStore` (install `agloom[postgres]`, which
+includes psycopg's bundled libpq).
 Every service instance, reviewer, and operator then share approvals,
 execution claims, and the tamper-evident receipt chain:
 

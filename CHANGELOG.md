@@ -4,6 +4,16 @@ All notable changes to Agloom are documented in this file. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- The package is built with `uv_build` instead of Hatchling.
+- Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
+  1.8.5, LangGraph 1.2.25, Pydantic 2.14.4, and NumPy 2.5.5 or newer.
+- The `postgres` extra installs psycopg's bundled libpq; the separate
+  `postgres-binary` extra is removed.
+
 ## [1.0.1] - 2026-10-06
 
 Agloom 1.0.1 redesigns the public API around standard LangChain and LangGraph
@@ -84,8 +94,8 @@ changes below require code changes; see the
   `PrometheusObserver.start_http_server()` and `server_port`.
 - Errors: `ExecutionPaused`, `PolicyViolationError`,
   `PolicyConfigurationError`, and `HarnessError`.
-- Support for Python 3.13 and 3.14, and the `agloom[postgres]`,
-  `agloom[postgres-binary]`, and `agloom[sqlite]` extras.
+- Support for Python 3.13 and 3.14, and the `agloom[postgres]` and
+  `agloom[sqlite]` extras.
 - Release artifacts built in CI with a CycloneDX SBOM and build provenance
   attestations, published with PyPI trusted publishing.
 

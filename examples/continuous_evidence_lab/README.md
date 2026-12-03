@@ -206,10 +206,11 @@ cd frontend && npm ci && npm run dev
 ```
 
 `WORKER_IN_API=true` runs a worker inside the API process instead; the FastAPI
-lifespan then registers the MCP servers on the worker's `MCPRuntime`. Servers
-are registered with `refresh=RefreshPolicy(on_register=True)` so their tools are
-discovered before the first run; `register_mcp` alone discovers nothing, and
-the agent would see no MCP tools. Each worker holds one stdio session per MCP
+lifespan then registers the MCP servers on the worker's `MCPRuntime`, built
+from a `RuntimeConfig` (mcp-capability-router 3). Each server is registered with
+`RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True))` so its
+tools are discovered before the first run; registration alone discovers
+nothing, and the agent would see no MCP tools. Each worker holds one stdio session per MCP
 server, configured without keep-alive, so closing the worker's `MCPRuntime`
 also stops the server processes.
 
@@ -227,7 +228,7 @@ also stops the server processes.
 | `AGENTBARRIER_SCHEMA` | PostgreSQL schema of the agentbarrier store (default `agentbarrier`) |
 | `BROWSER_BRIDGE_HOST`, `BROWSER_BRIDGE_PORT`, `BROWSER_BRIDGE_TOKEN` | isolated browser; registered only when the token is set |
 | `OBSERVABILITY_ENABLED`, `METRICS_HOST`, `METRICS_PORT` | Prometheus metrics and structured event logs |
-| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | optional Langfuse tracing |
+| `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | optional Langfuse tracing (through the `agloom[langfuse]` extra) |
 | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URI`, `OIDC_ALGORITHMS` | token validation |
 
 ### Observability

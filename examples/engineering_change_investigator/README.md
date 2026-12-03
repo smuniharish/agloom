@@ -24,16 +24,16 @@ and stops it in reverse order:
 |---|---|
 | `create_agent(pattern="react")` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
 | `agent.with_structured_output(InvestigationReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
-| `MCPRuntime` (mcp-capability-router) | Registers the three stdio MCP servers in the FastAPI lifespan with `refresh=RefreshPolicy(on_register=True)`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. Capability metadata is stored in PostgreSQL. |
+| `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (PostgreSQL capability registry, six concurrent operations, 60 s operation timeout). Registers the three stdio MCP servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. Capability metadata is stored in PostgreSQL. |
 | `DefaultCapabilityRouter` | Offers the model only local tools and filesystem MCP tools, ranked with Ollama embeddings, the pgvector retriever, and a term-overlap reranker. |
-| `IntelligentSummarizationMiddleware` (ContextSage) | Summarizes long tool conversations above 16k tokens. |
+| `IntelligentSummarizationMiddleware` (`contextsage.integrations.langchain`) | Summarizes long tool conversations above 16k tokens, keeping the last 12 messages, with the chat model as summarizer. |
 | `BehaviorWeaveMiddleware` + `behavior_signals` | Stops repeated identical tool calls; decisions become Loop Engineering signals. State is stored in PostgreSQL. |
 | `ModelCallLimitMiddleware` (LangChain) | At most eight model calls per run. |
 | `PolicyManager` | agentbarrier policy for every tool call and for publishing decisions (`PostgresRuntimeStore`). |
-| `RefreshEngine` | Keeps the evidence index in sync with `workspace/`; fingerprints are stored in PostgreSQL, so restarts re-index only changes. |
+| `RefreshEngine` | Built from a `RefreshEngineConfig` (a `ResourceSource` for `workspace/` and a `RefreshOperation` that indexes it). Keeps the evidence index in sync with `workspace/`; fingerprints are stored in PostgreSQL, so restarts re-index only changes. |
 | `FeedbackManager` | Stores reviewer feedback on an investigation thread. |
 | Observers | Structured logs, Prometheus metrics (`agloom_engineering_change_investigator_*`), and Langfuse traces when keys are configured (`backend/observability.py`). |
-| `XAIRuntime` (langgraph-xai) | Explainability: run provenance stored in PostgreSQL. |
+| `XAIRuntime` (agxai) | Explainability: run provenance stored in PostgreSQL. |
 
 ## Investigation flow
 
@@ -178,8 +178,9 @@ The default suite is offline: it composes the real runtime with in-memory
 stores, a SQLite agentbarrier store, in-process FastMCP servers that mirror the
 real tool names, and a scripted chat model. Set `ENGINEERING_TEST_DATABASE_URL`
 to a disposable PostgreSQL database with pgvector to also run the PostgreSQL
-store tests, including the production wiring end to end. The tests drop and
-recreate their tables and the `agentbarrier` schema:
+store tests, including the agxai and BehaviorWeave store conformance suites
+and the production wiring end to end. The tests drop and recreate their tables
+and the `agentbarrier` schema:
 
 ```powershell
 docker run -d --rm --name engineering-test-db -e POSTGRES_USER=agloom `
@@ -196,9 +197,14 @@ uv run --frozen pytest
 | `engineering_documents` | Evidence documents and embeddings. |
 | `engineering_refresh_state` | RefreshEngine fingerprints. |
 | `engineering_mcp_capabilities` | Discovered MCP capabilities. |
-| `engineering_feedback` | Reviewer feedback. |
+| `engineering_feedback` | Reviewer feedback; idempotency keys are unique per tenant. |
 | `engineering_behavior_state` | BehaviorWeave pattern state. |
-| `engineering_xai_records` | Explainability records. |
+| `engineering_xai_records` | agxai explainability records, keyed by application, tenant, run, type, and ID. |
 | `engineering_investigations` | Investigations and their decision state. |
 | `engineering_release_register` | Published release decisions. |
 | schema `agentbarrier` | Policy actions, approvals, and audit receipts. |
+
+Each store implements the contract of its package (`FeedbackStore`,
+`BehaviorStateStore`, `CapabilityRegistry`, refresh-engine `StateStore`, and
+agxai `ProvenanceStore`). Startup upgrades `engineering_feedback` and
+`engineering_xai_records` tables created by earlier versions in place.

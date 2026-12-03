@@ -241,7 +241,7 @@ class ModelLoopEvaluator:
         criteria: Additional, trusted success criteria for the objective.
         max_result_chars: Maximum characters of the result shown to the model.
         instrument: Optional function that wraps the judge runnable, such as
-            `langgraph_xai.XAIRuntime.instrument`; `create_agent` passes the
+            `agxai.XAIRuntime.instrument`; `create_agent` passes the
             agent's explainability runtime when it creates the default judge.
 
     Raises:

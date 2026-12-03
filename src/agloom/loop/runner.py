@@ -270,8 +270,10 @@ class LoopRunner:
 
         @task(name="agloom_refresh")
         async def refresh() -> dict[str, Any]:
+            from refresh_engine import RefreshRequest
+
             run = _require_run()
-            result = await integrations.refresh.refresh()
+            result = await integrations.refresh.refresh(RefreshRequest())
             status = getattr(result, "status", "completed")
             details = {
                 "status": str(getattr(status, "value", status)),
@@ -614,7 +616,7 @@ def _with_notes(guidance: str | None, notes: Sequence[str]) -> str | None:
 
 
 async def _collect_feedback(manager: Any) -> list[str]:
-    from feedback_manager import FeedbackQuery, FeedbackStatus
+    from feedback_manager import FeedbackIdRequest, FeedbackQuery, FeedbackStatus
 
     thread_id = (get_config().get("configurable") or {}).get("thread_id")
     if manager is None or not thread_id:
@@ -632,7 +634,7 @@ async def _collect_feedback(manager: Any) -> list[str]:
         text = payload.get("text") or payload.get("comment") or payload.get("feedback")
         if text:
             texts.append(str(text))
-        await manager.acknowledge(event.feedback_id)
+        await manager.acknowledge(FeedbackIdRequest(feedback_id=event.feedback_id))
     return texts
 
 
@@ -645,19 +647,23 @@ async def _submit_feedback(
         FeedbackSource,
         FeedbackTarget,
         FeedbackTargetType,
+        SubmitFeedbackRequest,
     )
 
     thread_id = (get_config().get("configurable") or {}).get("thread_id")
     try:
         await manager.submit(
-            source=FeedbackSource.EVALUATOR,
-            category=FeedbackCategory.QUALITY,
-            target=FeedbackTarget(type=FeedbackTargetType.RUN, id=state.loop_id),
-            payload={"iteration": state.iteration, "feedback": list(feedback)},
-            execution_context=ExecutionContext(
-                thread_id=str(thread_id) if thread_id else None, run_id=state.loop_id
-            ),
-            idempotency_key=f"{state.loop_id}:{state.iteration}:evaluation",
+            SubmitFeedbackRequest(
+                source=FeedbackSource.EVALUATOR,
+                category=FeedbackCategory.QUALITY,
+                target=FeedbackTarget(type=FeedbackTargetType.RUN, id=state.loop_id),
+                payload={"iteration": state.iteration, "feedback": list(feedback)},
+                execution_context=ExecutionContext(
+                    thread_id=str(thread_id) if thread_id else None,
+                    run_id=state.loop_id,
+                ),
+                idempotency_key=f"{state.loop_id}:{state.iteration}:evaluation",
+            )
         )
     except Exception:
         _LOGGER.exception("recording loop evaluation feedback failed")
