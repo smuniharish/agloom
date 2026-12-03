@@ -73,7 +73,6 @@ EXPECTED = (
     "43_policy_mcp.py",
     "44_policy_postgres.py",
     "45_capability_routing.py",
-    "46_deep_agents.py",
     "47_postgres_checkpointer.py",
 )
 HELPERS = ("_support.py", "_mcp_server.py")

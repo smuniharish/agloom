@@ -1,0 +1,189 @@
+# Documentation site, built with Zensical: `uv run zensical build --strict`.
+# Preview locally with `uv run zensical serve`.
+
+[project]
+site_name = "Agloom"
+site_description = "Production-grade agent harness for LangChain and LangGraph: task-aware execution across eight topologies, policy-governed tools, and Loop Engineering."
+site_url = "https://agloom.readthedocs.io/en/latest/"
+site_author = "S Muni Harish"
+repo_name = "smuniharish/agloom"
+repo_url = "https://github.com/smuniharish/agloom"
+edit_uri = "edit/master/docs/"
+copyright = "Copyright &copy; 2026 S Muni Harish. Released under the Apache License 2.0."
+extra_css = ["stylesheets/extra.css"]
+
+nav = [
+  { "Home" = "index.md" },
+  { "Getting started" = [
+    "getting-started/index.md",
+    { "Why Agloom" = "getting-started/why-agloom.md" },
+    { "Installation" = "getting-started/installation.md" },
+    { "Quickstart" = "getting-started/quickstart.md" },
+    { "Configuration" = "getting-started/configuration.md" },
+  ] },
+  { "User guide" = [
+    "guide/index.md",
+    { "Concepts" = [
+      "guide/concepts/index.md",
+      { "Execution selection" = "guide/concepts/execution-selection.md" },
+      { "Topologies" = "guide/concepts/topologies.md" },
+      { "Capabilities and MCP" = "guide/concepts/capabilities.md" },
+      { "Policies and approvals" = "guide/concepts/policies.md" },
+      { "Loop Engineering" = "guide/concepts/loop-engineering.md" },
+      { "Execution limits and recursion" = "guide/concepts/limits.md" },
+      { "Observability" = "guide/concepts/observability.md" },
+      { "Errors" = "guide/concepts/errors.md" },
+    ] },
+    { "How-to guides" = [
+      "guide/how-to/index.md",
+      { "Write policies" = "guide/how-to/writing-policies.md" },
+      { "Run loops" = "guide/how-to/loops.md" },
+      { "Stream output" = "guide/how-to/streaming.md" },
+      { "Human-in-the-loop and resume" = "guide/how-to/human-in-the-loop.md" },
+      { "Return structured output" = "guide/how-to/structured-output.md" },
+      { "Deploy to production" = "guide/how-to/production.md" },
+      { "Test agents" = "guide/how-to/testing.md" },
+    ] },
+    { "Troubleshooting" = "guide/troubleshooting.md" },
+  ] },
+  { "Integrations" = [
+    "integrations/index.md",
+    { "LangChain middleware" = "integrations/middleware.md" },
+  ] },
+  { "Examples" = [
+    "examples/index.md",
+  ] },
+  { "Architecture" = [
+    "architecture/index.md",
+  ] },
+  { "Agent Skills" = [
+    "agent-skills/index.md",
+    { "agloom" = "agent-skills/agloom.md" },
+    { "agloom-extend" = "agent-skills/agloom-extend.md" },
+    { "Install in your agent" = "agent-skills/install.md" },
+    { "Evaluation" = "agent-skills/evaluation.md" },
+  ] },
+  { "Security" = "security.md" },
+  { "Benchmarks" = "benchmarks.md" },
+  { "API reference" = [
+    "api/index.md",
+    { "Agent" = "api/agent.md" },
+    { "Models" = "api/models.md" },
+    { "Policy" = "api/policy.md" },
+    { "Loop Engineering" = "api/loop.md" },
+    { "Capabilities" = "api/capabilities.md" },
+    { "Observability" = "api/observability.md" },
+    { "Errors" = "api/errors.md" },
+  ] },
+  { "Project" = [
+    { "Changelog" = "changelog.md" },
+    { "Contributing" = "development/contributing.md" },
+    { "Testing" = "development/testing.md" },
+  ] },
+]
+
+# `zensical build --strict` fails on any of these.
+[project.validation]
+invalid_links = true
+invalid_link_anchors = true
+unresolved_references = true
+unresolved_footnotes = true
+unused_definitions = true
+unused_footnotes = true
+shadowed_definitions = true
+shadowed_footnotes = true
+
+[project.theme]
+font = false
+logo = "assets/logo.svg"
+favicon = "assets/logo.svg"
+icon.repo = "fontawesome/brands/github"
+features = [
+  "content.action.edit",
+  "content.code.annotate",
+  "content.code.copy",
+  "content.tabs.link",
+  "navigation.footer",
+  "navigation.indexes",
+  "navigation.instant",
+  "navigation.sections",
+  "navigation.tabs",
+  "navigation.top",
+  "navigation.tracking",
+  "search.highlight",
+  "search.share",
+  "search.suggest",
+  "toc.follow",
+]
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "indigo"
+accent = "deep purple"
+toggle.icon = "material/weather-night"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "indigo"
+accent = "deep purple"
+toggle.icon = "material/weather-sunny"
+toggle.name = "Switch to light mode"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/github"
+link = "https://github.com/smuniharish/agloom"
+name = "Agloom on GitHub"
+
+[[project.extra.social]]
+icon = "fontawesome/brands/python"
+link = "https://pypi.org/project/agloom/"
+name = "Agloom on PyPI"
+
+# Click a diagram to open it full size, with zoom.
+[project.plugins.glightbox]
+
+[project.plugins.mkdocstrings.handlers.python]
+paths = ["src"]
+
+[project.plugins.mkdocstrings.handlers.python.options]
+docstring_style = "google"
+extensions = [{ griffe_pydantic = { schema = false } }]
+filters = ["!^_"]
+show_source = false
+show_root_heading = true
+show_root_full_path = false
+show_symbol_type_heading = true
+show_symbol_type_toc = true
+merge_init_into_class = true
+separate_signature = true
+show_signature_annotations = true
+signature_crossrefs = true
+members_order = "source"
+heading_level = 2
+
+[project.markdown_extensions]
+abbr = {}
+admonition = {}
+attr_list = {}
+def_list = {}
+footnotes = {}
+md_in_html = {}
+tables = {}
+toc.permalink = true
+pymdownx.betterem = {}
+pymdownx.details = {}
+pymdownx.emoji.emoji_index = "zensical.extensions.emoji.twemoji"
+pymdownx.emoji.emoji_generator = "zensical.extensions.emoji.to_svg"
+pymdownx.highlight.anchor_linenums = true
+pymdownx.highlight.line_spans = "__span"
+pymdownx.highlight.pygments_lang_class = true
+pymdownx.inlinehilite = {}
+pymdownx.keys = {}
+pymdownx.snippets.base_path = ["."]
+pymdownx.snippets.check_paths = true
+pymdownx.superfences = {}
+pymdownx.tabbed.alternate_style = true
+pymdownx.tasklist.custom_checkbox = true

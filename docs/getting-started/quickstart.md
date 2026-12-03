@@ -98,7 +98,7 @@ traced.invoke("Where is order A-1001?")
 react: selected from the task requirements
 ```
 
-See the full [event catalog](../concepts/observability.md#event-catalog).
+See the full [event catalog](../guide/concepts/observability.md#event-catalog).
 
 ## 4. Pin or constrain execution
 
@@ -114,7 +114,7 @@ constrained = create_agent(
 ```
 
 An allow-list always selects one of its topologies, never DIRECT. See
-[Execution selection](../concepts/execution-selection.md).
+[Execution selection](../guide/concepts/execution-selection.md).
 
 ## 5. Govern tool calls with a policy
 
@@ -161,7 +161,7 @@ No rule allows `cancel_order`, so it was never offered to the model or to task
 analysis. Analysis flagged cancelling as an action no available tool can
 perform, and the answer says so instead of pretending. To let a reviewer
 approve cancellations instead, see
-[Policies and approvals](../concepts/policies.md).
+[Policies and approvals](../guide/concepts/policies.md).
 
 ## 6. Keep going until the objective is met
 
@@ -199,7 +199,7 @@ iteration with an explicit termination reason.
 
 `invoke_loop` returns a [`LoopResult`][agloom.LoopResult] with the answer and
 the typed loop state, including every iteration's observation, evaluation, and
-decision. Learn more in [Loop Engineering](../concepts/loop-engineering.md).
+decision. Learn more in [Loop Engineering](../guide/concepts/loop-engineering.md).
 
 ## 7. Async and streaming
 
@@ -226,13 +226,13 @@ for token, metadata in agent.stream("Where is order A-1001?", stream_mode="messa
 `stream_mode="messages"` yields `(token, metadata)` pairs from every model call
 of the selected execution, including nested topology graphs. Agloom's internal
 decisions, such as task analysis, are never streamed. See
-[Streaming](../guides/streaming.md) for progress updates and Agloom events.
+[Streaming](../guide/how-to/streaming.md) for progress updates and Agloom events.
 
 ## Next steps
 
-- Understand the [architecture](../concepts/architecture.md) and the
-  [eight topologies](../concepts/topologies.md).
+- Understand the [architecture](../architecture/index.md) and the
+  [eight topologies](../guide/concepts/topologies.md).
 - Add approvals and exactly-once side effects with
-  [Writing policies](../guides/writing-policies.md).
-- Persist and resume runs: [Human-in-the-loop and resume](../guides/human-in-the-loop.md).
-- Explore the [examples](../examples/overview.md).
+  [Writing policies](../guide/how-to/writing-policies.md).
+- Persist and resume runs: [Human-in-the-loop and resume](../guide/how-to/human-in-the-loop.md).
+- Explore the [examples](../examples/index.md).

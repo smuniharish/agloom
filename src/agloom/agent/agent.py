@@ -98,8 +98,8 @@ from agloom.topology.base import (
 )
 
 if TYPE_CHECKING:
+    from agxai import XAIRuntime
     from feedback_manager import FeedbackManager
-    from langgraph_xai import XAIRuntime
     from mcp_capability_router import MCPRuntime
     from refresh_engine import RefreshEngine
 
@@ -297,7 +297,7 @@ class Agent(Runnable[Any, Any]):
 
     @property
     def xai(self) -> XAIRuntime | None:
-        """The langgraph-xai runtime, if explainability is configured."""
+        """The agxai runtime, if explainability is configured."""
         return self._settings.explainability
 
     @property

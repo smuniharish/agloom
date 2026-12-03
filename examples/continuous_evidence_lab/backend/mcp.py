@@ -10,7 +10,7 @@ from pathlib import Path
 from shutil import which
 from typing import Any
 
-from mcp_capability_router import MCPRuntime, RefreshPolicy
+from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
 from .config import APP_ROOT
 
@@ -83,17 +83,20 @@ def mcp_servers() -> dict[str, dict[str, Any]]:
 async def register_servers(runtime: MCPRuntime, servers: Mapping[str, Any]) -> None:
     """Register each server and discover its capabilities before serving runs.
 
-    `MCPRuntime.register_mcp` discovers nothing by itself; without
+    `MCPRuntime.register` discovers nothing by itself; without
     `RefreshPolicy(on_register=True)` the agent would see no MCP tools.
 
     A mapping value is a stdio server configuration; any other value is passed
-    to `MCPRuntime.register_mcp` as is (a URL, a FastMCP server, a client).
+    as the `RegisterServerRequest.target` as is (a URL, a FastMCP server, a
+    client).
     """
     for server_id, target in servers.items():
-        await runtime.register_mcp(
-            server_id,
-            {"mcpServers": {server_id: dict(target)}}
-            if isinstance(target, Mapping)
-            else target,
-            refresh=RefreshPolicy(on_register=True),
+        await runtime.register(
+            RegisterServerRequest(
+                server_id=server_id,
+                target={"mcpServers": {server_id: dict(target)}}
+                if isinstance(target, Mapping)
+                else target,
+                refresh=RefreshPolicy(on_register=True),
+            )
         )

@@ -22,7 +22,18 @@ from agloom import (
     Observer,
     create_agent,
 )
-from contextsage import IntelligentSummarizationMiddleware
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    ModelBudget,
+    ReductionConfig,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from langchain.agents.middleware import (
     AgentMiddleware,
     ModelCallLimitMiddleware,
@@ -33,7 +44,7 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.types import Command
-from mcp_capability_router import MCPRuntime
+from mcp_capability_router import ExecuteRequest, MCPRuntime
 
 from .auth import Principal
 from .governance import RELEASE_TOOL, policy_manager
@@ -193,7 +204,36 @@ def browser_observation(raw: str) -> dict[str, Any]:
 def _text(result: Any) -> str:
     if isinstance(result, BaseMessage):
         return str(result.text)
+    content = getattr(result, "content", None)
+    if isinstance(content, list):
+        # A FastMCP `CallToolResult`: join the text of its content blocks.
+        return "\n".join(
+            text
+            for block in content
+            if isinstance(text := getattr(block, "text", None), str)
+        )
     return str(result)
+
+
+def summarizer(model: BaseChatModel) -> IntelligentSummarizationMiddleware:
+    """ContextSage middleware that summarizes long run histories with `model`."""
+    counter = LangChainTokenCounter()
+    return IntelligentSummarizationMiddleware(
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("tokens", 24_000), keep=("messages", 16)
+                ),
+            )
+        )
+    )
 
 
 def build_agent(
@@ -269,16 +309,18 @@ def build_agent(
         if mcp is None:
             return json.dumps({"error": "browser validation is not configured"})
         observed = await mcp.execute(
-            RUN_CODE_CAPABILITY,
-            {
-                "code": (
-                    "async (page) => {"
-                    f"await page.goto({json.dumps(preview_url)});"
-                    "return {url: page.url(), "
-                    "snapshot: await page.locator('body').innerText()};"
-                    "}"
-                )
-            },
+            ExecuteRequest(
+                capability_id=RUN_CODE_CAPABILITY,
+                arguments={
+                    "code": (
+                        "async (page) => {"
+                        f"await page.goto({json.dumps(preview_url)});"
+                        "return {url: page.url(), "
+                        "snapshot: await page.locator('body').innerText()};"
+                        "}"
+                    )
+                },
+            )
         )
         payload = browser_observation(_text(observed))
         workspace.write_playwright_evidence(payload)
@@ -346,9 +388,7 @@ def build_agent(
         mcp=mcp,
         middleware=[
             ModelCallLimitMiddleware(run_limit=MODEL_CALLS_PER_ITERATION),
-            IntelligentSummarizationMiddleware(
-                model, trigger=("tokens", 24_000), keep=("messages", 16)
-            ),
+            summarizer(model),
             ReleaseGate(validator, scope),
         ],
         policy=policy_manager(

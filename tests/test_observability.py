@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import urllib.request
 from collections.abc import Callable
 from typing import Any
@@ -11,6 +12,7 @@ from prometheus_client import CollectorRegistry
 
 from agloom import (
     AgentEvent,
+    ConfigurationError,
     EventName,
     LangfuseObserver,
     LoggingObserver,
@@ -235,6 +237,11 @@ class TestLangfuse:
         )
         assert observer.callback_handlers
         observer.shutdown()
+
+    def test_requires_the_langfuse_extra(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setitem(sys.modules, "langfuse", None)
+        with pytest.raises(ConfigurationError, match=r"agloom\[langfuse\]"):
+            LangfuseObserver(client=FakeLangfuse())  # type: ignore[arg-type]
 
 
 def test_agent_events_reach_custom_observers(

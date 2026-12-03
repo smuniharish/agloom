@@ -63,7 +63,6 @@ auditable reasons.
 ```bash
 pip install agloom
 pip install "agloom[postgres]"          # PostgreSQL checkpointer and policy store
-pip install "agloom[postgres-binary]"   # the same, without a system libpq
 pip install "agloom[sqlite]"            # SQLite checkpointer
 ```
 

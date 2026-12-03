@@ -61,7 +61,6 @@ To run every script as a test, use `uv run pytest tests/test_examples.py -m netw
 | [`18_explainability.py`](18_explainability.py) | Explainability: opt-in capture of what the agent did, for audit and explanation. |
 | [`19_structured_output.py`](19_structured_output.py) | Structured output: validated Pydantic objects from any Agloom agent. |
 | [`45_capability_routing.py`](45_capability_routing.py) | Capability routing: show each request only the capabilities it needs. |
-| [`46_deep_agents.py`](46_deep_agents.py) | Deep Agents and Agloom, in both directions. |
 
 ## Persistence, people, and operations
 

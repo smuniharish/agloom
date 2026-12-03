@@ -17,15 +17,38 @@ from agentbarrier.runtime import PostgresRuntimeStore, RuntimePolicy, RuntimeSto
 from behaviorweave import BehaviorEngine, InMemoryBehaviorStateStore, InterventionType
 from behaviorweave import PolicyRule as BehaviorRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
-from contextsage import IntelligentSummarizationMiddleware
+from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    ModelBudget,
+    ReductionConfig,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from feedback_manager import FeedbackManager
 from feedback_manager.contracts.store import FeedbackStore
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_ollama import OllamaEmbeddings
 from langchain_openai import ChatOpenAI
-from mcp_capability_router import MCPRuntime, RefreshPolicy
-from refresh_engine import RefreshEngine, StateStoreABC
+from mcp_capability_router import (
+    MCPRuntime,
+    RefreshPolicy,
+    RegisterServerRequest,
+    ResiliencePolicy,
+    RuntimeConfig,
+)
+from refresh_engine import (
+    RefreshEngine,
+    RefreshEngineConfig,
+    RefreshRequest,
+    StateStore,
+)
 
 from agloom import (
     Agent,
@@ -76,7 +99,7 @@ class Backends:
 
     policies: PolicyCatalog
     feedback: FeedbackStore
-    refresh: StateStoreABC
+    refresh: StateStore
     policy: RuntimeStore
     audits: AuditRecords
     register: Any
@@ -126,6 +149,30 @@ def chat_model(settings: Settings) -> ChatOpenAI | None:
     )
 
 
+def summarization(
+    model: BaseChatModel, *, analysis: AnalysisConfig | None = None
+) -> IntelligentSummarizationMiddleware:
+    """Return the ContextSage middleware that summarizes histories above 100k tokens."""
+    counter = LangChainTokenCounter()
+    return IntelligentSummarizationMiddleware(
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("tokens", 100_000), keep=("messages", 8)
+                ),
+                analysis=analysis if analysis is not None else AnalysisConfig(),
+            )
+        )
+    )
+
+
 def build_agent(
     *,
     model: BaseChatModel,
@@ -133,6 +180,7 @@ def build_agent(
     mcp: MCPRuntime,
     policy: RuntimePolicy,
     telemetry: Telemetry,
+    context_analysis: AnalysisConfig | None = None,
 ) -> Agent:
     """Create the auditor's ReAct agent."""
     return create_agent(
@@ -145,9 +193,7 @@ def build_agent(
         capability_router=DefaultCapabilityRouter(capability_filter=LocalToolsOnly()),
         mcp=mcp,
         middleware=[
-            IntelligentSummarizationMiddleware(
-                model, trigger=("tokens", 100_000), keep=("messages", 8)
-            ),
+            summarization(model, analysis=context_analysis),
             BehaviorWeaveMiddleware(
                 BehaviorEngine(
                     policies=BEHAVIOR_RULES, state_store=InMemoryBehaviorStateStore()
@@ -168,11 +214,13 @@ async def open_runtime(
     model: BaseChatModel | None,
     mcp_targets: Mapping[str, Any],
     telemetry: Telemetry,
+    context_analysis: AnalysisConfig | None = None,
 ) -> AsyncIterator[Runtime]:
     """Start the MCP servers, refresh the policy index, and build the agent.
 
     The application can run without a model API key; audits then report that
-    the model is not configured.
+    the model is not configured. `context_analysis` overrides ContextSage's
+    content analysis, for example to disable its code detector offline.
     """
     async with AsyncExitStack() as stack:
         telemetry.start()
@@ -185,19 +233,30 @@ async def open_runtime(
 
         stack.callback(stop_telemetry)
         mcp = await stack.enter_async_context(
-            MCPRuntime(max_concurrency=3, operation_timeout=30.0)
+            MCPRuntime(
+                RuntimeConfig(
+                    max_concurrency=3,
+                    resilience=ResiliencePolicy(operation_timeout=30.0),
+                )
+            )
         )
         for server_id, target in mcp_targets.items():
-            await mcp.register_mcp(
-                server_id, target, refresh=RefreshPolicy(on_register=True)
+            await mcp.register(
+                RegisterServerRequest(
+                    server_id=server_id,
+                    target=target,
+                    refresh=RefreshPolicy(on_register=True),
+                )
             )
         refresh = RefreshEngine(
-            PolicyFileSource(settings.policies_file),
-            IndexOperation(backends.policies),
-            store=backends.refresh,
+            RefreshEngineConfig(
+                source=PolicyFileSource(settings.policies_file),
+                operation=IndexOperation(backends.policies),
+                store=backends.refresh,
+            )
         )
         stack.push_async_callback(refresh.close)
-        await refresh.refresh()
+        await refresh.refresh(RefreshRequest())
         feedback = FeedbackManager(store=backends.feedback)
         stack.push_async_callback(feedback.aclose)
         policy = runtime_policy(approval_ttl_seconds=settings.approval_ttl_seconds)
@@ -209,6 +268,7 @@ async def open_runtime(
                 mcp=mcp,
                 policy=policy,
                 telemetry=telemetry,
+                context_analysis=context_analysis,
             )
             stack.callback(agent.close)
             auditor = Auditor(

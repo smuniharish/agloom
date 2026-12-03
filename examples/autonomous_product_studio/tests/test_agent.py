@@ -11,8 +11,11 @@ from uuid import uuid4
 import pytest
 from agentbarrier.runtime import PolicyEffect, SQLiteRuntimeStore
 from agloom import RECONCILIATION_INTERRUPT
+from fastmcp.client.client import CallToolResult
 from langchain_core.messages import ToolMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from mcp.types import TextContent
+from mcp_capability_router import ExecuteRequest
 
 from backend.agent import (
     LOOP_POLICY,
@@ -305,22 +308,20 @@ class FakeRuntime:
     def __init__(self) -> None:
         self.calls: list[tuple[str, dict[str, Any]]] = []
 
-    async def execute(
-        self, capability_id: str, arguments: dict[str, Any]
-    ) -> ToolMessage:
-        self.calls.append((capability_id, arguments))
-        # The shape returned by Playwright MCP through langchain-mcp-adapters.
-        return ToolMessage(
+    async def execute(self, request: ExecuteRequest) -> CallToolResult:
+        self.calls.append((request.capability_id, dict(request.arguments)))
+        # The shape returned by Playwright MCP through FastMCP.
+        return CallToolResult(
             content=[
-                {
-                    "type": "text",
-                    "text": '### Result\n{"url":"http://target-preview/",'
+                TextContent(
+                    type="text",
+                    text='### Result\n{"url":"http://target-preview/",'
                     '"snapshot":"Product preview ready"}',
-                    "id": "lc_result",
-                },
-                {"type": "text", "text": "### Page\n- Page Title: Studio preview"},
+                ),
+                TextContent(type="text", text="### Page\n- Page Title: Studio preview"),
             ],
-            tool_call_id="call",
+            structured_content=None,
+            meta=None,
         )
 
 

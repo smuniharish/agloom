@@ -8,12 +8,14 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from feedback_manager import FeedbackIdRequest, SubmitFeedbackRequest
 from hypothesis import given
 from hypothesis import strategies as st
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.serde.event_hooks import register_serde_event_listener
 from langgraph.types import Command
+from refresh_engine import RefreshRequest
 
 from agloom import (
     LOOP_INTERRUPT,
@@ -995,7 +997,8 @@ class TestLoopExecution:
         acknowledged: list[str] = []
 
         class Refresh:
-            async def refresh(self) -> Any:
+            async def refresh(self, request: Any) -> Any:
+                assert isinstance(request, RefreshRequest)
                 refreshed.append(1)
                 return SimpleNamespace(status="completed", refreshed_count=2)
 
@@ -1008,11 +1011,11 @@ class TestLoopExecution:
                     SimpleNamespace(feedback_id="f1", payload={"text": "Cite sources."})
                 ]
 
-            async def acknowledge(self, feedback_id: str) -> None:
-                acknowledged.append(feedback_id)
+            async def acknowledge(self, request: FeedbackIdRequest) -> None:
+                acknowledged.append(request.feedback_id)
 
-            async def submit(self, **fields: Any) -> None:
-                submitted.append(fields)
+            async def submit(self, request: SubmitFeedbackRequest) -> None:
+                submitted.append(request)
 
         def judge(call: Call) -> AIMessage:
             if json.loads(call.last.text)["result"] == "fresh":
@@ -1042,7 +1045,7 @@ class TestLoopExecution:
         assert len(answers) == 2
         assert all("Cite sources." in answer.prompt for answer in answers)
         assert submitted
-        assert submitted[0]["payload"]["feedback"] == ["Refresh first."]
+        assert submitted[0].payload["feedback"] == ["Refresh first."]
         with pytest.raises(ConfigurationError, match="asynchronous"):
             agent.invoke("Report")
 
@@ -1248,10 +1251,10 @@ class TestLoopEdgeCases:
                 queried.append(query)
                 return [SimpleNamespace(feedback_id="f1", payload={"rating": 2})]
 
-            async def acknowledge(self, feedback_id: str) -> None:
+            async def acknowledge(self, request: FeedbackIdRequest) -> None:
                 return
 
-            async def submit(self, **fields: Any) -> None:
+            async def submit(self, request: SubmitFeedbackRequest) -> None:
                 raise RuntimeError("store down")
 
         def judge(call: Call) -> AIMessage:

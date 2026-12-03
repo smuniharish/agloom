@@ -28,14 +28,14 @@ and stops it in reverse order:
 |---|---|
 | `create_agent(pattern="react")` | Writes the audit; it may search the policies with the local `search_policies` tool. |
 | `agent.with_structured_output(AuditReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
-| `MCPRuntime` (mcp-capability-router) | Registers the Playwright, filesystem, and Everything stdio servers in the FastAPI lifespan with `refresh=RefreshPolicy(on_register=True)`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. |
+| `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (at most three concurrent server operations, a 30-second `ResiliencePolicy` timeout). Registers the Playwright, filesystem, and Everything stdio servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. |
 | `DefaultCapabilityRouter` with a local-tools filter | Audited pages are untrusted, so the model gets no browsing or file tools; the application collects that evidence itself. |
-| `IntelligentSummarizationMiddleware` (ContextSage) | Summarizes conversations above 100k tokens. |
+| `IntelligentSummarizationMiddleware` (`contextsage.integrations.langchain`) | Configured with a `LangChainMiddlewareConfig`/`ContextSageConfig`; summarizes conversations above 100k tokens and keeps the last 8 messages. |
 | `BehaviorWeaveMiddleware` + `behavior_signals` | Stops repeated identical policy searches; decisions become Loop Engineering signals. |
 | `PolicyManager` | agentbarrier policy for every tool call and for recording audits (`PostgresRuntimeStore`). |
-| `RefreshEngine` | Keeps the policy index in sync with `data/policies.json`; edits and removals are applied incrementally, and fingerprints are stored in PostgreSQL. |
-| `FeedbackManager` | Stores reviewer ratings and corrections in PostgreSQL. |
-| Observers | Structured logs, Prometheus metrics under `agloom_web_compliance_auditor_*` (including `agloom_web_compliance_auditor_audits_total{verdict}`), and Langfuse traces when keys are configured (`backend/observability.py`). |
+| `RefreshEngine` (refresh-engine 2) | Built from a `RefreshEngineConfig` with the `PolicyFileSource` (`ResourceSource`), `IndexOperation` (`RefreshOperation`), and `PostgresRefreshStore` (`StateStore`); keeps the policy index in sync with `data/policies.json`, applying edits and removals incrementally, and stores fingerprints in PostgreSQL. |
+| `FeedbackManager` (feedback-manager 0.3) | Receives `SubmitFeedbackRequest`s and stores reviewer ratings and corrections in PostgreSQL (`PostgresFeedbackStore`, idempotent per tenant). |
+| Observers | Structured logs, Prometheus metrics under `agloom_web_compliance_auditor_*` (including `agloom_web_compliance_auditor_audits_total{verdict}`), and Langfuse traces when keys are configured (`backend/observability.py`; the project installs `agloom[langfuse]`). |
 
 ## Audit flow
 
@@ -144,7 +144,10 @@ from `data/policies.json` at startup; audits are lost) or move the data with
 
 Requires Python 3.12+, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
 `all-minilm` (for example the `db` and `ollama` services of the compose file).
-The MCP servers start with `npx` at pinned versions.
+The MCP servers start with `npx` at pinned versions. Until mcp-capability-router
+3.0.0 is on PyPI, uv installs it from a checkout at `../../../mcp-capabilty-router`
+(next to the agloom repository); the compose file passes the same folder to the
+backend image build as the `mcp-capability-router` build context.
 
 ```powershell
 uv sync --frozen

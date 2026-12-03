@@ -44,7 +44,8 @@ Run these before opening a pull request.
 | Types | `uv run pyrefly check` |
 | Tests | `uv run pytest` |
 | Coverage | `uv run pytest --cov` (fails below 100% branch coverage) |
-| Documentation | `uv run mkdocs build --strict` |
+| Documentation | `uv run zensical build --strict`, then `uv run python scripts/check_site_links.py` |
+| Agent Skills | `uv run pytest tests/test_skill.py --no-cov` |
 | Diagrams | `python scripts/render_diagrams.py --check` |
 
 ### Tests
@@ -77,15 +78,16 @@ lockfile, tests, and README.
 
 ## Documentation
 
-The documentation is built with MkDocs and Material and published on
+The documentation is built with [Zensical](https://zensical.org/) and published on
 [Read the Docs](https://agloom.readthedocs.io/).
 
 ```bash
-uv run mkdocs serve           # live preview at http://127.0.0.1:8000
-uv run mkdocs build --strict  # the build CI and Read the Docs run; warnings fail it
+uv run zensical serve                          # live preview at http://127.0.0.1:8000
+uv run zensical build --strict                 # the build Read the Docs runs; warnings fail it
+uv run python scripts/check_site_links.py      # every internal link and anchor in site/ resolves
 ```
 
-- Pages live in `docs/`; the navigation is in `mkdocs.yml`.
+- Pages live in `docs/`; the navigation and theme are in `zensical.toml`.
 - The API reference is generated from docstrings (Google style) of the
   public names exported by `agloom`.
 - Prefer including tested example files with snippets
@@ -116,10 +118,14 @@ python scripts/render_diagrams.py --check              # verify renders are curr
 
 Commit the sources and the rendered PNGs together.
 
-## Agent Skill
+## Agent Skills
 
-The Agent Skill in `agloom-skills/skills/agloom` teaches coding agents to use
-Agloom. Update it in the same pull request whenever public behavior changes.
+The Agent Skills in `agloom-skills/skills/` teach coding agents to use
+(`agloom`) and extend (`agloom-extend`) Agloom. Update them in the same pull
+request whenever public behavior changes, keep `metadata.version` equal to the
+package version, and keep `REQUIRED` in `agloom/scripts/verify_setup.py` equal
+to the core dependency ranges. `tests/test_skill.py` enforces all three; see
+[agloom-skills/validation/README.md](agloom-skills/validation/README.md).
 
 ## Release process (maintainers)
 

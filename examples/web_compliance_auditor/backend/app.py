@@ -10,6 +10,8 @@ from uuid import UUID
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from mcp_capability_router import ServerRequest
+from refresh_engine import RefreshRequest
 
 from .auditor import AuditError, Auditor
 from .governance import RECORD_AUDIT
@@ -69,7 +71,7 @@ def create_app(runtime_factory: RuntimeFactory = production_runtime) -> FastAPI:
         records = await runtime.mcp.registry.list()
         return {
             "servers": {
-                server: str(await runtime.mcp.health(server))
+                server: str(await runtime.mcp.health(ServerRequest(server_id=server)))
                 for server in runtime.mcp.servers
             },
             "capabilities": [
@@ -140,7 +142,7 @@ def create_app(runtime_factory: RuntimeFactory = production_runtime) -> FastAPI:
 
     @app.post("/api/policies/refresh")
     async def refresh(runtime: RuntimeDependency) -> dict[str, Any]:
-        result = await runtime.refresh.refresh()
+        result = await runtime.refresh.refresh(RefreshRequest())
         return {
             "status": str(result.status),
             "discovered": result.discovered_count,

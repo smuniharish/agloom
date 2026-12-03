@@ -1,17 +1,31 @@
 """Context management: ContextSage summarizes long histories without losing facts.
 
-`contextsage.IntelligentSummarizationMiddleware` replaces LangChain's
-summarization middleware with an information-aware one: it compacts structured
-content, writes a summary, and verifies that must-keep facts (IDs, numbers,
-addresses) survived. Pass it in `middleware=`; Agloom applies middleware to
-every agent it builds. The hook receives a content-free event per rewrite.
+`contextsage.integrations.langchain.IntelligentSummarizationMiddleware` replaces
+LangChain's summarization middleware with an information-aware one: it compacts
+structured content, writes a summary, and verifies that must-keep facts (IDs,
+numbers, addresses) survived. Pass it in `middleware=`; Agloom applies
+middleware to every agent it builds. The configured `EventSink` receives a
+content-free event per rewrite.
 
 Run:
     uv run python examples/14_context.py
 """
 
 from _support import real_model, verified_text
-from contextsage import IntelligentSummarizationMiddleware, SummarizationEvent
+from contextsage import (
+    BudgetConfig,
+    ContextSageConfig,
+    EventSink,
+    ModelBudget,
+    ReductionConfig,
+    SummarizationEvent,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 
 from agloom import create_agent
 
@@ -32,21 +46,43 @@ CONVERSATION = [
 ]
 
 
+class Recorder(EventSink):
+    """Keeps every summarization event for inspection."""
+
+    def __init__(self) -> None:
+        self.events: list[SummarizationEvent] = []
+
+    async def emit(self, event: SummarizationEvent) -> None:
+        self.events.append(event)
+
+
 def main() -> None:
     model = real_model()
-    rewrites: list[SummarizationEvent] = []
+    recorder = Recorder()
+    counter = LangChainTokenCounter()
     summarizer = IntelligentSummarizationMiddleware(
-        model,
-        trigger=("messages", 6),
-        keep=("messages", 2),
-        observability_hook=rewrites.append,
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("messages", 6), keep=("messages", 2)
+                ),
+                sink=recorder,
+            )
+        )
     )
     agent = create_agent(model=model, pattern="react", middleware=[summarizer])
 
     answer = agent.invoke(CONVERSATION)
 
-    assert rewrites, "the history should have been summarized"
-    event = rewrites[-1]
+    assert recorder.events, "the history should have been summarized"
+    event = recorder.events[-1]
     print(verified_text(answer, "ORD-48213", "CASE-7781", "Harbor"))
     print(
         f"Summarized {event.input_messages} -> {event.output_messages} messages; "

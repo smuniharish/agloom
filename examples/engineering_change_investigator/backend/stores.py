@@ -18,26 +18,38 @@ from typing import Any
 from uuid import UUID
 
 import psycopg
-from behaviorweave import BehaviorState, StateStoreError
+from agxai import (
+    CanonicalEvent,
+    Execution,
+    ExecutionContext,
+    ProvenanceLink,
+    ProvenanceStore,
+    StoreFilter,
+)
+from agxai.core.contracts import StoreQuery
+from agxai.core.models import XAIEvent
+from behaviorweave import BehaviorState, BehaviorStateStore, StateStoreError
 from feedback_manager import (
     FeedbackConflictError,
     FeedbackEvent,
     FeedbackNotFoundError,
     FeedbackQuery,
-    FeedbackStatus,
     FeedbackStoreError,
     validate_transition,
 )
-from feedback_manager.contracts.store import FeedbackStore
-from langgraph_xai import Execution, ExecutionContext, ProvenanceLink, ProvenanceStore
-from langgraph_xai.core.models import XAIEvent
-from langgraph_xai.storage import StoreFilter
+from feedback_manager.contracts.store import (
+    FeedbackStore,
+    GetFeedbackRequest,
+    TransitionFeedbackRequest,
+)
 from mcp_capability_router import (
     Capability,
+    CapabilityRegistry,
     CapabilityType,
     Prompt,
     PromptArgument,
     Resource,
+    ResourceTemplate,
     Tool,
 )
 from pgvector.psycopg import register_vector
@@ -46,8 +58,8 @@ from psycopg_pool import ConnectionPool
 from refresh_engine import (
     ResourceFingerprint,
     ResourceState,
-    StateStoreABC,
-    StateTransactionABC,
+    StateStore,
+    StateTransaction,
 )
 from refresh_engine import StateStoreError as RefreshStoreError
 
@@ -100,24 +112,36 @@ def table_counts(pool: ConnectionPool) -> dict[str, int]:
 
 
 class PostgresFeedbackStore(FeedbackStore):
-    """Durable `FeedbackManager` storage."""
+    """Durable `FeedbackManager` storage.
+
+    Idempotency keys are unique per tenant; events without an execution
+    context share the unscoped partition.
+    """
 
     def __init__(self, pool: ConnectionPool) -> None:
         self._pool = pool
 
     def initialize(self) -> None:
-        """Create the feedback table."""
+        """Create the feedback table, upgrading one created before tenancy."""
         with self._pool.connection() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS engineering_feedback (
                     feedback_id UUID PRIMARY KEY,
-                    idempotency_key TEXT UNIQUE,
+                    idempotency_key TEXT,
+                    tenant_id TEXT,
                     target_type TEXT NOT NULL,
                     target_id TEXT NOT NULL,
                     status TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL,
                     payload JSONB NOT NULL
                 );
+                ALTER TABLE engineering_feedback
+                    ADD COLUMN IF NOT EXISTS tenant_id TEXT;
+                ALTER TABLE engineering_feedback
+                    DROP CONSTRAINT IF EXISTS engineering_feedback_idempotency_key_key;
+                CREATE UNIQUE INDEX IF NOT EXISTS engineering_feedback_idempotency
+                    ON engineering_feedback (COALESCE(tenant_id, ''), idempotency_key)
+                    WHERE idempotency_key IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS engineering_feedback_target
                     ON engineering_feedback (target_type, target_id, status);
                 """)
@@ -126,22 +150,13 @@ class PostgresFeedbackStore(FeedbackStore):
         """Store an event, or return the one stored with its idempotency key."""
         return await asyncio.to_thread(self._create, feedback)
 
-    async def get(self, feedback_id: UUID) -> FeedbackEvent | None:
-        """Return the event with `feedback_id`, if any."""
-        return await asyncio.to_thread(self._get, feedback_id)
+    async def get(self, request: GetFeedbackRequest) -> FeedbackEvent | None:
+        """Return the event with `request.feedback_id`, if any."""
+        return await asyncio.to_thread(self._get, request.feedback_id)
 
-    async def transition(
-        self,
-        feedback_id: UUID,
-        status: FeedbackStatus,
-        *,
-        expected: FeedbackStatus,
-        resolution: Mapping[str, Any] | None = None,
-    ) -> FeedbackEvent:
-        """Atomically move an event from `expected` to `status`."""
-        return await asyncio.to_thread(
-            self._transition, feedback_id, status, expected, resolution
-        )
+    async def transition(self, request: TransitionFeedbackRequest) -> FeedbackEvent:
+        """Atomically move an event from `request.expected` to `request.status`."""
+        return await asyncio.to_thread(self._transition, request)
 
     async def query(self, query: FeedbackQuery) -> Sequence[FeedbackEvent]:
         """Return the matching events in creation order."""
@@ -149,21 +164,25 @@ class PostgresFeedbackStore(FeedbackStore):
 
     def _create(self, feedback: FeedbackEvent) -> FeedbackEvent:
         key = feedback.idempotency_key
+        tenant = _tenant(feedback)
         with self._pool.connection() as connection, connection.transaction():
-            if key is not None and (existing := self._by_key(connection, key)):
+            if key is not None and (existing := self._by_key(connection, tenant, key)):
                 return existing
             try:
                 inserted = connection.execute(
                     """
                     INSERT INTO engineering_feedback (feedback_id, idempotency_key,
-                        target_type, target_id, status, created_at, payload)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (idempotency_key) DO NOTHING
+                        tenant_id, target_type, target_id, status, created_at, payload)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (COALESCE(tenant_id, ''), idempotency_key)
+                        WHERE idempotency_key IS NOT NULL
+                    DO NOTHING
                     RETURNING feedback_id
                     """,
                     (
                         feedback.feedback_id,
                         key,
+                        tenant,
                         str(feedback.target.type),
                         feedback.target.id,
                         feedback.status.value,
@@ -178,16 +197,21 @@ class PostgresFeedbackStore(FeedbackStore):
                 ) from error
         if inserted is None and key is not None:
             with self._pool.connection() as connection:
-                existing = self._by_key(connection, key)
+                existing = self._by_key(connection, tenant, key)
             if existing is not None:
                 return existing
         return feedback
 
     @staticmethod
-    def _by_key(connection: psycopg.Connection[Any], key: str) -> FeedbackEvent | None:
+    def _by_key(
+        connection: psycopg.Connection[Any], tenant: str | None, key: str
+    ) -> FeedbackEvent | None:
         row = connection.execute(
-            "SELECT payload FROM engineering_feedback WHERE idempotency_key = %s",
-            (key,),
+            """
+            SELECT payload FROM engineering_feedback
+            WHERE COALESCE(tenant_id, '') = %s AND idempotency_key = %s
+            """,
+            (tenant or "", key),
         ).fetchone()
         return FeedbackEvent.model_validate(row[0]) if row else None
 
@@ -199,13 +223,12 @@ class PostgresFeedbackStore(FeedbackStore):
             ).fetchone()
         return FeedbackEvent.model_validate(row[0]) if row else None
 
-    def _transition(
-        self,
-        feedback_id: UUID,
-        status: FeedbackStatus,
-        expected: FeedbackStatus,
-        resolution: Mapping[str, Any] | None,
-    ) -> FeedbackEvent:
+    def _transition(self, request: TransitionFeedbackRequest) -> FeedbackEvent:
+        feedback_id, status, expected = (
+            request.feedback_id,
+            request.status,
+            request.expected,
+        )
         with self._pool.connection() as connection, connection.transaction():
             row = connection.execute(
                 """
@@ -228,9 +251,7 @@ class PostgresFeedbackStore(FeedbackStore):
                 )
             if validate_transition(feedback_id, expected, status).idempotent:
                 return current
-            updated = current.with_status(
-                status, resolution=dict(resolution) if resolution is not None else None
-            )
+            updated = current.with_status(status, resolution=request.resolution)
             connection.execute(
                 """
                 UPDATE engineering_feedback SET status = %s, payload = %s
@@ -249,6 +270,7 @@ class PostgresFeedbackStore(FeedbackStore):
         values: list[Any] = []
         for column, value in (
             ("idempotency_key", query.idempotency_key),
+            ("tenant_id", query.tenant_id),
             ("target_type", query.target_type),
             ("target_id", query.target_id),
             ("status", query.status.value if query.status is not None else None),
@@ -256,6 +278,8 @@ class PostgresFeedbackStore(FeedbackStore):
             if value is not None:
                 clauses.append(f"{column} = %s")
                 values.append(str(value))
+        if query.unscoped_only:
+            clauses.append("tenant_id IS NULL")
         if query.created_after is not None:
             clauses.append("created_at >= %s")
             values.append(query.created_after)
@@ -282,7 +306,12 @@ class PostgresFeedbackStore(FeedbackStore):
         return matches
 
 
-class PostgresBehaviorStateStore:
+def _tenant(feedback: FeedbackEvent) -> str | None:
+    context = feedback.execution_context
+    return None if context is None else context.tenant_id
+
+
+class PostgresBehaviorStateStore(BehaviorStateStore):
     """Durable BehaviorWeave pattern state with per-key serialized updates."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -300,8 +329,42 @@ class PostgresBehaviorStateStore:
                 )
                 """)
 
-    def get(self, key: str) -> BehaviorState | None:
+    async def get(self, key: str) -> BehaviorState | None:
         """Return the state stored under `key`."""
+        return await asyncio.to_thread(self._get, key)
+
+    async def put(self, key: str, state: BehaviorState) -> None:
+        """Store `state` under `key`."""
+        if not isinstance(state, BehaviorState):
+            raise StateStoreError("put requires a BehaviorState")
+        await asyncio.to_thread(self._put, key, state)
+
+    async def update(
+        self, key: str, fn: Callable[[BehaviorState | None], BehaviorState]
+    ) -> BehaviorState:
+        """Replace the state under `key` with `fn(current)`, serialized per key."""
+        return await asyncio.to_thread(self._update, key, fn)
+
+    async def delete(self, key: str) -> None:
+        """Remove the state stored under `key`."""
+        await asyncio.to_thread(
+            self._execute,
+            "DELETE FROM engineering_behavior_state WHERE state_key = %s",
+            (key,),
+        )
+
+    async def delete_scope(self, scope: str) -> int:
+        """Remove every state of `scope` and return how many were removed."""
+        return await asyncio.to_thread(
+            self._execute,
+            "DELETE FROM engineering_behavior_state WHERE payload->>'scope' = %s",
+            (scope,),
+        )
+
+    async def close(self) -> None:
+        """Keep the shared pool open; the application closes it."""
+
+    def _get(self, key: str) -> BehaviorState | None:
         with self._pool.connection() as connection:
             row = connection.execute(
                 "SELECT payload FROM engineering_behavior_state WHERE state_key = %s",
@@ -309,15 +372,13 @@ class PostgresBehaviorStateStore:
             ).fetchone()
         return BehaviorState.from_dict(row[0]) if row else None
 
-    def put(self, key: str, state: BehaviorState) -> None:
-        """Store `state` under `key`."""
+    def _put(self, key: str, state: BehaviorState) -> None:
         with self._pool.connection() as connection:
             self._write(connection, key, state)
 
-    def update(
+    def _update(
         self, key: str, fn: Callable[[BehaviorState | None], BehaviorState]
     ) -> BehaviorState:
-        """Replace the state under `key` with `fn(current)`, serialized per key."""
         with self._pool.connection() as connection, connection.transaction():
             connection.execute(
                 "SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", (key,)
@@ -332,12 +393,9 @@ class PostgresBehaviorStateStore:
             self._write(connection, key, state)
         return state
 
-    def delete(self, key: str) -> None:
-        """Remove the state stored under `key`."""
+    def _execute(self, statement: str, values: tuple[Any, ...]) -> int:
         with self._pool.connection() as connection:
-            connection.execute(
-                "DELETE FROM engineering_behavior_state WHERE state_key = %s", (key,)
-            )
+            return connection.execute(statement, values).rowcount
 
     @staticmethod
     def _write(
@@ -359,11 +417,12 @@ class PostgresBehaviorStateStore:
 _CAPABILITY_TYPES: dict[CapabilityType, type[Capability]] = {
     CapabilityType.TOOL: Tool,
     CapabilityType.RESOURCE: Resource,
+    CapabilityType.RESOURCE_TEMPLATE: ResourceTemplate,
     CapabilityType.PROMPT: Prompt,
 }
 
 
-class PostgresCapabilityRegistry:
+class PostgresCapabilityRegistry(CapabilityRegistry):
     """Durable MCP capability metadata for `mcp_capability_router.MCPRuntime`."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -411,6 +470,13 @@ class PostgresCapabilityRegistry:
             (capability_id,),
         )
         return rows[0] if rows else None
+
+    async def get_many(self, capability_ids: Iterable[str]) -> dict[str, Capability]:
+        """Return the stored capabilities among `capability_ids`, by ID."""
+        rows = await asyncio.to_thread(
+            self._select, "WHERE capability_id = ANY(%s)", (list(capability_ids),)
+        )
+        return {row.capability_id: row for row in rows}
 
     async def list(
         self,
@@ -482,7 +548,7 @@ def _capability(payload: Mapping[str, Any]) -> Capability:
     return _CAPABILITY_TYPES[kind](**values)
 
 
-class PostgresRefreshStore(StateStoreABC):
+class PostgresRefreshStore(StateStore):
     """Durable `RefreshEngine` fingerprints, so restarts refresh only changes."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -502,7 +568,7 @@ class PostgresRefreshStore(StateStoreABC):
         """Return the last committed state of every resource."""
         return await asyncio.to_thread(self._load_all)
 
-    def transaction(self) -> PostgresRefreshTransaction:
+    async def transaction(self) -> PostgresRefreshTransaction:
         """Create a transaction that applies its changes atomically."""
         return PostgresRefreshTransaction(self._pool)
 
@@ -514,7 +580,7 @@ class PostgresRefreshStore(StateStoreABC):
         return MappingProxyType({row[0]: _resource_state(row[1]) for row in rows})
 
 
-class PostgresRefreshTransaction(StateTransactionABC):
+class PostgresRefreshTransaction(StateTransaction):
     """Applies staged refresh state changes in one database transaction."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -578,21 +644,22 @@ _RECORD_TYPES: dict[str, type[Any]] = {
     "ProvenanceLink": ProvenanceLink,
     **_event_types(),
 }
-type _Record = Execution | ProvenanceLink | XAIEvent
+type _Record = Execution | ProvenanceLink | CanonicalEvent
 
 
 class PostgresProvenanceStore(ProvenanceStore):
-    """Durable langgraph-xai executions, provenance links, and events.
+    """Durable agxai executions, provenance links, and canonical events.
 
-    Records are upserted by type and ID (the latest write wins); queries are
-    scoped to one application and tenant, and link lookups to one run.
+    Records are upserted by application, tenant, run, type, and ID (the latest
+    write wins); queries are scoped to one application and tenant, and
+    lookups, link traversals, and deletions to one run.
     """
 
     def __init__(self, pool: ConnectionPool) -> None:
         self._pool = pool
 
     def initialize(self) -> None:
-        """Create the provenance table and its lookup indexes."""
+        """Create the provenance table, upgrading one keyed by type and ID only."""
         with self._pool.connection() as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS engineering_xai_records (
@@ -605,18 +672,23 @@ class PostgresProvenanceStore(ProvenanceStore):
                     sequence BIGINT NOT NULL,
                     source_id TEXT,
                     target_id TEXT,
-                    payload JSONB NOT NULL,
-                    PRIMARY KEY (record_type, record_id)
+                    payload JSONB NOT NULL
                 );
+                ALTER TABLE engineering_xai_records
+                    DROP CONSTRAINT IF EXISTS engineering_xai_records_pkey;
+                CREATE UNIQUE INDEX IF NOT EXISTS engineering_xai_records_key
+                    ON engineering_xai_records
+                    (application_id, tenant_id, run_id, record_type, record_id);
                 CREATE INDEX IF NOT EXISTS engineering_xai_records_id
-                    ON engineering_xai_records (record_id);
-                CREATE INDEX IF NOT EXISTS engineering_xai_records_scope
-                    ON engineering_xai_records (application_id, tenant_id, run_id);
+                    ON engineering_xai_records
+                    (application_id, tenant_id, run_id, record_id);
                 CREATE INDEX IF NOT EXISTS engineering_xai_records_target
-                    ON engineering_xai_records (run_id, target_id)
+                    ON engineering_xai_records
+                    (application_id, tenant_id, run_id, target_id)
                     WHERE target_id IS NOT NULL;
                 CREATE INDEX IF NOT EXISTS engineering_xai_records_source
-                    ON engineering_xai_records (run_id, source_id)
+                    ON engineering_xai_records
+                    (application_id, tenant_id, run_id, source_id)
                     WHERE source_id IS NOT NULL;
                 """)
 
@@ -624,23 +696,26 @@ class PostgresProvenanceStore(ProvenanceStore):
         """Insert or replace one record."""
         await asyncio.to_thread(self._write, item)
 
-    async def get(self, entity_id: str) -> _Record | None:
-        """Return the record with ID `entity_id`.
+    async def get(self, entity_id: str, *, context: ExecutionContext) -> _Record | None:
+        """Return the record with ID `entity_id` in the context's run.
 
         Raises:
-            LookupError: If records of different types share the ID.
+            LookupError: If records of different types in the run share the ID.
         """
         rows = await asyncio.to_thread(
             self._rows,
-            "SELECT record_type, payload FROM engineering_xai_records "
-            "WHERE record_id = %s",
-            (entity_id,),
+            """
+            SELECT record_type, payload FROM engineering_xai_records
+            WHERE record_id = %s
+              AND application_id = %s AND tenant_id = %s AND run_id = %s
+            """,
+            (entity_id, *_scope(context)),
         )
         if len(rows) > 1:
             raise LookupError("entity ID is ambiguous; use an isolation-aware query")
         return _load_record(rows[0]) if rows else None
 
-    async def query(self, query: Any) -> AsyncIterator[_Record]:
+    async def query(self, query: StoreQuery) -> AsyncIterator[_Record]:
         """Yield the records of one application and tenant in a stable order."""
         if not isinstance(query, StoreFilter):
             raise TypeError("PostgresProvenanceStore requires a StoreFilter")
@@ -685,6 +760,10 @@ class PostgresProvenanceStore(ProvenanceStore):
         """Return the links out of `entity_id` within the context's run."""
         return await self._links("source_id", entity_id, context)
 
+    async def delete_run(self, context: ExecutionContext) -> int:
+        """Delete every record of the context's run and return how many."""
+        return await asyncio.to_thread(self._delete_run, context)
+
     async def close(self) -> None:
         """Keep the shared pool open; the application closes it."""
 
@@ -699,12 +778,11 @@ class PostgresProvenanceStore(ProvenanceStore):
               AND application_id = %s AND tenant_id = %s AND run_id = %s
             ORDER BY recorded_at, sequence, record_id
             """,
-            (entity_id, context.application_id, context.tenant_id, str(context.run_id)),
+            (entity_id, *_scope(context)),
         )
         return tuple(ProvenanceLink.model_validate(row[1]) for row in rows)
 
     def _write(self, item: _Record) -> None:
-        context = item.context
         link = isinstance(item, ProvenanceLink)
         with self._pool.connection() as connection:
             connection.execute(
@@ -713,10 +791,8 @@ class PostgresProvenanceStore(ProvenanceStore):
                     application_id, tenant_id, run_id, recorded_at, sequence,
                     source_id, target_id, payload)
                 VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
-                ON CONFLICT (record_type, record_id) DO UPDATE SET
-                    application_id = EXCLUDED.application_id,
-                    tenant_id = EXCLUDED.tenant_id,
-                    run_id = EXCLUDED.run_id,
+                ON CONFLICT (application_id, tenant_id, run_id, record_type, record_id)
+                DO UPDATE SET
                     recorded_at = EXCLUDED.recorded_at,
                     sequence = EXCLUDED.sequence,
                     source_id = EXCLUDED.source_id,
@@ -726,9 +802,7 @@ class PostgresProvenanceStore(ProvenanceStore):
                 (
                     type(item).__name__,
                     str(item.id),
-                    context.application_id,
-                    context.tenant_id,
-                    str(context.run_id),
+                    *_scope(item.context),
                     item.timestamp,
                     int(getattr(item, "sequence", -1)),
                     str(item.source_id) if link else None,
@@ -737,9 +811,24 @@ class PostgresProvenanceStore(ProvenanceStore):
                 ),
             )
 
+    def _delete_run(self, context: ExecutionContext) -> int:
+        with self._pool.connection() as connection:
+            cursor = connection.execute(
+                """
+                DELETE FROM engineering_xai_records
+                WHERE application_id = %s AND tenant_id = %s AND run_id = %s
+                """,
+                _scope(context),
+            )
+            return cursor.rowcount
+
     def _rows(self, statement: str, values: tuple[Any, ...]) -> list[tuple[Any, ...]]:
         with self._pool.connection() as connection:
             return connection.execute(statement, values).fetchall()
+
+
+def _scope(context: ExecutionContext) -> tuple[str, str, str]:
+    return (context.application_id, context.tenant_id, str(context.run_id))
 
 
 def _load_record(row: tuple[Any, ...]) -> _Record:

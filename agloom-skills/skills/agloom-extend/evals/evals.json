@@ -1,0 +1,48 @@
+{
+  "skill_name": "agloom-extend",
+  "evals": [
+    {
+      "id": 1,
+      "prompt": "Write an Agloom observer that sends every runtime event to our in-house audit service through the AuditClient in files/audit_client/client.py. The service is slow, so the agent must never wait for it, and nothing may be lost on shutdown. Include tests.",
+      "expected_output": "An Observer subclass whose on_event only enqueues a flat record, a flush that drains the buffer to AuditClient.send_batch, an idempotent shutdown that flushes, tests built from assets/test_observer.py with the scripted model, and a passing scripts/check_extension.py run.",
+      "files": [
+        "files/audit_client/client.py"
+      ],
+      "assertions": [
+        "The class subclasses agloom.Observer and implements on_event",
+        "on_event does not call AuditClient.send_batch or any network method directly",
+        "flush sends buffered records with AuditClient.send_batch",
+        "shutdown flushes and can be called twice without error",
+        "Records do not include prompts, tool arguments, or credentials",
+        "Tests run offline with a scripted chat model",
+        "scripts/check_extension.py is run against the observer factory and reports every promise holds"
+      ]
+    },
+    {
+      "id": 2,
+      "prompt": "Our Agloom loop generates a migration script. Write a loop evaluator that completes only when the script parses with sqlglot and contains no DROP TABLE, and gives the agent feedback otherwise. Prove it works.",
+      "expected_output": "A deterministic evaluator with evaluate (and aevaluate) that enriches the observation with objective_progress or validation_passed and feedback, delegates to DefaultLoopEvaluator, is passed as loop_evaluator=, and is tested with assets/test_loop_evaluator.py patterns and scripts/check_extension.py.",
+      "files": [],
+      "assertions": [
+        "evaluate has the signature (state, observation, policy) and returns a LoopEvaluation",
+        "Completion is signalled with objective_complete, validation_passed, or objective_progress 1.0",
+        "Failed checks add actionable feedback strings for the next iteration",
+        "The evaluator delegates to DefaultLoopEvaluator or otherwise tracks stagnation and failures",
+        "The evaluator makes no model calls and is deterministic",
+        "Tests cover a passing script, a script with DROP TABLE, and an unparsable script"
+      ]
+    },
+    {
+      "id": 3,
+      "prompt": "I wrote a CapabilityFilter for Agloom that hides billing tools from free-plan tenants, but free users still get billing answers and paid users sometimes lose the tools. The filter reads the tenant from a global set by our web middleware. What is wrong?",
+      "expected_output": "Explains that the filter must be deterministic and depend only on the task and capability, that global request state is unsafe under concurrency, proposes building one agent or router per plan (or passing the plan through the capability metadata) and enforcing access with PolicyManager rules since filters control visibility only, and adds a test using route_capabilities and check_extension.py.",
+      "files": [],
+      "assertions": [
+        "Identifies the global mutable tenant state as the cause of nondeterministic routing",
+        "States that a CapabilityFilter controls visibility only and access must be enforced by the PolicyManager",
+        "Proposes a deterministic design, such as one router per plan",
+        "Adds a test using agent.route_capabilities or scripts/check_extension.py"
+      ]
+    }
+  ]
+}

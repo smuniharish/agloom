@@ -4,19 +4,19 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
   "agentbarrier>=1.1.0,<2",
-  "agloom",
-  "fastapi>=0.142.2,<1",
-  "langchain-core>=1.6.6,<2",
-  "langchain-openai>=1.6.7,<2",
+  "agloom[langfuse]",
+  "fastapi>=0.165.0,<1",
+  "langchain-core>=1.8.5,<2",
+  "langchain-openai>=1.8.5,<2",
   "prometheus-client>=0.26.0,<1",
-  "pydantic>=2.13.5,<3",
-  "uvicorn>=0.54.0,<1",
+  "pydantic>=2.14.4,<3",
+  "uvicorn>=0.55.0,<1",
 ]
 
 [dependency-groups]
 dev = [
-  "httpx>=0.28.1,<1",
-  "pytest>=9.1.1,<10",
+  "httpx>=0.29.0,<1",
+  "pytest>=9.2.0,<10",
   "python-dotenv>=1.2.4,<2",
 ]
 
@@ -25,6 +25,7 @@ package = false
 
 [tool.uv.sources]
 agloom = { path = "../..", editable = true }
+mcp-capability-router = { path = "../../../mcp-capabilty-router", editable = false }  # TODO: remove once 3.0.0 is on PyPI
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -36,4 +37,5 @@ markers = [
 filterwarnings = [
   "error::DeprecationWarning",
   "error::PendingDeprecationWarning",
+  "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith",
 ]

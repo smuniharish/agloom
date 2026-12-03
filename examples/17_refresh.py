@@ -18,9 +18,11 @@ from refresh_engine import (
     DiscoveryResult,
     PlanAction,
     RefreshEngine,
+    RefreshEngineConfig,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
+    ResourceSource,
 )
 
 from agloom import (
@@ -42,7 +44,7 @@ POLICIES = {
 INDEX: dict[str, str] = {}
 
 
-class PolicySource:
+class PolicySource(ResourceSource):
     """The system of record that refresh-engine watches."""
 
     async def discover(self) -> DiscoveryResult:
@@ -91,8 +93,9 @@ class FreshnessProbe(DefaultLoopObserver):
 
 async def main() -> None:
     events: list[AgentEvent] = []
-    async with RefreshEngine(PolicySource(), reindex) as engine:
-        initial = await engine.refresh()
+    config = RefreshEngineConfig(source=PolicySource(), operation=reindex)
+    async with RefreshEngine(config) as engine:
+        initial = await engine.refresh(RefreshRequest())
         print(f"Initial index: {initial.refreshed_count} documents")
         POLICIES["returns"] = "Returns are accepted within 45 days of delivery."
 

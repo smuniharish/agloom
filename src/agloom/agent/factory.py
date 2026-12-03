@@ -43,8 +43,8 @@ from agloom.topology.supervisor import FINISH
 from agloom.topology.swarm import STOP
 
 if TYPE_CHECKING:
+    from agxai import XAIRuntime
     from feedback_manager import FeedbackManager
-    from langgraph_xai import XAIRuntime
     from mcp_capability_router import MCPRuntime
     from refresh_engine import RefreshEngine
 
@@ -121,7 +121,7 @@ def create_agent(
         feedback: A `feedback_manager.FeedbackManager` whose human feedback on
             the thread applies to every later iteration.
         refresh: A `refresh_engine.RefreshEngine` used by the REFRESH action.
-        explainability: A `langgraph_xai.XAIRuntime` instrumenting model and
+        explainability: A `agxai.XAIRuntime` instrumenting model and
             graph runs.
         observers: Observers or plain event callables.
         strategy: A custom execution strategy.

@@ -3,10 +3,10 @@
 Create agents with [`create_agent`][agloom.create_agent]. The returned
 [`Agent`][agloom.Agent] is a LangChain `Runnable`: use it anywhere a runnable is
 accepted, including as a node or sub-agent of another graph; see
-[Agents inside another graph](../guides/human-in-the-loop.md#agents-inside-another-graph)
+[Agents inside another graph](../guide/how-to/human-in-the-loop.md#agents-inside-another-graph)
 for pausing there.
 
-See the [configuration guide](../guides/configuration.md) for a walkthrough of
+See the [configuration guide](../getting-started/configuration.md) for a walkthrough of
 every parameter.
 
 ::: agloom.create_agent
@@ -21,4 +21,4 @@ The `type` of the interrupt reported when a run stops at an `interrupt_before`
 or `interrupt_after` node. Its payload lists the configured
 `interrupt_before` and `interrupt_after` node names. Continue the thread with
 [`Agent.resume`][agloom.Agent.resume]. See
-[Human-in-the-loop and resume](../guides/human-in-the-loop.md).
+[Human-in-the-loop and resume](../guide/how-to/human-in-the-loop.md).

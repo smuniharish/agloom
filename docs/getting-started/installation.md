@@ -38,13 +38,13 @@ the provider you use, for example:
 
 | Extra | Installs | Use it for |
 |---|---|---|
-| `agloom[postgres]` | `agentbarrier[postgres]`, `langgraph-checkpoint-postgres` | A PostgreSQL policy store and a PostgreSQL LangGraph checkpointer for production |
-| `agloom[postgres-binary]` | `agentbarrier[postgres-binary]`, `langgraph-checkpoint-postgres` | The same PostgreSQL features on hosts without the PostgreSQL client library (libpq), using psycopg's bundled binary build; no separate psycopg installation is needed |
+| `agloom[langfuse]` | `langfuse`, `agxai[langfuse]` | The [`LangfuseObserver`][agloom.LangfuseObserver] and exporting agxai explainability records to Langfuse |
+| `agloom[postgres]` | `agentbarrier[postgres-binary]`, `langgraph-checkpoint-postgres` | A PostgreSQL policy store and LangGraph checkpointer; includes psycopg's bundled libpq, so no system PostgreSQL client library is needed |
 | `agloom[sqlite]` | `langgraph-checkpoint-sqlite` | A durable SQLite LangGraph checkpointer for single-node deployments |
 
 ```bash
+pip install "agloom[langfuse]"
 pip install "agloom[postgres]"
-pip install "agloom[postgres-binary]"
 pip install "agloom[sqlite]"
 ```
 
@@ -62,12 +62,13 @@ ecosystem packages it integrates with:
 | `agentbarrier` | Policy enforcement, approvals, exactly-once consequential tools, audit receipts |
 | `mcp-capability-router` | MCP server registration, discovery, and invocation (FastMCP) |
 | `behaviorweave` | Behavioral patterns and interventions, as LangChain middleware |
-| `contextsage` | Information-aware summarization, as LangChain middleware |
-| `feedback-manager` | Human and evaluator feedback for Loop Engineering |
+| `contextsage[langchain]` | Information-aware summarization, as LangChain middleware |
+| `feedback-manager[langchain]` | Human and evaluator feedback for Loop Engineering |
 | `refresh-engine` | Source refresh for Loop Engineering |
-| `langgraph-xai` | Opt-in explainability and provenance |
+| `agxai[langgraph]` | Opt-in explainability: evidence, decisions, and per-audience explanations |
+| `parsefabric`, `retrievalloom`, `resourcera`, `sufficiency-engine` | Document parsing, retrieval, resource access, and evidence sufficiency used by the ecosystem packages |
 | `xstructured` | Validated structured output |
-| `prometheus-client`, `langfuse`, `structlog` | Metrics, tracing, and structured logs |
+| `prometheus-client`, `structlog` | Metrics and structured logs (Langfuse tracing comes with the `langfuse` extra) |
 
 ## Model requirements
 

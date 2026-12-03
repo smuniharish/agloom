@@ -19,7 +19,7 @@ import sys
 from pathlib import Path
 
 from _support import real_model, verified_text
-from mcp_capability_router import MCPRuntime, RefreshPolicy
+from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
 from agloom import create_agent
 
@@ -36,8 +36,12 @@ OPS_SERVER = {
 
 async def main() -> None:
     async with MCPRuntime() as runtime:
-        await runtime.register_mcp(
-            "ops", OPS_SERVER, refresh=RefreshPolicy(on_register=True)
+        await runtime.register(
+            RegisterServerRequest(
+                server_id="ops",
+                target=OPS_SERVER,
+                refresh=RefreshPolicy(on_register=True),
+            )
         )
         agent = create_agent(model=real_model(), mcp=runtime, pattern="react")
 

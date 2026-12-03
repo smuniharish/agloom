@@ -22,19 +22,22 @@ from feedback_manager import (
     FeedbackEvent,
     FeedbackNotFoundError,
     FeedbackQuery,
-    FeedbackStatus,
     FeedbackStoreError,
     validate_transition,
 )
-from feedback_manager.contracts.store import FeedbackStore
+from feedback_manager.contracts.store import (
+    FeedbackStore,
+    GetFeedbackRequest,
+    TransitionFeedbackRequest,
+)
 from pgvector.psycopg import register_vector
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 from refresh_engine import (
     ResourceFingerprint,
     ResourceState,
-    StateStoreABC,
-    StateTransactionABC,
+    StateStore,
+    StateTransaction,
 )
 from refresh_engine import StateStoreError as RefreshStoreError
 
@@ -83,7 +86,11 @@ def table_counts(pool: ConnectionPool) -> dict[str, int]:
 
 
 class PostgresFeedbackStore(FeedbackStore):
-    """Durable `FeedbackManager` storage."""
+    """Durable `FeedbackManager` storage.
+
+    Idempotency keys are unique per tenant; unscoped events (without an
+    execution context tenant) share the empty tenant.
+    """
 
     def __init__(self, pool: ConnectionPool) -> None:
         self._pool = pool
@@ -94,12 +101,14 @@ class PostgresFeedbackStore(FeedbackStore):
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS compliance_feedback (
                     feedback_id UUID PRIMARY KEY,
-                    idempotency_key TEXT UNIQUE,
+                    tenant_id TEXT NOT NULL DEFAULT '',
+                    idempotency_key TEXT,
                     target_type TEXT NOT NULL,
                     target_id TEXT NOT NULL,
                     status TEXT NOT NULL,
                     created_at TIMESTAMPTZ NOT NULL,
-                    payload JSONB NOT NULL
+                    payload JSONB NOT NULL,
+                    UNIQUE (tenant_id, idempotency_key)
                 );
                 CREATE INDEX IF NOT EXISTS compliance_feedback_target
                     ON compliance_feedback (target_type, target_id, status);
@@ -109,22 +118,13 @@ class PostgresFeedbackStore(FeedbackStore):
         """Store an event, or return the one stored with its idempotency key."""
         return await asyncio.to_thread(self._create, feedback)
 
-    async def get(self, feedback_id: UUID) -> FeedbackEvent | None:
-        """Return the event with `feedback_id`, if any."""
-        return await asyncio.to_thread(self._get, feedback_id)
+    async def get(self, request: GetFeedbackRequest) -> FeedbackEvent | None:
+        """Return the event with `request.feedback_id`, if any."""
+        return await asyncio.to_thread(self._get, request.feedback_id)
 
-    async def transition(
-        self,
-        feedback_id: UUID,
-        status: FeedbackStatus,
-        *,
-        expected: FeedbackStatus,
-        resolution: Mapping[str, Any] | None = None,
-    ) -> FeedbackEvent:
-        """Atomically move an event from `expected` to `status`."""
-        return await asyncio.to_thread(
-            self._transition, feedback_id, status, expected, resolution
-        )
+    async def transition(self, request: TransitionFeedbackRequest) -> FeedbackEvent:
+        """Atomically move an event from `request.expected` to `request.status`."""
+        return await asyncio.to_thread(self._transition, request)
 
     async def query(self, query: FeedbackQuery) -> Sequence[FeedbackEvent]:
         """Return the matching events in creation order."""
@@ -132,20 +132,23 @@ class PostgresFeedbackStore(FeedbackStore):
 
     def _create(self, feedback: FeedbackEvent) -> FeedbackEvent:
         key = feedback.idempotency_key
+        tenant = _tenant(feedback)
         with self._pool.connection() as connection, connection.transaction():
-            if key is not None and (existing := self._by_key(connection, key)):
+            if key is not None and (existing := self._by_key(connection, tenant, key)):
                 return existing
             try:
                 inserted = connection.execute(
                     """
-                    INSERT INTO compliance_feedback (feedback_id, idempotency_key,
-                        target_type, target_id, status, created_at, payload)
-                    VALUES (%s, %s, %s, %s, %s, %s, %s)
-                    ON CONFLICT (idempotency_key) DO NOTHING
+                    INSERT INTO compliance_feedback (feedback_id, tenant_id,
+                        idempotency_key, target_type, target_id, status,
+                        created_at, payload)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+                    ON CONFLICT (tenant_id, idempotency_key) DO NOTHING
                     RETURNING feedback_id
                     """,
                     (
                         feedback.feedback_id,
+                        tenant,
                         key,
                         str(feedback.target.type),
                         feedback.target.id,
@@ -161,16 +164,21 @@ class PostgresFeedbackStore(FeedbackStore):
                 ) from error
         if inserted is None and key is not None:
             with self._pool.connection() as connection:
-                existing = self._by_key(connection, key)
+                existing = self._by_key(connection, tenant, key)
             if existing is not None:
                 return existing
         return feedback
 
     @staticmethod
-    def _by_key(connection: psycopg.Connection[Any], key: str) -> FeedbackEvent | None:
+    def _by_key(
+        connection: psycopg.Connection[Any], tenant: str, key: str
+    ) -> FeedbackEvent | None:
         row = connection.execute(
-            "SELECT payload FROM compliance_feedback WHERE idempotency_key = %s",
-            (key,),
+            """
+            SELECT payload FROM compliance_feedback
+            WHERE tenant_id = %s AND idempotency_key = %s
+            """,
+            (tenant, key),
         ).fetchone()
         return FeedbackEvent.model_validate(row[0]) if row else None
 
@@ -182,13 +190,12 @@ class PostgresFeedbackStore(FeedbackStore):
             ).fetchone()
         return FeedbackEvent.model_validate(row[0]) if row else None
 
-    def _transition(
-        self,
-        feedback_id: UUID,
-        status: FeedbackStatus,
-        expected: FeedbackStatus,
-        resolution: Mapping[str, Any] | None,
-    ) -> FeedbackEvent:
+    def _transition(self, request: TransitionFeedbackRequest) -> FeedbackEvent:
+        feedback_id, status, expected = (
+            request.feedback_id,
+            request.status,
+            request.expected,
+        )
         with self._pool.connection() as connection, connection.transaction():
             row = connection.execute(
                 """
@@ -211,9 +218,7 @@ class PostgresFeedbackStore(FeedbackStore):
                 )
             if validate_transition(feedback_id, expected, status).idempotent:
                 return current
-            updated = current.with_status(
-                status, resolution=dict(resolution) if resolution is not None else None
-            )
+            updated = current.with_status(status, resolution=request.resolution)
             connection.execute(
                 """
                 UPDATE compliance_feedback SET status = %s, payload = %s
@@ -230,7 +235,10 @@ class PostgresFeedbackStore(FeedbackStore):
     def _query(self, query: FeedbackQuery) -> list[FeedbackEvent]:
         clauses: list[str] = []
         values: list[Any] = []
+        if query.unscoped_only:
+            clauses.append("tenant_id = ''")
         for column, value in (
+            ("tenant_id", query.tenant_id),
             ("idempotency_key", query.idempotency_key),
             ("target_type", query.target_type),
             ("target_id", query.target_id),
@@ -265,7 +273,7 @@ class PostgresFeedbackStore(FeedbackStore):
         return matches
 
 
-class PostgresRefreshStore(StateStoreABC):
+class PostgresRefreshStore(StateStore):
     """Durable `RefreshEngine` fingerprints, so restarts refresh only changes."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -285,7 +293,7 @@ class PostgresRefreshStore(StateStoreABC):
         """Return the last committed state of every resource."""
         return await asyncio.to_thread(self._load_all)
 
-    def transaction(self) -> PostgresRefreshTransaction:
+    async def transaction(self) -> PostgresRefreshTransaction:
         """Create a transaction that applies its changes atomically."""
         return PostgresRefreshTransaction(self._pool)
 
@@ -297,7 +305,7 @@ class PostgresRefreshStore(StateStoreABC):
         return MappingProxyType({row[0]: _resource_state(row[1]) for row in rows})
 
 
-class PostgresRefreshTransaction(StateTransactionABC):
+class PostgresRefreshTransaction(StateTransaction):
     """Applies staged refresh state changes in one database transaction."""
 
     def __init__(self, pool: ConnectionPool) -> None:
@@ -332,6 +340,11 @@ class PostgresRefreshTransaction(StateTransactionABC):
                     """,
                     (resource_id, Jsonb(_state_payload(state))),
                 )
+
+
+def _tenant(feedback: FeedbackEvent) -> str:
+    context = feedback.execution_context
+    return "" if context is None or context.tenant_id is None else context.tenant_id
 
 
 def _state_payload(state: ResourceState) -> dict[str, Any]:

@@ -7,6 +7,7 @@ example to a `pgvector/pgvector:pg18` container.
 
 from __future__ import annotations
 
+import asyncio
 import dataclasses
 import os
 from collections.abc import AsyncIterator, Iterator
@@ -20,6 +21,9 @@ import pytest
 from agentbarrier import Decision
 from agentbarrier.errors import ApprovalRequired
 from agentbarrier.runtime import PostgresRuntimeStore
+from agxai import Execution, ProvenanceLink, Registry, StoreFilter, XAIRuntime
+from agxai import ProvenanceStore as ProvenanceStoreContract
+from agxai.testing import ProvenanceStoreContract as ProvenanceStoreConformance
 from backend.app import create_app
 from backend.evidence import EvidenceIndex, IndexOperation, WorkspaceSource
 from backend.governance import RELEASE_DECISION, policy_manager, runtime_policy
@@ -40,23 +44,35 @@ from backend.stores import (
     table_counts,
 )
 from behaviorweave import BehaviorState
+from behaviorweave.testing import BehaviorStateStoreContract
+from contextsage import AnalysisConfig, ParsingOptions
 from fastapi.testclient import TestClient
 from feedback_manager import (
     FeedbackCategory,
     FeedbackConflictError,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackQuery,
     FeedbackSource,
     FeedbackStatus,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
-from langgraph_xai import Execution, ProvenanceLink, Registry, XAIRuntime
-from langgraph_xai import ProvenanceStore as ProvenanceStoreContract
-from langgraph_xai.storage import StoreFilter
-from mcp_capability_router import CapabilityType, MCPRuntime, RefreshPolicy
+from feedback_manager.contracts.store import (
+    GetFeedbackRequest,
+    TransitionFeedbackRequest,
+)
+from mcp_capability_router import (
+    CapabilityType,
+    ExecuteRequest,
+    MCPRuntime,
+    RefreshPolicy,
+    RegisterServerRequest,
+    RuntimeConfig,
+)
 from psycopg_pool import ConnectionPool
-from refresh_engine import RefreshEngine
+from refresh_engine import RefreshEngine, RefreshEngineConfig, RefreshRequest
 
 from agloom import create_agent
 
@@ -114,22 +130,16 @@ async def test_feedback_store_honours_the_feedback_manager_contract(
     store = PostgresFeedbackStore(pool)
     store.initialize()
     manager = FeedbackManager(store=store)
-    target = FeedbackTarget(type=FeedbackTargetType.THREAD, id="investigation-1")
+    submission = SubmitFeedbackRequest(
+        source=FeedbackSource.HUMAN,
+        category=FeedbackCategory.RATING,
+        target=FeedbackTarget(type=FeedbackTargetType.THREAD, id="investigation-1"),
+        payload={"rating": "down"},
+        idempotency_key="investigation-1:down",
+    )
     try:
-        first = await manager.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.RATING,
-            target=target,
-            payload={"rating": "down"},
-            idempotency_key="investigation-1:down",
-        )
-        again = await manager.submit(
-            source=FeedbackSource.HUMAN,
-            category=FeedbackCategory.RATING,
-            target=target,
-            payload={"rating": "down"},
-            idempotency_key="investigation-1:down",
-        )
+        first = await manager.submit(submission)
+        again = await manager.submit(submission)
         assert again.feedback_id == first.feedback_id
 
         received = await store.query(
@@ -141,23 +151,27 @@ async def test_feedback_store_honours_the_feedback_manager_contract(
         )
         assert [event.feedback_id for event in received] == [first.feedback_id]
 
-        acknowledged = await manager.acknowledge(first.feedback_id)
+        acknowledged = await manager.acknowledge(
+            FeedbackIdRequest(feedback_id=first.feedback_id)
+        )
         assert acknowledged.status is FeedbackStatus.ACKNOWLEDGED
-        stored = await store.get(first.feedback_id)
+        stored = await store.get(GetFeedbackRequest(feedback_id=first.feedback_id))
         assert stored is not None
         assert stored.status is FeedbackStatus.ACKNOWLEDGED
         with pytest.raises(FeedbackConflictError):
             await store.transition(
-                first.feedback_id,
-                FeedbackStatus.HANDLED,
-                expected=FeedbackStatus.RECEIVED,
+                TransitionFeedbackRequest(
+                    feedback_id=first.feedback_id,
+                    status=FeedbackStatus.HANDLED,
+                    expected=FeedbackStatus.RECEIVED,
+                )
             )
-        assert await store.get(uuid4()) is None
+        assert await store.get(GetFeedbackRequest(feedback_id=uuid4())) is None
     finally:
         await manager.aclose()
 
 
-def test_behavior_state_updates_are_durable(pool: ConnectionPool) -> None:
+async def test_behavior_state_updates_are_durable(pool: ConnectionPool) -> None:
     store = PostgresBehaviorStateStore(pool)
     store.initialize()
 
@@ -170,30 +184,54 @@ def test_behavior_state_updates_are_durable(pool: ConnectionPool) -> None:
             version=current.version + 1,
         )
 
-    store.update("scope-1", bump)
-    updated = store.update("scope-1", bump)
-    restored = store.get("scope-1")
+    await store.update("scope-1", bump)
+    updated = await store.update("scope-1", bump)
+    restored = await store.get("scope-1")
 
     assert restored == updated
     assert restored is not None
     assert restored.count == 2
-    store.delete("scope-1")
-    assert store.get("scope-1") is None
+    await store.delete("scope-1")
+    assert await store.get("scope-1") is None
+
+
+class TestPostgresBehaviorStateStoreConformance(BehaviorStateStoreContract):
+    """The behaviorweave conformance suite against `PostgresBehaviorStateStore`."""
+
+    @pytest.fixture(autouse=True)
+    def _pool(self, pool: ConnectionPool) -> None:
+        self.pool = pool
+
+    async def make_store(self) -> PostgresBehaviorStateStore:
+        await asyncio.to_thread(self._reset)
+        return PostgresBehaviorStateStore(self.pool)
+
+    def _reset(self) -> None:
+        PostgresBehaviorStateStore(self.pool).initialize()
+        with self.pool.connection() as connection:
+            connection.execute("TRUNCATE engineering_behavior_state")
 
 
 async def test_capability_registry_persists_mcp_discovery(pool: ConnectionPool) -> None:
     registry = PostgresCapabilityRegistry(pool)
     registry.initialize()
     servers = FakeServers().targets()
-    async with MCPRuntime(registry=registry) as runtime:
+    async with MCPRuntime(RuntimeConfig(registry=registry)) as runtime:
         for server_id, target in servers.items():
-            await runtime.register_mcp(
-                server_id, target, refresh=RefreshPolicy(on_register=True)
+            await runtime.register(
+                RegisterServerRequest(
+                    server_id=server_id,
+                    target=target,
+                    refresh=RefreshPolicy(on_register=True),
+                )
             )
         echo = await runtime.execute(
-            "engineering-everything:tool:echo", {"message": "x"}
+            ExecuteRequest(
+                capability_id="engineering-everything:tool:echo",
+                arguments={"message": "x"},
+            )
         )
-        assert echo.text == "Echo: x"
+        assert echo.content[0].text == "Echo: x"
 
     stored = await registry.list()
     assert {item.server_id for item in stored} == set(servers)
@@ -233,21 +271,25 @@ async def test_refresh_state_survives_restarts(
 
     def engine() -> RefreshEngine:
         return RefreshEngine(
-            WorkspaceSource(workspace), IndexOperation(index), store=store
+            RefreshEngineConfig(
+                source=WorkspaceSource(workspace),
+                operation=IndexOperation(index),
+                store=store,
+            )
         )
 
     first = engine()
     try:
-        initial = await first.refresh()
+        initial = await first.refresh(RefreshRequest())
     finally:
         await first.close()
     restarted = engine()
     try:
-        unchanged = await restarted.refresh()
+        unchanged = await restarted.refresh(RefreshRequest())
         (workspace / "ADR-101.md").write_text(
             "# ADR-101\n\nNew minimum.", encoding="utf-8"
         )
-        modified = await restarted.refresh()
+        modified = await restarted.refresh(RefreshRequest())
     finally:
         await restarted.close()
 
@@ -284,7 +326,7 @@ async def test_provenance_store_records_an_explained_agent_run(
     ]
     executions = [item for item in records if isinstance(item, Execution)]
     assert executions
-    fetched = await store.get(str(executions[0].id))
+    fetched = await store.get(str(executions[0].id), context=executions[0].context)
     assert isinstance(fetched, Execution)
     assert fetched.id == executions[0].id
     links = [item for item in records if isinstance(item, ProvenanceLink)]
@@ -304,6 +346,25 @@ async def test_provenance_store_records_an_explained_agent_run(
         item
         async for item in store.query(StoreFilter(application_id="eci", tenant_id="x"))
     ] == []
+    assert await store.delete_run(executions[0].context) > 0
+    assert await store.get(str(executions[0].id), context=executions[0].context) is None
+
+
+class TestPostgresProvenanceStoreConformance(ProvenanceStoreConformance):
+    """The agxai conformance suite against `PostgresProvenanceStore`."""
+
+    @pytest.fixture(autouse=True)
+    def _pool(self, pool: ConnectionPool) -> None:
+        self.pool = pool
+
+    async def make_store(self) -> PostgresProvenanceStore:
+        await asyncio.to_thread(self._reset)
+        return PostgresProvenanceStore(self.pool)
+
+    def _reset(self) -> None:
+        PostgresProvenanceStore(self.pool).initialize()
+        with self.pool.connection() as connection:
+            connection.execute("TRUNCATE engineering_xai_records")
 
 
 async def test_investigations_and_release_register(pool: ConnectionPool) -> None:
@@ -406,6 +467,9 @@ def test_production_wiring_persists_an_investigation(
                 embeddings=embeddings,
                 mcp_targets=FakeServers().targets(),
                 telemetry=build_telemetry(settings, environ={}),
+                context_analysis=AnalysisConfig(
+                    parsing=ParsingOptions(code_detector=None)
+                ),
             ) as started:
                 yield started
         finally:

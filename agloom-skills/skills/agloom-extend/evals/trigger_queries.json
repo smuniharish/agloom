@@ -1,0 +1,25 @@
+{
+  "skill_name": "agloom-extend",
+  "queries": [
+    {"query": "write a custom agloom observer that ships events to our kafka audit topic", "should_trigger": true, "split": "train"},
+    {"query": "build a loop evaluator for agloom that checks the generated SQL against a schema", "should_trigger": true, "split": "train"},
+    {"query": "write a CapabilityFilter so agloom hides admin tools from tenant users", "should_trigger": true, "split": "train"},
+    {"query": "my agloom observer silently stops sending events, how do I test it?", "should_trigger": true, "split": "train"},
+    {"query": "implement a LoopController for agloom that replans after two failed iterations", "should_trigger": true, "split": "train"},
+    {"query": "add a datadog exporter for agloom runtime events with batching on flush", "should_trigger": true, "split": "train"},
+    {"query": "replace agloom's ReAct topology builder with our own graph", "should_trigger": true, "split": "validation"},
+    {"query": "add a custom strategy to agloom that always prefers the supervisor topology", "should_trigger": true, "split": "validation"},
+    {"query": "my custom agloom loop evaluator never completes the loop even when the answer is right", "should_trigger": true, "split": "validation"},
+    {"query": "rank agloom capabilities with our own retriever and a cross-encoder reranker", "should_trigger": true, "split": "validation"},
+    {"query": "migrate my langchain create_agent support bot to agloom with policy approvals for refunds", "should_trigger": false, "split": "train"},
+    {"query": "my agloom agent raises ExecutionPaused, how do I resume it after the manager approves?", "should_trigger": false, "split": "train"},
+    {"query": "add prometheus metrics and langfuse tracing to an agloom agent in production", "should_trigger": false, "split": "train"},
+    {"query": "write an agxai FrameworkInstrumentor for our CrewAI crew", "should_trigger": false, "split": "train"},
+    {"query": "write a langchain callback handler that logs token usage to a csv", "should_trigger": false, "split": "train"},
+    {"query": "build a react dashboard that charts agent latency", "should_trigger": false, "split": "train"},
+    {"query": "connect an MCP server to my agloom agent so it can use the github tools", "should_trigger": false, "split": "validation"},
+    {"query": "write a new MCP server in python that exposes our inventory API", "should_trigger": false, "split": "validation"},
+    {"query": "allow only lookup tools and deny account deletion in my agloom policy", "should_trigger": false, "split": "validation"},
+    {"query": "configure opentelemetry auto-instrumentation for a django app", "should_trigger": false, "split": "validation"}
+  ]
+}

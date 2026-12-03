@@ -44,7 +44,7 @@ the download fails behind a corporate TLS proxy, set `NODE_USE_SYSTEM_CA=1`.
 ## Style
 
 `mermaid-light.json` and `mermaid-dark.json` hold the whole visual design: fonts,
-spacing, the palette (Material's indigo, matching `mkdocs.yml`), and the CSS for
+spacing, the palette (Material's indigo, matching `zensical.toml`), and the CSS for
 the semantic classes below. Sources assign classes only and never set colors, so
 one source renders correctly in both themes.
 

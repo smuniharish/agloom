@@ -28,14 +28,18 @@ from behaviorweave.interventions import InterventionDecision
 from fastapi import FastAPI, Header, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from feedback_manager import (
+    CloseFeedbackRequest,
     FeedbackCategory,
+    FeedbackIdRequest,
+    FeedbackLifecycleError,
     FeedbackManager,
+    FeedbackNotFoundError,
     FeedbackQuery,
     FeedbackSource,
     FeedbackTarget,
     FeedbackTargetType,
+    SubmitFeedbackRequest,
 )
-from feedback_manager.errors import FeedbackLifecycleError, FeedbackNotFoundError
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool, tool
@@ -565,11 +569,13 @@ def create_app(
             )
         received = [
             await manager.submit(
-                source=FeedbackSource.HUMAN,
-                category=category,
-                target=target,
-                payload=payload,
-                idempotency_key=feedback_key(request.message_id, category, payload),
+                SubmitFeedbackRequest(
+                    source=FeedbackSource.HUMAN,
+                    category=category,
+                    target=target,
+                    payload=payload,
+                    idempotency_key=feedback_key(request.message_id, category, payload),
+                )
             )
             for category, payload in submissions
         ]
@@ -607,14 +613,20 @@ def create_app(
             raise HTTPException(403, "Review token required")
         manager = feedback_service()
         try:
-            event = await manager.get(feedback_id)
+            feedback_request = FeedbackIdRequest(feedback_id=feedback_id)
+            event = await manager.get(feedback_request)
             if event is None:
                 raise HTTPException(404, "Feedback not found")
-            await manager.acknowledge(feedback_id)
-            await manager.mark_handled(feedback_id)
+            await manager.acknowledge(feedback_request)
+            await manager.mark_handled(feedback_request)
             resolved = await manager.resolve(
-                feedback_id,
-                resolution={"approved": request.approved, "reason": request.reason},
+                CloseFeedbackRequest(
+                    feedback_id=feedback_id,
+                    resolution={
+                        "approved": request.approved,
+                        "reason": request.reason,
+                    },
+                )
             )
         except (FeedbackLifecycleError, FeedbackNotFoundError) as exc:
             raise HTTPException(

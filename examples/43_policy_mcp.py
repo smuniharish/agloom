@@ -24,7 +24,7 @@ from agentbarrier.runtime import (
     SQLiteRuntimeStore,
 )
 from langgraph.checkpoint.memory import InMemorySaver
-from mcp_capability_router import MCPRuntime, RefreshPolicy
+from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
 from agloom import (
     APPROVAL_INTERRUPT,
@@ -53,8 +53,12 @@ OPS_POLICY = RuntimePolicy(
 async def main() -> None:
     config = {"configurable": {"thread_id": "incident-2041"}}
     async with MCPRuntime() as runtime:
-        await runtime.register_mcp(
-            "ops", _mcp_server.server, refresh=RefreshPolicy(on_register=True)
+        await runtime.register(
+            RegisterServerRequest(
+                server_id="ops",
+                target=_mcp_server.server,
+                refresh=RefreshPolicy(on_register=True),
+            )
         )
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")

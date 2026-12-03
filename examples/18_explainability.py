@@ -1,6 +1,6 @@
 """Explainability: opt-in capture of what the agent did, for audit and explanation.
 
-Pass a `langgraph_xai.XAIRuntime` as `explainability=` to instrument the
+Pass a `agxai.XAIRuntime` as `explainability=` to instrument the
 agent's model and graph runs: node executions, tool executions, and state
 transitions are recorded per run. It is opt-in, so agents without it pay
 nothing. Register an observability provider (for example
@@ -11,7 +11,7 @@ Run:
 """
 
 from _support import real_model, verified_text
-from langgraph_xai import XAIRuntime
+from agxai import XAIRuntime
 
 from agloom import create_agent
 

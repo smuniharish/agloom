@@ -14,10 +14,23 @@ from dataclasses import dataclass
 from typing import Any
 
 from agentbarrier.runtime import PostgresRuntimeStore, RuntimePolicy, RuntimeStore
+from agxai import ProvenanceStore, Registry, XAIRuntime
 from behaviorweave import BehaviorEngine, BehaviorStateStore, InterventionType
 from behaviorweave import PolicyRule as BehaviorRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
-from contextsage import IntelligentSummarizationMiddleware
+from contextsage import (
+    AnalysisConfig,
+    BudgetConfig,
+    ContextSageConfig,
+    ModelBudget,
+    ReductionConfig,
+)
+from contextsage.integrations.langchain import (
+    IntelligentSummarizationMiddleware,
+    LangChainMiddlewareConfig,
+    LangChainSummaryModel,
+    LangChainTokenCounter,
+)
 from feedback_manager import FeedbackManager
 from feedback_manager.contracts.store import FeedbackStore
 from langchain.agents.middleware import ModelCallLimitMiddleware
@@ -25,9 +38,20 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 from langchain_ollama import OllamaEmbeddings
 from langchain_openai import ChatOpenAI
-from langgraph_xai import ProvenanceStore, Registry, XAIRuntime
-from mcp_capability_router import CapabilityRegistry, MCPRuntime, RefreshPolicy
-from refresh_engine import RefreshEngine, StateStoreABC
+from mcp_capability_router import (
+    CapabilityRegistry,
+    MCPRuntime,
+    RefreshPolicy,
+    RegisterServerRequest,
+    ResiliencePolicy,
+    RuntimeConfig,
+)
+from refresh_engine import (
+    RefreshEngine,
+    RefreshEngineConfig,
+    RefreshRequest,
+    StateStore,
+)
 
 from agloom import (
     Agent,
@@ -85,7 +109,7 @@ class Backends:
     feedback: FeedbackStore
     behavior: BehaviorStateStore
     mcp_registry: CapabilityRegistry
-    refresh: StateStoreABC
+    refresh: StateStore
     provenance: ProvenanceStore
     policy: RuntimeStore
     investigations: InvestigationRecords
@@ -142,6 +166,30 @@ def chat_model(settings: Settings) -> ChatOpenAI | None:
     )
 
 
+def summarizer(
+    model: BaseChatModel, analysis: AnalysisConfig | None = None
+) -> IntelligentSummarizationMiddleware:
+    """Summarize tool conversations above 16k tokens, keeping 12 messages."""
+    counter = LangChainTokenCounter()
+    return IntelligentSummarizationMiddleware(
+        LangChainMiddlewareConfig(
+            context=ContextSageConfig(
+                model=LangChainSummaryModel(model),
+                budget=BudgetConfig(
+                    target=ModelBudget(128_000),
+                    summary=ModelBudget(64_000),
+                    target_counter=counter,
+                    summary_counter=counter,
+                ),
+                reduction=ReductionConfig(
+                    trigger=("tokens", 16_000), keep=("messages", 12)
+                ),
+                analysis=analysis or AnalysisConfig(),
+            )
+        )
+    )
+
+
 def build_agent(
     *,
     model: BaseChatModel,
@@ -151,6 +199,7 @@ def build_agent(
     policy: RuntimePolicy,
     explainability: XAIRuntime,
     telemetry: Telemetry,
+    context_analysis: AnalysisConfig | None = None,
 ) -> Agent:
     """Create the investigator's ReAct agent."""
     return create_agent(
@@ -169,9 +218,7 @@ def build_agent(
         ),
         mcp=mcp,
         middleware=[
-            IntelligentSummarizationMiddleware(
-                model, trigger=("tokens", 16_000), keep=("messages", 12)
-            ),
+            summarizer(model, context_analysis),
             BehaviorWeaveMiddleware(
                 BehaviorEngine(policies=BEHAVIOR_RULES, state_store=backends.behavior),
                 on_decision=behavior_signals,
@@ -193,11 +240,13 @@ async def open_runtime(
     embeddings: Embeddings,
     mcp_targets: Mapping[str, Any],
     telemetry: Telemetry,
+    context_analysis: AnalysisConfig | None = None,
 ) -> AsyncIterator[Runtime]:
     """Start the MCP servers, refresh the evidence index, and build the agent.
 
     The application can run without a model API key; investigations then
-    report that the model is not configured.
+    report that the model is not configured. `context_analysis` configures how
+    ContextSage parses the history it summarizes.
     """
     async with AsyncExitStack() as stack:
         telemetry.start()
@@ -211,22 +260,30 @@ async def open_runtime(
         stack.callback(stop_telemetry)
         mcp = await stack.enter_async_context(
             MCPRuntime(
-                registry=backends.mcp_registry,
-                max_concurrency=6,
-                operation_timeout=60.0,
+                RuntimeConfig(
+                    registry=backends.mcp_registry,
+                    max_concurrency=6,
+                    resilience=ResiliencePolicy(operation_timeout=60.0),
+                )
             )
         )
         for server_id, target in mcp_targets.items():
-            await mcp.register_mcp(
-                server_id, target, refresh=RefreshPolicy(on_register=True)
+            await mcp.register(
+                RegisterServerRequest(
+                    server_id=server_id,
+                    target=target,
+                    refresh=RefreshPolicy(on_register=True),
+                )
             )
         refresh = RefreshEngine(
-            WorkspaceSource(settings.workspace),
-            IndexOperation(backends.evidence),
-            store=backends.refresh,
+            RefreshEngineConfig(
+                source=WorkspaceSource(settings.workspace),
+                operation=IndexOperation(backends.evidence),
+                store=backends.refresh,
+            )
         )
         stack.push_async_callback(refresh.close)
-        await refresh.refresh()
+        await refresh.refresh(RefreshRequest())
         registry = Registry()
         registry.register(ProvenanceStore, backends.provenance)
         explainability = XAIRuntime(
@@ -252,6 +309,7 @@ async def open_runtime(
                 policy=policy,
                 explainability=explainability,
                 telemetry=telemetry,
+                context_analysis=context_analysis,
             )
             stack.callback(agent.close)
             investigator = Investigator(

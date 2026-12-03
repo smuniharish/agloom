@@ -8,13 +8,18 @@ from pathlib import Path
 from shutil import which
 from typing import Any
 
-from mcp_capability_router import MCPRuntime, RefreshPolicy, make_capability_id
+from mcp_capability_router import (
+    MCPRuntime,
+    RefreshPolicy,
+    RegisterServerRequest,
+    ResiliencePolicy,
+    RuntimeConfig,
+)
 
 PLAYWRIGHT_SERVER_ID = "playwright"
 PLAYWRIGHT_PACKAGE = "@playwright/mcp@0.0.82"
-RUN_CODE_CAPABILITY = make_capability_id(
-    PLAYWRIGHT_SERVER_ID, "tool", "browser_run_code_unsafe"
-)
+# The router builds capability IDs as `<server_id>:<type>:<name>` on discovery.
+RUN_CODE_CAPABILITY = f"{PLAYWRIGHT_SERVER_ID}:tool:browser_run_code_unsafe"
 
 
 def playwright_server(
@@ -29,8 +34,8 @@ def playwright_server(
     package runs through `npx`. Console logs and other output files go to
     `output_dir` instead of the process's working directory. `keep_alive` is
     off so that closing the `MCPRuntime` also stops the stdio server process
-    (mcp-capability-router 0.2.0 otherwise leaves it running); the runtime
-    still keeps one session open for its whole lifetime.
+    (FastMCP otherwise stops it only once the transport is garbage collected);
+    the runtime still keeps one session open for its whole lifetime.
     """
     arguments = ["--headless", "--isolated", "--output-dir", str(output_dir)]
     if executable_path:
@@ -61,8 +66,15 @@ async def open_mcp_runtime(
     if server is None:
         yield None
         return
-    async with MCPRuntime(max_concurrency=4, operation_timeout=60.0) as runtime:
-        await runtime.register_mcp(
-            PLAYWRIGHT_SERVER_ID, dict(server), refresh=RefreshPolicy(on_register=True)
+    config = RuntimeConfig(
+        max_concurrency=4, resilience=ResiliencePolicy(operation_timeout=60.0)
+    )
+    async with MCPRuntime(config) as runtime:
+        await runtime.register(
+            RegisterServerRequest(
+                server_id=PLAYWRIGHT_SERVER_ID,
+                target=dict(server),
+                refresh=RefreshPolicy(on_register=True),
+            )
         )
         yield runtime

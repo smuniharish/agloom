@@ -11,15 +11,16 @@ from pathlib import Path
 
 import pytest
 from agentbarrier.runtime import SQLiteRuntimeStore
+from agxai import InMemoryProvenanceStore
 from backend.app import create_app
 from backend.observability import build_telemetry
 from backend.runtime import Backends, Runtime, open_runtime
 from backend.settings import Settings
 from behaviorweave import InMemoryBehaviorStateStore
+from contextsage import AnalysisConfig, ParsingOptions
 from fastapi import FastAPI
 from feedback_manager.storage import InMemoryFeedbackStore
 from langchain_core.messages import AIMessage
-from langgraph_xai import InMemoryProvenanceStore
 from mcp_capability_router import InMemoryRegistry
 from refresh_engine import InMemoryStateStore
 
@@ -92,6 +93,8 @@ class Harness:
             embeddings=KeywordEmbeddings(),
             mcp_targets=self.servers.targets(),
             telemetry=telemetry,
+            # The default code detector downloads parser grammars.
+            context_analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
         ) as runtime:
             yield runtime
 

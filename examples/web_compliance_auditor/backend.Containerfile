@@ -22,6 +22,11 @@ RUN npm install --global \
     && ln -s "$(find /ms-playwright -type f -path '*/chrome-linux*/chrome' | head -n 1)" \
        /usr/local/bin/chromium
 
+# mcp-capability-router 3.0.0 is installed from a local checkout until it is on
+# PyPI (the `mcp-capability-router` build context of compose.yaml); the lock
+# file resolves it at ../../../mcp-capabilty-router.
+COPY --from=mcp-capability-router pyproject.toml README.md LICENSE /mcp-capabilty-router/
+COPY --from=mcp-capability-router src /mcp-capabilty-router/src
 WORKDIR /workspace
 COPY pyproject.toml README.md LICENSE ./
 COPY src ./src

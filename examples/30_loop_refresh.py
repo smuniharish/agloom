@@ -19,9 +19,11 @@ from refresh_engine import (
     DiscoveryResult,
     PlanAction,
     RefreshEngine,
+    RefreshEngineConfig,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
+    ResourceSource,
 )
 
 from agloom import (
@@ -37,7 +39,7 @@ CATALOG = {"pro": "$49 per month", "team": "$99 per month"}
 INDEX: dict[str, str] = {}
 
 
-class Catalog:
+class Catalog(ResourceSource):
     """The pricing system of record watched by refresh-engine."""
 
     async def discover(self) -> DiscoveryResult:
@@ -82,8 +84,9 @@ class GroundingCheck(DefaultLoopObserver):
 
 
 async def main() -> None:
-    async with RefreshEngine(Catalog(), reindex) as engine:
-        await engine.refresh()
+    config = RefreshEngineConfig(source=Catalog(), operation=reindex)
+    async with RefreshEngine(config) as engine:
+        await engine.refresh(RefreshRequest())
         CATALOG["pro"] = "$59 per month"
 
         agent = create_agent(

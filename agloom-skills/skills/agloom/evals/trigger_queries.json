@@ -1,0 +1,25 @@
+{
+  "skill_name": "agloom",
+  "queries": [
+    {"query": "migrate my langchain create_agent support bot to agloom with policy approvals for refunds", "should_trigger": true, "split": "train"},
+    {"query": "my agloom agent raises ExecutionPaused, how do I resume it after the manager approves?", "should_trigger": true, "split": "train"},
+    {"query": "pin my agloom agent to the planner topology and limit recursion depth to one", "should_trigger": true, "split": "train"},
+    {"query": "agloom ainvoke_loop never stops before max_iterations, how do I make it finish when the objective is met?", "should_trigger": true, "split": "train"},
+    {"query": "connect an MCP server to my agloom agent so it can use the github tools", "should_trigger": true, "split": "train"},
+    {"query": "why does agloom say my tool is not registered when I call execute_capability?", "should_trigger": true, "split": "train"},
+    {"query": "add prometheus metrics and langfuse tracing to an agloom agent in production", "should_trigger": true, "split": "validation"},
+    {"query": "make sure a payment tool in agloom runs exactly once even if the worker crashes and retries", "should_trigger": true, "split": "validation"},
+    {"query": "stream topology events from my agloom agent to a fastapi websocket", "should_trigger": true, "split": "validation"},
+    {"query": "set up postgres checkpointing for an agloom agent with an authorizer per tenant", "should_trigger": true, "split": "validation"},
+    {"query": "write a custom agloom observer that ships events to our kafka audit topic", "should_trigger": false, "split": "train"},
+    {"query": "build a loop evaluator for agloom that checks the generated SQL against a schema", "should_trigger": false, "split": "train"},
+    {"query": "write a CapabilityFilter so agloom hides admin tools from tenant users", "should_trigger": false, "split": "train"},
+    {"query": "build a plain langgraph StateGraph with two nodes and a conditional edge", "should_trigger": false, "split": "train"},
+    {"query": "record why my langgraph agent routed to human review and explain it to auditors", "should_trigger": false, "split": "train"},
+    {"query": "fine-tune a llama model on our support transcripts", "should_trigger": false, "split": "train"},
+    {"query": "replace agloom's ReAct topology builder with our own graph", "should_trigger": false, "split": "validation"},
+    {"query": "write a pytest fixture for a FastAPI app with a sqlite database", "should_trigger": false, "split": "validation"},
+    {"query": "summarize long chat histories in a langchain agent with a custom middleware", "should_trigger": false, "split": "validation"},
+    {"query": "add a custom strategy to agloom that always prefers the supervisor topology", "should_trigger": false, "split": "validation"}
+  ]
+}
