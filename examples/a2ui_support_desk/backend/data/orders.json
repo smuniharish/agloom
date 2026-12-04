@@ -1,0 +1,52 @@
+[
+  {
+    "id": "A-1001",
+    "customer": "Maya Chen",
+    "email": "maya.chen@example.com",
+    "item": "Noise-cancelling headphones",
+    "amount": 89.0,
+    "placed_at": "2026-11-02",
+    "status": "delivered",
+    "note": "Customer reports the left ear cup stopped working after a week."
+  },
+  {
+    "id": "A-1002",
+    "customer": "Maya Chen",
+    "email": "maya.chen@example.com",
+    "item": "Ergonomic office chair",
+    "amount": 249.0,
+    "placed_at": "2026-11-12",
+    "status": "delivered",
+    "note": "Delivered with a cracked base; photos attached to the ticket."
+  },
+  {
+    "id": "A-1003",
+    "customer": "Daniel Okafor",
+    "email": "daniel.okafor@example.com",
+    "item": "4K monitor",
+    "amount": 429.0,
+    "placed_at": "2026-11-20",
+    "status": "in_transit",
+    "note": "Carrier shows a two-day delay."
+  },
+  {
+    "id": "A-1004",
+    "customer": "Priya Raman",
+    "email": "priya.raman@example.com",
+    "item": "Standing desk",
+    "amount": 1480.0,
+    "placed_at": "2026-10-28",
+    "status": "delivered",
+    "note": "Customer wants to return the desk; it is outside the 30-day window."
+  },
+  {
+    "id": "A-1005",
+    "customer": "Daniel Okafor",
+    "email": "daniel.okafor@example.com",
+    "item": "USB-C dock",
+    "amount": 64.5,
+    "placed_at": "2026-11-25",
+    "status": "delivered",
+    "note": "Charged twice for the same dock."
+  }
+]

@@ -399,6 +399,21 @@ async def test_executor_rejects_non_text_sdk_parts(policy: PolicyManager) -> Non
     assert queue.events == []
 
 
+async def test_executor_rejects_oversized_text(policy: PolicyManager) -> None:
+    from a2a.types import InvalidParamsError
+
+    agent = _Agent(policy)
+    executor = AgloomAgentExecutor(agent, policy)  # type: ignore[arg-type]
+    queue = _CaptureQueue()
+    incoming = _user_message(Part(text="x" * 32_001))
+
+    with pytest.raises(InvalidParamsError, match="size limit"):
+        await executor.execute(_context(incoming), queue)
+
+    assert agent.calls == []
+    assert queue.events == []
+
+
 async def test_executor_propagates_agent_errors(policy: PolicyManager) -> None:
     async def fail(_: str, __: dict[str, Any]) -> AIMessage:
         raise RuntimeError("model failed")

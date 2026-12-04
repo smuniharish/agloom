@@ -118,6 +118,7 @@ with `uv sync --locked` in its directory.
 | [Engineering Change Investigator](engineering_change_investigator/) | Go/no-go release decisions from engineering records and live evidence, published under approval. |
 | [Autonomous Product Studio](autonomous_product_studio/) | Builds and validates a product in a private workspace with Loop Engineering and exactly-once publishing. |
 | [Continuous Evidence Lab](continuous_evidence_lab/) | Keeps cited evidence current while it changes, with refresh, replanning, and human review. |
+| [A2UI Support Desk](a2ui_support_desk/) | A governed refund desk rendered as A2UI, plus a topology explorer that runs and compares every execution topology. |
 
 Shared pieces used by the applications:
 

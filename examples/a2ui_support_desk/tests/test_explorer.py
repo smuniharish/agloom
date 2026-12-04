@@ -1,0 +1,196 @@
+"""Topology explorer: catalogue, validation, and real Agloom execution."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+from backend.app import create_app
+from backend.explorer import (
+    ExplorerError,
+    ExplorerRequest,
+    TopologyExplorer,
+    catalogue,
+)
+from backend.orders import OrderBook
+from fastapi.testclient import TestClient
+from langchain_core.messages import AIMessage
+from tests.conftest import ScriptedModel, call
+
+from agloom import TopologyName
+
+
+def make_client(tmp_path: Path, model: ScriptedModel) -> TestClient:
+    return TestClient(create_app(lambda: model, adaptive=False, state=tmp_path))
+
+
+@pytest.fixture
+def client(
+    tmp_path: Path, scripted: Callable[..., ScriptedModel]
+) -> Iterator[TestClient]:
+    with make_client(tmp_path, scripted()) as client:
+        yield client
+
+
+def run(client: TestClient, **body: Any) -> list[dict[str, Any]]:
+    with client.stream("POST", "/api/explorer/runs", json=body) as response:
+        assert response.status_code == 200, response.read()
+        assert response.headers["content-type"].startswith("application/x-ndjson")
+        return [json.loads(line) for line in response.iter_lines() if line]
+
+
+def test_catalogue_describes_every_agloom_topology(client: TestClient) -> None:
+    body = client.get("/api/topologies").json()
+    assert [t["id"] for t in body["topologies"]] == [t.value for t in TopologyName]
+    assert body["default_mode"] == "auto"
+    assert all(t["example"] and t["flow"] for t in body["topologies"])
+
+
+@pytest.mark.parametrize("info", catalogue()["topologies"], ids=lambda i: i["id"])
+def test_worker_requirement_matches_agloom_validation(
+    info: dict[str, Any], scripted: Callable[..., ScriptedModel]
+) -> None:
+    explorer = TopologyExplorer(scripted, OrderBook())
+    request = ExplorerRequest(
+        task="x",
+        mode="explicit",
+        topology=info["id"],
+        composition=("react", "supervisor") if info["id"] == "hybrid" else (),
+        use_workers=False,
+    )
+    needs_workers = info["requires_workers"] or info["id"] == "hybrid"
+    if needs_workers:
+        with pytest.raises(ExplorerError, match="requires workers"):
+            explorer.prepare(request)
+    else:
+        explorer.prepare(request).close()
+    explorer.prepare(request.model_copy(update={"use_workers": True})).close()
+
+
+def test_explicit_react_runs_tools_and_reports_selection(
+    tmp_path: Path, scripted: Callable[..., ScriptedModel]
+) -> None:
+    model = scripted(
+        call("lookup_order", "c1", order_id="A-1002"),
+        AIMessage(content="A-1002 has **$249.00** refundable."),
+    )
+    with make_client(tmp_path, model) as client:
+        records = run(
+            client, task="Balance of A-1002?", mode="explicit", topology="react"
+        )
+    labels = [r["label"] for r in records if r["type"] == "progress"]
+    assert "Selected react" in labels
+    assert "Tool lookup_order returned" in labels
+    result = records[-1]
+    assert result["type"] == "result"
+    assert result["selected"] == {
+        "mode": "topology",
+        "topology": "react",
+        "reason": result["selected"]["reason"],
+        "nested": [],
+    }
+    assert result["requested"]["mode"] == "explicit"
+    assert result["tool_calls"] == 1
+    assert "$249.00" in result["answer"]
+
+
+def test_explicit_pipeline_runs_its_default_stages(
+    tmp_path: Path, scripted: Callable[..., ScriptedModel]
+) -> None:
+    model = scripted(
+        AIMessage(content="Facts."),
+        AIMessage(content="Draft."),
+        AIMessage(content="Final reply."),
+    )
+    with make_client(tmp_path, model) as client:
+        records = run(
+            client, task="Summarise A-1003", mode="explicit", topology="pipeline"
+        )
+    assert records[-1]["selected"]["topology"] == "pipeline"
+    assert records[-1]["answer"] == "Final reply."
+    assert len(model.received) == 3
+
+
+def test_failed_run_reports_an_error_record(client: TestClient) -> None:
+    records = run(client, task="Anything", mode="explicit", topology="react")
+    assert records[-1]["type"] == "error"
+    assert records[-1]["selected"]["topology"] == "react"
+
+
+@pytest.mark.parametrize(
+    ("body", "message"),
+    [
+        (
+            {"mode": "explicit", "topology": "supervisor", "use_workers": False},
+            "requires workers",
+        ),
+        (
+            {"mode": "explicit", "topology": "hybrid"},
+            "requires an explicit composition",
+        ),
+        (
+            {
+                "mode": "explicit",
+                "topology": "hybrid",
+                "composition": ["hybrid", "react"],
+            },
+            "composition",
+        ),
+        ({"mode": "explicit"}, "requires a topology"),
+        ({"mode": "auto", "topology": "react"}, "chooses the topology itself"),
+        (
+            {"mode": "explicit", "topology": "react", "candidates": ["react"]},
+            "automatic",
+        ),
+        ({"mode": "warp"}, "auto"),
+    ],
+)
+def test_unsupported_combinations_are_rejected(
+    client: TestClient, body: dict[str, Any], message: str
+) -> None:
+    response = client.post("/api/explorer/runs", json={"task": "Hello", **body})
+    assert response.status_code == 422
+    assert message in json.dumps(response.json())
+
+
+def test_busy_explorer_refuses_new_runs(scripted: Callable[..., ScriptedModel]) -> None:
+    explorer = TopologyExplorer(scripted, OrderBook(), max_concurrent=0)
+    with pytest.raises(ExplorerError) as raised:
+        explorer.prepare(ExplorerRequest(task="x", mode="explicit", topology="react"))
+    assert raised.value.status == 429
+
+
+class HangingModel(ScriptedModel):
+    async def _agenerate(self, *args: Any, **kwargs: Any) -> Any:
+        await asyncio.sleep(60)
+        raise AssertionError("the run should have been cancelled")
+
+
+@pytest.mark.anyio
+async def test_cancelled_run_releases_its_slot() -> None:
+    explorer = TopologyExplorer(HangingModel, OrderBook(), max_concurrent=1)
+    request = ExplorerRequest(task="x", mode="explicit", topology="react")
+    agent = explorer.prepare(request)
+    records: list[dict[str, Any]] = []
+
+    async def consume() -> None:
+        async for record in explorer.run(request, agent):
+            records.append(record)  # noqa: PERF401 - observed while running
+
+    task = asyncio.create_task(consume())
+    async with asyncio.timeout(5):
+        while not records:  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    await asyncio.sleep(0.2)
+    assert explorer.active == 1
+    with pytest.raises(ExplorerError):
+        explorer.prepare(request)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    assert explorer.active == 0
+    explorer.prepare(request).close()

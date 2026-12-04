@@ -590,6 +590,31 @@ class TestAgentEnforcement:
         assert executed == ["r-3"]
         assert EventName.ACTION_REPLAYED in events.names
 
+    def test_reused_key_for_different_request_informs_model(
+        self,
+        barrier_store: SQLiteRuntimeStore,
+        model: Callable[..., ScriptedChatModel],
+        events: EventLog,
+    ) -> None:
+        def agent(amount: int) -> Any:
+            return create_agent(
+                AgentConfig(
+                    model=model(
+                        calls("refund", {"request_id": "r-9", "amount": amount})
+                    ),
+                    tools=[refund],
+                    topology=TopologyConfig(pattern="react"),
+                    policy=manager(barrier_store, on_denied="inform_model"),
+                    observability=ObservabilityConfig(observers=[events]),
+                )
+            )
+
+        assert "refunded 10" in agent(10).invoke("Refund 10 for r-9").text
+        answer = agent(20).invoke("Refund 20 for r-9")
+        assert "was not executed" in answer.text
+        assert executed == ["r-9"]
+        assert EventName.TOOL_CALL_DENIED in events.names
+
     def test_without_checkpointer_approval_required_propagates(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:

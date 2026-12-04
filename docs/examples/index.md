@@ -113,6 +113,7 @@ describes. They read the same `EXPLABS_*` model variables.
 | [Engineering Change Investigator](https://github.com/smuniharish/agloom/tree/master/examples/engineering_change_investigator) | Go/no-go release decisions from engineering records and live evidence, published under approval | PostgreSQL with pgvector, Ollama, Node.js MCP servers; Compose file provided |
 | [Autonomous Product Studio](https://github.com/smuniharish/agloom/tree/master/examples/autonomous_product_studio) | Building and validating a product in a private workspace with Loop Engineering, approvals, and durable background jobs | PostgreSQL with pgvector, Keycloak, Ollama, Playwright MCP; Compose file provided |
 | [Continuous Evidence Lab](https://github.com/smuniharish/agloom/tree/master/examples/continuous_evidence_lab) | Keeping cited evidence current with refresh, replanning, human review, and durable background jobs | PostgreSQL with pgvector, Keycloak, Ollama, isolated Playwright browser; Compose file provided |
+| [A2UI Support Desk](https://github.com/smuniharish/agloom/tree/master/examples/a2ui_support_desk) | A governed refund desk whose interface the agent renders as A2UI, with approvals and cancellation, plus a topology explorer that runs a real task with automatic or explicit selection of every topology | None; `podman compose up --build` runs it in containers |
 
 The Compose files of the last four applications join the network of the shared
 observability stack, so start that stack first (or remove the network from the

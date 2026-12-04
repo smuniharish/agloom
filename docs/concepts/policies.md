@@ -169,6 +169,9 @@ is not authorization: whether a call may run is decided by the policy alone.
 
 Every denial is reported as a `ToolCallDenied` event whose `reason` names the
 denial, such as `PolicyViolationError`, `PolicyDenied`, or `ApprovalRejected`.
+A consequential call that reuses an idempotency key already bound to different
+arguments is refused the same way, with reason `ActionBindingError`; nothing
+runs, so `"inform_model"` lets the model correct the call.
 
 ## Approvals
 
