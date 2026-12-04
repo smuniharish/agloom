@@ -2,11 +2,10 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypedDict
 
 from langchain_core.messages import AnyMessage
 from langgraph.graph import END, START, StateGraph
-from typing_extensions import TypedDict
 
 from agloom.models import PipelineStage, TopologyName
 from agloom.topology._shared import (

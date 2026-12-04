@@ -9,7 +9,7 @@ import uuid
 from collections import OrderedDict
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, TypedDict, cast
 
 from agentbarrier.errors import RuntimeBarrierError
 from langchain.agents.middleware import AgentMiddleware
@@ -35,7 +35,6 @@ from langgraph.errors import GraphDrained, GraphInterrupt
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command, GraphOutput, Interrupt, StateSnapshot
 from pydantic import ValidationError
-from typing_extensions import TypedDict
 
 from agloom._runtime import (
     PAUSED_WORKERS,

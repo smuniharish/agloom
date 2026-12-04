@@ -9,6 +9,9 @@ resolution-markers = [
     "python_full_version < '3.13'",
 ]
 
+[manifest]
+constraints = [{ name = "opentelemetry-api", specifier = "<1.46" }]
+
 [[package]]
 name = "a2a-sdk"
 version = "1.4.0"
@@ -70,6 +73,7 @@ dependencies = [
     { name = "opentelemetry-exporter-otlp-proto-grpc" },
     { name = "opentelemetry-sdk" },
     { name = "parsefabric" },
+    { name = "protobuf" },
     { name = "pydantic" },
     { name = "refresh-engine" },
     { name = "resourcera" },
@@ -113,6 +117,7 @@ requires-dist = [
     { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.3,<2" },
     { name = "opentelemetry-sdk", specifier = ">=1.45.3,<2" },
     { name = "parsefabric", specifier = ">=2.0.0,<3" },
+    { name = "protobuf", specifier = ">=7.36.2,<8" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "refresh-engine", specifier = ">=2.0.0,<3" },
     { name = "resourcera", specifier = ">=0.5.0,<0.6" },

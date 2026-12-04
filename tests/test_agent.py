@@ -6,7 +6,7 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TypedDict
 
 import pytest
 from agentbarrier import Decision
@@ -27,7 +27,6 @@ from langgraph.errors import GraphDrained
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
-from typing_extensions import TypedDict
 
 from agloom import (
     AgentConfig,

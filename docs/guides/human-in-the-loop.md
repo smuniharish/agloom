@@ -275,12 +275,13 @@ the agent then runs in the enclosing thread, a pause reaches your graph as a
 LangGraph interrupt, and resuming your graph resumes the agent.
 
 ```python
+from typing import TypedDict
+
 from agentbarrier import Decision
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
-from typing_extensions import TypedDict
 
 saver = InMemorySaver()
 agent = create_agent(

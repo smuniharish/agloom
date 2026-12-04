@@ -1,0 +1,115 @@
+"""HTTP transport: AG-UI runs over SSE, plus thread creation and fleet state."""
+
+from __future__ import annotations
+
+import logging
+import os
+import tempfile
+from collections.abc import AsyncGenerator, AsyncIterator
+from contextlib import ExitStack, asynccontextmanager
+from pathlib import Path
+from typing import Any
+
+from ag_ui.core import BaseEvent, RunAgentInput
+from ag_ui.encoder import EventEncoder
+from backend.console import ConsoleError, IncidentConsole, ModelFactory
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, StreamingResponse
+from langchain_core.language_models import BaseChatModel
+from langchain_openai import ChatOpenAI
+
+log = logging.getLogger(__name__)
+
+
+def chat_model() -> BaseChatModel:
+    key = os.getenv("EXPLABS_API_KEY")
+    if not key:
+        raise RuntimeError("EXPLABS_API_KEY is required to run the incident agent")
+    return ChatOpenAI(
+        model=os.getenv("EXPLABS_MODEL", "gpt-5.6-luna"),
+        base_url=os.getenv("EXPLABS_BASE_URL", "https://api.experientiallabs.ai/v1"),
+        api_key=key,
+        timeout=90,
+        max_retries=1,
+        use_responses_api=False,
+    )
+
+
+def state_dir() -> Path:
+    path = Path(os.getenv("INCIDENT_CONSOLE_STATE_DIR", ".state"))
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def create_app(
+    model_factory: ModelFactory = chat_model,
+    *,
+    adaptive: bool = True,
+    state: Path | None = None,
+) -> FastAPI:
+    holder: dict[str, IncidentConsole] = {}
+
+    @asynccontextmanager
+    async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
+        with ExitStack() as stack:
+            if state is not None:
+                directory = state
+            elif os.getenv("INCIDENT_CONSOLE_STATE_DIR"):
+                directory = state_dir()
+            else:
+                directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+            directory.mkdir(parents=True, exist_ok=True)
+            console = IncidentConsole(
+                model_factory, state_dir=directory, adaptive=adaptive
+            )
+            holder["console"] = console
+            try:
+                yield
+            finally:
+                await console.close()
+
+    app = FastAPI(title="AG-UI Incident Console", version="1.0.0", lifespan=lifespan)
+
+    def console() -> IncidentConsole:
+        return holder["console"]
+
+    @app.exception_handler(ConsoleError)
+    async def user_error(_: Request, error: ConsoleError) -> JSONResponse:
+        return JSONResponse({"detail": str(error)}, status_code=error.status)
+
+    @app.exception_handler(RuntimeError)
+    async def unavailable(_: Request, error: RuntimeError) -> JSONResponse:
+        log.warning("Agent unavailable: %s", error)
+        return JSONResponse({"detail": str(error)}, status_code=503)
+
+    @app.get("/api/health")
+    async def health() -> dict[str, str]:
+        return {"status": "ok"}
+
+    @app.post("/api/threads", status_code=201)
+    async def create_thread() -> dict[str, str]:
+        return {"threadId": console().create_thread()}
+
+    @app.get("/api/state")
+    async def fleet_state() -> dict[str, Any]:
+        return console().fleet.snapshot()
+
+    @app.post("/api/agent")
+    async def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
+        encoder = EventEncoder(accept=request.headers.get("accept"))
+        events = await console().start(run)
+
+        async def body(stream: AsyncIterator[BaseEvent]) -> AsyncIterator[str]:
+            async for event in stream:
+                yield encoder.encode(event)
+
+        return StreamingResponse(
+            body(events),
+            media_type=encoder.get_content_type(),
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
+
+    return app
+
+
+app = create_app()

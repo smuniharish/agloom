@@ -22,6 +22,8 @@ dev = [
 ]
 
 [tool.uv]
+# FastAPI 0.165 telemetry calls the opentelemetry._logs API that 1.46 changed.
+constraint-dependencies = ["opentelemetry-api<1.46"]
 package = false
 
 [tool.uv.sources]
