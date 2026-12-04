@@ -14,11 +14,11 @@ description: >-
   and Langfuse observers; the agloom skill covers those.
 license: Apache-2.0
 compatibility: >-
-  Python 3.12 or newer with agloom 1.x installed (pip install agloom). The
+  Python 3.12 or newer with agloom 3.x installed (pip install agloom). The
   templates and scripts run offline with a scripted chat model; no API key is
   needed.
 metadata:
-  version: "1.0.1"
+  version: "3.0.0"
   documentation: "https://agloom.readthedocs.io/en/latest/guide/concepts/"
 ---
 

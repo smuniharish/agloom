@@ -137,7 +137,7 @@ The `plan` node produces a structured `Plan`: self-contained steps with ids and
 dependencies. Agloom validates it (at most `max_plan_steps` steps, unique ids,
 known dependencies, no cycles); an invalid plan gets one correction round in
 which the planner sees the validation error, and the run fails with
-[`ExecutionError`][agloom.ExecutionError] only if the corrected plan is still
+[`ExecutionError`](../../api/errors.md#agloom.ExecutionError) only if the corrected plan is still
 invalid. Agloom then dispatches every step whose dependencies
 are complete as one **wave**. Steps of a wave run in parallel, bounded by
 `ExecutionLimits.max_workers`; `join` collects the results and dispatches the

@@ -1,0 +1,629 @@
+"""Ecosystem integrations in `agloom.integrations` (offline, real packages)."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Callable
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from behaviorweave import BehaviorEngine, InterventionType, PolicyRule
+from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
+from contextsage import AnalysisConfig, ParsingOptions
+from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
+from isolattice import SandboxCapabilityError, SandboxError, SandboxTimeoutError
+from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.tools import tool
+from langgraph.types import Command
+from parsefabric import ParseError
+from parsefabric.builtins import ApplicationLogParser
+from resourcera import ResourceManager, WorkloadRequirements
+from retrievalloom import EngineSetup, RetrievalEngine
+from skill_manager.api import SkillManager
+from skill_manager.models import Skill, SkillMetadata
+from skill_manager.requests import RegisterSkillRequest
+from sufficiency_engine import SufficiencyEngine
+
+import agloom
+from agloom import (
+    CapabilityDescriptor,
+    CapabilityFilter,
+    CapabilityKind,
+    ConfigurationError,
+    ExecutionError,
+    LoopTerminationReason,
+    ResourceAdmissionMiddleware,
+    RetrievalLoomCapabilityRouter,
+    SkillsMiddleware,
+    SufficiencyMiddleware,
+    ToolOutputParsingMiddleware,
+    behavior_middleware,
+    context_middleware,
+    create_agent,
+    integrations,
+    sandbox_tool,
+)
+from agloom.integrations._shared import BoundedCache, latest_human_text
+from agloom.integrations.sufficiency import _clarification
+from helpers import Call, ScriptedChatModel, tool_call
+
+LOG = (
+    "2026-10-04T08:15:02Z INFO checkout started\n"
+    "2026-10-04T08:15:04Z ERROR payment gateway timed out after 30s\n"
+)
+
+
+async def _final(_: Any) -> Any:
+    return "handled"
+
+
+def test_integrations_are_exported_lazily() -> None:
+    assert agloom.SkillsMiddleware is integrations.SkillsMiddleware
+    assert set(integrations.__all__) <= set(agloom.__all__)
+    with pytest.raises(AttributeError):
+        _ = agloom.missing_name  # type: ignore[attr-defined]
+    with pytest.raises(AttributeError):
+        _ = integrations.missing_name  # type: ignore[attr-defined]
+
+
+def test_shared_helpers() -> None:
+    assert latest_human_text([AIMessage(content="only ai")]) == ""
+    assert latest_human_text([HumanMessage(content=" a "), AIMessage("b")]) == "a"
+    cache: BoundedCache[int] = BoundedCache(2)
+    cache.put("a", 1)
+    cache.put("b", 2)
+    assert cache.get("a") == 1
+    cache.put("c", 3)
+    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
+
+
+# agskillmanager
+
+
+async def _skills() -> SkillManager:
+    manager = SkillManager()
+    for name, description in (
+        ("incident-triage", "Triage production incidents and outages"),
+        ("release-notes", "Write release notes from commits"),
+    ):
+        await manager.register_skill(
+            RegisterSkillRequest(
+                skill=Skill(
+                    metadata=SkillMetadata(
+                        name=name, version="1.0.0", description=description
+                    ),
+                    instructions=(f"Use the {name} checklist.",),
+                )
+            )
+        )
+    return manager
+
+
+async def test_skills_are_added_to_the_system_prompt(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    manager = await _skills()
+    try:
+        scripted = model(lambda call: "ok")
+        middleware = SkillsMiddleware(manager, top_k=1)
+        agent = create_agent(
+            model=scripted,
+            pattern="react",
+            system_prompt="You are on call.",
+            middleware=[middleware],
+        )
+        await agent.ainvoke("The production database outage needs triage.")
+        await agent.ainvoke("zzz qqq")
+        first, second = scripted.calls
+        assert "You are on call." in first.system
+        assert "Use the incident-triage checklist." in first.system
+        assert "release-notes" not in first.system
+        assert "Skills" not in second.system
+        assert await middleware.instructions("zzz qqq") == ()
+        with pytest.raises(ConfigurationError, match="asynchronous"):
+            agent.invoke("The production database outage needs triage.")
+    finally:
+        await manager.aclose()
+
+
+async def test_skills_are_discovered_once_per_request_text() -> None:
+    manager = await _skills()
+    try:
+        middleware = SkillsMiddleware(manager)
+        calls: list[str] = []
+        discover = manager.discover
+
+        async def counted(request: Any) -> Any:
+            calls.append(request.query)
+            return await discover(request)
+
+        manager.discover = counted  # type: ignore[method-assign]
+        first = await middleware.instructions("production outage triage")
+        assert first == await middleware.instructions("production outage triage")
+        assert calls == ["production outage triage"]
+        request = SimpleNamespace(messages=[AIMessage(content="no user text")])
+        assert await middleware.awrap_model_call(request, _final) == "handled"  # type: ignore[arg-type]
+    finally:
+        await manager.aclose()
+
+
+@pytest.mark.parametrize("options", [{"top_k": 0}, {"cache_size": 0}])
+def test_skills_options_are_validated(options: dict[str, int]) -> None:
+    with pytest.raises(ConfigurationError):
+        SkillsMiddleware(SkillManager(), **options)
+
+
+# isolattice
+
+
+class FakeInstance:
+    def __init__(self, sandbox: FakeSandbox) -> None:
+        self._sandbox = sandbox
+
+    async def __aenter__(self) -> FakeInstance:
+        return self
+
+    async def __aexit__(self, *_: object) -> None:
+        self._sandbox.closed += 1
+
+    async def run(self, request: Any) -> Any:
+        self._sandbox.requests.append(request)
+        if self._sandbox.error is not None:
+            raise self._sandbox.error
+        return SimpleNamespace(
+            exit_code=0,
+            stdout=self._sandbox.stdout,
+            stderr=b"",
+            stdout_truncated=False,
+            stderr_truncated=False,
+            duration=0.25,
+        )
+
+
+class FakeSandbox:
+    def __init__(self, stdout: bytes = b"2\n", error: Exception | None = None) -> None:
+        self.stdout = stdout
+        self.error = error
+        self.requests: list[Any] = []
+        self.policies: list[Any] = []
+        self.closed = 0
+
+    async def create(self, *, policy: Any = None) -> FakeInstance:
+        self.policies.append(policy)
+        return FakeInstance(self)
+
+
+async def test_sandbox_tool_runs_commands_in_fresh_instances(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    sandbox = FakeSandbox()
+    policy = object()
+    run = sandbox_tool(sandbox, policy=policy, cwd="/work")  # type: ignore[arg-type]
+
+    def respond(call: Call) -> Any:
+        if call.last.type == "tool":
+            return f"result: {json.loads(call.last.text)['stdout'].strip()}"
+        return tool_call(
+            "run_in_sandbox", {"argv": ["python", "-c", "print(1 + 1)"], "stdin": "x"}
+        )
+
+    agent = create_agent(model=model(respond), tools=[run], pattern="react")
+    assert (await agent.ainvoke("Compute 1 + 1 in Python.")).text == "result: 2"
+    request = sandbox.requests[0]
+    assert request.argv == ("python", "-c", "print(1 + 1)")
+    assert (request.stdin, request.cwd, request.timeout) == (b"x", "/work", None)
+    assert sandbox.policies == [policy]
+    assert sandbox.closed == 1
+    with pytest.raises(ConfigurationError, match="asynchronous"):
+        run.invoke({"argv": ["true"]})
+
+
+async def test_sandbox_tool_limits_output() -> None:
+    run = sandbox_tool(FakeSandbox(stdout=b"abcdef"), max_output_chars=3)  # type: ignore[arg-type]
+    result = json.loads(await run.ainvoke({"argv": ["echo"], "time_limit": 5}))
+    assert result == {
+        "exit_code": 0,
+        "stdout": "abc",
+        "stderr": "",
+        "truncated": True,
+        "duration": 0.25,
+    }
+
+
+@pytest.mark.parametrize(
+    ("error", "message"),
+    [
+        (SandboxTimeoutError("too slow"), "The command timed out: too slow"),
+        (SandboxError("broken"), "The sandbox failed: broken"),
+    ],
+)
+async def test_sandbox_failures_are_tool_errors(error: Exception, message: str) -> None:
+    run = sandbox_tool(FakeSandbox(error=error))  # type: ignore[arg-type]
+    assert await run.ainvoke({"argv": ["sleep", "9"]}) == message
+
+
+async def test_sandbox_without_isolation_is_a_configuration_error() -> None:
+    run = sandbox_tool(FakeSandbox(error=SandboxCapabilityError("no network policy")))  # type: ignore[arg-type]
+    with pytest.raises(ConfigurationError, match="no network policy"):
+        await run.ainvoke({"argv": ["true"]})
+    with pytest.raises(ConfigurationError):
+        sandbox_tool(FakeSandbox(), max_output_chars=0)  # type: ignore[arg-type]
+
+
+# retrievalloom
+
+
+def _capability(name: str, description: str, **metadata: Any) -> CapabilityDescriptor:
+    return CapabilityDescriptor(
+        name=name,
+        description=description,
+        kind=CapabilityKind.TOOL,
+        value=None,
+        metadata=metadata,
+    )
+
+
+CATALOG = (
+    _capability("search_orders", "Look up customer orders by id"),
+    _capability("send_email", "Send an email to a customer", aliases=["mail"]),
+    _capability("weather.get", "Get the weather forecast for a city"),
+)
+
+
+class NoEmail(CapabilityFilter):
+    def allows(self, task: str, capability: CapabilityDescriptor) -> bool:
+        return capability.name != "send_email"
+
+
+async def test_retrievalloom_routes_capabilities() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_results=2)
+        ingested: list[Any] = []
+        ingest = engine.ingest
+
+        async def counted(request: Any) -> Any:
+            ingested.append(request)
+            return await ingest(request)
+
+        engine.ingest = counted  # type: ignore[method-assign]
+        selection = await router.aroute("look up customer orders", CATALOG)
+        assert selection.names[0] == "search_orders"
+        weather = await router.aroute("weather forecast for Paris", CATALOG)
+        assert weather.names[0] == "weather.get"
+        assert len(ingested) == 1
+        unmatched = await router.aroute("zzz qqq", CATALOG)
+        assert unmatched.names == ("search_orders", "send_email")
+        assert (await router.aroute("  ", CATALOG)).names == unmatched.names
+        filtered = RetrievalLoomCapabilityRouter(engine, capability_filter=NoEmail())
+        assert "send_email" not in (await filtered.aroute("mail", CATALOG)).names
+        assert (await router.aroute("anything", ())).names == ()
+
+        async def duplicate_sources(_: Any) -> Any:
+            source = SimpleNamespace(document_id="0")
+            return SimpleNamespace(evidence=[SimpleNamespace(sources=[source, source])])
+
+        engine.retrieve = duplicate_sources  # type: ignore[method-assign]
+        assert (await router.aroute("orders", CATALOG)).names == ("search_orders",)
+        with pytest.raises(ConfigurationError, match="asynchronous"):
+            router.route("find order 42", CATALOG)
+    with pytest.raises(ConfigurationError):
+        RetrievalLoomCapabilityRouter(engine, max_results=0)
+
+
+async def test_retrievalloom_router_selects_agent_tools(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    @tool
+    def search_orders(order_id: str) -> str:
+        """Look up customer orders by id."""
+        return f"order {order_id}: shipped"
+
+    @tool
+    def send_email(to: str) -> str:
+        """Send an email to a customer."""
+        return "sent"
+
+    scripted = model(lambda call: "ok")
+    async with RetrievalEngine(EngineSetup()) as engine:
+        agent = create_agent(
+            model=scripted,
+            tools=[search_orders, send_email],
+            pattern="react",
+            capability_router=RetrievalLoomCapabilityRouter(engine, max_results=1),
+        )
+        await agent.ainvoke("Look up the customer orders for id 42.")
+    assert scripted.calls[0].tools == ("search_orders",)
+
+
+# sufficiency-engine
+
+
+async def _assess(messages: Any) -> dict[str, Any]:
+    known = "Linux" in json.loads(messages[-1]["content"])["task"]
+    return {
+        "requirements": [
+            {
+                "key": "platform",
+                "description": "Deployment platform",
+                "classification": "mandatory",
+                "status": "available" if known else "unresolved",
+                "evidence_quote": "Linux" if known else None,
+                "necessity": "must_ask",
+                "reason": "The deployment steps depend on the platform.",
+                "question": "Which platform should the service run on?",
+                "answer_type": "string",
+            }
+        ]
+    }
+
+
+async def test_sufficiency_asks_for_missing_information(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    assessed: list[Any] = []
+
+    async def model_call(messages: Any) -> dict[str, Any]:
+        assessed.append(messages)
+        return await _assess(messages)
+
+    scripted = model(lambda call: "deploying")
+    agent = create_agent(
+        model=scripted,
+        pattern="react",
+        middleware=[SufficiencyMiddleware(SufficiencyEngine(model_call=model_call))],
+    )
+    question = await agent.ainvoke("Deploy the billing service.")
+    assert "Which platform should the service run on?" in question.text
+    assert scripted.calls == []
+    calls = len(assessed)
+    await agent.ainvoke("Deploy the billing service.")
+    assert len(assessed) == calls
+    answer = await agent.ainvoke("Deploy the billing service on Linux.")
+    assert answer.text == "deploying"
+    with pytest.raises(ConfigurationError, match="asynchronous"):
+        agent.invoke("Deploy the billing service.")
+
+
+async def test_sufficiency_ignores_requests_without_user_text() -> None:
+    middleware = SufficiencyMiddleware(SufficiencyEngine(model_call=_assess))
+    assert await middleware.abefore_agent({"messages": []}, None) is None
+    with pytest.raises(ConfigurationError):
+        SufficiencyMiddleware(SufficiencyEngine(model_call=_assess), cache_size=0)
+
+
+def test_clarification_falls_back_to_requirements_and_reason() -> None:
+    blocking = SimpleNamespace(description="Deployment platform", blocking=True)
+    optional = SimpleNamespace(description="Region", blocking=False)
+    result = SimpleNamespace(
+        questions=(), requirements=(blocking, optional), completion_reason="unclear"
+    )
+    assert _clarification(result).splitlines()[1:] == ["- Deployment platform"]  # type: ignore[arg-type]
+    result.requirements = ()
+    assert _clarification(result).splitlines()[1:] == ["- unclear"]  # type: ignore[arg-type]
+
+
+# resourcera
+
+
+@tool
+def lookup(key: str) -> str:
+    """Look up a value."""
+    return f"{key}=1"
+
+
+def _lookup_then_answer(call: Call) -> Any:
+    if call.last.type == "tool":
+        return f"answer: {call.last.text}"
+    return tool_call("lookup", {"key": "a"})
+
+
+async def test_resource_admission_governs_calls(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    small = WorkloadRequirements(memory="1MiB")
+    async with ResourceManager() as manager:
+        agent = create_agent(
+            model=model(_lookup_then_answer),
+            tools=[lookup],
+            pattern="react",
+            middleware=[ResourceAdmissionMiddleware(manager, model=small, tools=small)],
+        )
+        assert (await agent.ainvoke("Look up a.")).text == "answer: a=1"
+        with pytest.raises(ConfigurationError, match="asynchronous"):
+            agent.invoke("Look up a.")
+
+
+async def test_resource_admission_rejections(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    huge = WorkloadRequirements(memory="1PiB")
+    async with ResourceManager() as manager:
+        tools_only = create_agent(
+            model=model(_lookup_then_answer),
+            tools=[lookup],
+            pattern="react",
+            middleware=[ResourceAdmissionMiddleware(manager, tools=huge, wait=False)],
+        )
+        answer = await tools_only.ainvoke("Look up a.")
+        assert "was not run: not enough capacity" in answer.text
+        model_only = create_agent(
+            model=model(_lookup_then_answer),
+            tools=[lookup],
+            pattern="react",
+            middleware=[
+                ResourceAdmissionMiddleware(
+                    manager, model=huge, wait=True, wait_timeout=0.05
+                )
+            ],
+        )
+        with pytest.raises(ExecutionError, match="not admitted"):
+            await model_only.ainvoke("Look up a.")
+    with pytest.raises(ConfigurationError):
+        ResourceAdmissionMiddleware(manager)
+
+
+async def test_ungoverned_calls_pass_through() -> None:
+    async with ResourceManager() as manager:
+        small = WorkloadRequirements(memory="1MiB")
+        tools_only = ResourceAdmissionMiddleware(manager, tools=small)
+        model_only = ResourceAdmissionMiddleware(manager, model=small)
+        request: Any = SimpleNamespace()
+        assert tools_only.wrap_model_call(request, lambda _: "m") == "m"
+        assert model_only.wrap_tool_call(request, lambda _: "t") == "t"  # type: ignore[arg-type,return-value]
+        assert await tools_only.awrap_model_call(request, _final) == "handled"
+        assert await model_only.awrap_tool_call(request, _final) == "handled"
+        with pytest.raises(ConfigurationError, match="asynchronous"):
+            tools_only.wrap_tool_call(request, lambda _: "t")  # type: ignore[arg-type,return-value]
+
+
+# parsefabric
+
+
+@tool
+def read_log(service: str) -> str:
+    """Read the log of a service."""
+    return LOG
+
+
+async def test_tool_output_is_parsed(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    def respond(call: Call) -> Any:
+        if call.last.type == "tool":
+            return "summarized"
+        return tool_call("read_log", {"service": "checkout"})
+
+    scripted = model(respond)
+    agent = create_agent(
+        model=scripted,
+        tools=[read_log],
+        pattern="react",
+        middleware=[ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})],
+    )
+    await agent.ainvoke("Why did checkout fail?")
+    message = scripted.calls[-1].last
+    assert isinstance(message, ToolMessage)
+    seen = message.text
+    assert seen.startswith(LOG)
+    assert "[Parsed " in seen
+    assert "error x1" in seen
+    assert message.artifact.parser_name == "application-log"
+    with pytest.raises(ConfigurationError, match="asynchronous"):
+        agent.invoke("Why did checkout fail?")
+
+
+class FailingEngine:
+    async def parse(self, request: Any) -> Any:
+        raise ParseError("unreadable")
+
+
+def _tool_request(name: str) -> Any:
+    return SimpleNamespace(tool_call={"name": name, "id": "call-1"})
+
+
+async def test_parsing_passes_through_and_survives_failures() -> None:
+    middleware = ToolOutputParsingMiddleware(
+        {"read_log": ApplicationLogParser()},
+        engine=FailingEngine(),  # type: ignore[arg-type]
+    )
+    output = ToolMessage(content="raw", tool_call_id="call-1", name="read_log")
+
+    async def returns(value: Any) -> Callable[[Any], Any]:
+        async def handler(_: Any) -> Any:
+            return value
+
+        return handler
+
+    failed = await middleware.awrap_tool_call(
+        _tool_request("read_log"), await returns(output)
+    )
+    assert failed.content == "raw\n\n[Output could not be parsed: ParseError]"  # type: ignore[union-attr]
+    error = output.model_copy(update={"status": "error"})
+    assert (
+        await middleware.awrap_tool_call(
+            _tool_request("read_log"), await returns(error)
+        )
+        is error
+    )
+    command = Command(update={})
+    assert (
+        await middleware.awrap_tool_call(
+            _tool_request("read_log"), await returns(command)
+        )
+        is command
+    )
+    assert (
+        await middleware.awrap_tool_call(_tool_request("other"), await returns(output))
+        is output
+    )
+    assert middleware.wrap_tool_call(_tool_request("other"), lambda _: output) is output
+    with pytest.raises(ConfigurationError):
+        ToolOutputParsingMiddleware({})
+
+
+# contextsage and behaviorweave
+
+
+def test_context_middleware_summarizes_long_conversations(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    def respond(call: Call) -> Any:
+        if any("working memory of an AI agent" in m.text for m in call.messages):
+            return "Summary: the user asked about orders A-100 and B-200."
+        return f"Answered with {len(call.messages)} messages."
+
+    scripted = model(respond)
+    conversation: list[Any] = []
+    for index in range(6):
+        conversation.append(HumanMessage(content=f"Question {index} about A-100."))
+        conversation.append(AIMessage(content=f"Answer {index} about B-200."))
+    conversation.append(HumanMessage(content="Summarize the status."))
+    middleware = context_middleware(
+        scripted,
+        trigger=("messages", 6),
+        keep=("messages", 2),
+        analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+    )
+    assert isinstance(middleware, IntelligentSummarizationMiddleware)
+    agent = create_agent(model=scripted, pattern="react", middleware=[middleware])
+    agent.invoke(conversation)
+    assert len(scripted.calls[-1].messages) < len(conversation)
+
+
+@pytest.mark.parametrize("hooked", [False, True])
+def test_behavior_middleware_feeds_the_loop(
+    model: Callable[..., ScriptedChatModel], hooked: bool
+) -> None:
+    decisions: list[Any] = []
+    engine = BehaviorEngine(
+        policies=[
+            PolicyRule(
+                policy_id="stop-repeats",
+                pattern_id="repeated_tool_call",
+                threshold=2,
+                intervention=InterventionType.STOP,
+                message="Stop repeating the same call.",
+            )
+        ]
+    )
+
+    def respond(call: Call) -> Any:
+        if sum(message.type == "tool" for message in call.messages) >= 2:
+            return "Giving up."
+        return tool_call("lookup", {"key": "a"})
+
+    middleware = behavior_middleware(
+        engine,
+        scope="tests",
+        on_decision=(lambda d, e: decisions.append(d)) if hooked else None,
+    )
+    assert isinstance(middleware, BehaviorWeaveMiddleware)
+    agent = create_agent(
+        model=model(respond), tools=[lookup], pattern="react", middleware=[middleware]
+    )
+    result = agent.invoke_loop("Look up a")
+    assert (
+        result.state.termination_reason is LoopTerminationReason.BEHAVIOR_INTERVENTION
+    )
+    assert bool(decisions) is hooked

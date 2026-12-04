@@ -1,0 +1,248 @@
+"""OpenTelemetry traces and metrics for normalized Agloom runtime events.
+
+The observer uses the OpenTelemetry API only. Install the optional
+``opentelemetry`` extra for an SDK and exporters; otherwise the API's no-op
+providers keep this observer inert. Providers are always owned by the host
+application: this module never installs, replaces, flushes, or shuts them down.
+"""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+
+from opentelemetry import metrics, trace
+from opentelemetry.metrics import Meter, MeterProvider
+from opentelemetry.trace import Span, Status, StatusCode, Tracer, TracerProvider
+
+from agloom.observability.base import Observer
+from agloom.observability.events import AgentEvent, EventName
+
+_INSTRUMENTATION = "agloom.observability"
+_ERROR_EVENTS = frozenset({EventName.EXECUTION_FAILED, EventName.ACTION_FAILED})
+_TERMINAL_STATUS: dict[str, str] = {
+    EventName.EXECUTION_COMPLETED: "completed",
+    EventName.EXECUTION_FAILED: "failed",
+    EventName.EXECUTION_CANCELLED: "cancelled",
+    EventName.EXECUTION_PAUSED: "paused",
+}
+_POLICY_OUTCOMES: dict[str, str] = {
+    EventName.TOOL_CALL_DENIED: "denied",
+    EventName.APPROVAL_REQUIRED: "approval_required",
+    EventName.ACTION_EXECUTED: "executed",
+    EventName.ACTION_REPLAYED: "replayed",
+    EventName.ACTION_FAILED: "failed",
+}
+_MAX_ATTRIBUTE_LENGTH = 256
+_MAX_TRACKED_RUNS = 10_000
+_PENDING = "pending"
+
+
+@dataclass(slots=True)
+class _Run:
+    span: Span
+    started_at: float
+    topology: str
+
+
+class OpenTelemetryObserver(Observer):
+    """Emit OpenTelemetry spans and metrics for Agloom runtime events.
+
+    Each execution gets one ``agloom.execution`` span, started at
+    ``ExecutionStarted`` and ended at its completed, failed, cancelled, or
+    paused event. Every event becomes a short ``agloom.event`` child span of
+    its execution span; events outside a tracked execution are parented to the
+    current OpenTelemetry context, so they nest under host spans such as the
+    A2A SDK's server span.
+
+    Only the event name, agent and run identifiers, and topology are exported
+    on spans. Event payloads are deliberately excluded because they may contain
+    application-specific or sensitive data.
+
+    Metrics use bounded attributes only (no agent, run, or tool identifiers):
+
+    - ``agloom.events{agloom.event.name,agloom.topology}``
+    - ``agloom.executions{agloom.execution.status,agloom.topology}`` and the
+      ``agloom.execution.duration`` histogram in seconds
+    - ``agloom.executions.active``
+    - ``agloom.policy.actions{agloom.policy.outcome}``
+    - ``agloom.loop.iterations{agloom.topology}``
+
+    Args:
+        tracer: An existing tracer to emit spans through.
+        tracer_provider: A host-owned tracer source.
+        meter: An existing meter to record metrics through.
+        meter_provider: A host-owned meter source.
+
+    If neither tracer nor provider is supplied, the API's current global
+    provider is used without changing global state; the same applies to
+    metrics. With the API's default no-op providers, calls emit nothing.
+
+    Raises:
+        ValueError: If both a tracer and tracer provider, or both a meter and
+            meter provider, are supplied.
+    """
+
+    def __init__(
+        self,
+        *,
+        tracer: Tracer | None = None,
+        tracer_provider: TracerProvider | None = None,
+        meter: Meter | None = None,
+        meter_provider: MeterProvider | None = None,
+    ) -> None:
+        if tracer is not None and tracer_provider is not None:
+            raise ValueError("tracer and tracer_provider cannot both be supplied")
+        if meter is not None and meter_provider is not None:
+            raise ValueError("meter and meter_provider cannot both be supplied")
+        self._tracer = (
+            tracer
+            if tracer is not None
+            else trace.get_tracer(_INSTRUMENTATION, tracer_provider=tracer_provider)
+        )
+        meter = (
+            meter
+            if meter is not None
+            else metrics.get_meter(_INSTRUMENTATION, meter_provider=meter_provider)
+        )
+        self._events = meter.create_counter(
+            "agloom.events", unit="{event}", description="Runtime events."
+        )
+        self._executions = meter.create_counter(
+            "agloom.executions",
+            unit="{execution}",
+            description="Finished executions.",
+        )
+        self._duration = meter.create_histogram(
+            "agloom.execution.duration", unit="s", description="Execution duration."
+        )
+        self._active = meter.create_up_down_counter(
+            "agloom.executions.active",
+            unit="{execution}",
+            description="Executions in progress.",
+        )
+        self._policy_actions = meter.create_counter(
+            "agloom.policy.actions",
+            unit="{action}",
+            description="Policy-governed tool call outcomes.",
+        )
+        self._loop_iterations = meter.create_counter(
+            "agloom.loop.iterations",
+            unit="{iteration}",
+            description="Completed Loop Engineering iterations.",
+        )
+        self._runs: OrderedDict[str, _Run] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def on_event(self, event: AgentEvent) -> None:
+        """Record one event as spans and metrics without exporting its payload."""
+        topology = _bounded(event.topology) if event.topology else _PENDING
+        self._events.add(
+            1, {"agloom.event.name": _bounded(event.name), "agloom.topology": topology}
+        )
+        if (outcome := _POLICY_OUTCOMES.get(event.name)) is not None:
+            self._policy_actions.add(1, {"agloom.policy.outcome": outcome})
+        if event.name == EventName.LOOP_ITERATION_COMPLETED:
+            self._loop_iterations.add(1, {"agloom.topology": topology})
+
+        attributes = _span_attributes(event)
+        timestamp = _nanoseconds(event)
+        with self._lock:
+            run = self._start_or_update_run(event, topology, attributes, timestamp)
+        context = trace.set_span_in_context(run.span) if run is not None else None
+        with self._tracer.start_as_current_span(
+            "agloom.event",
+            context=context,
+            attributes=attributes,
+            start_time=timestamp,
+        ) as span:
+            if event.name in _ERROR_EVENTS:
+                span.set_status(Status(StatusCode.ERROR))
+        self._finish_run(event, topology, timestamp)
+
+    def _start_or_update_run(
+        self,
+        event: AgentEvent,
+        topology: str,
+        attributes: dict[str, str],
+        timestamp: int,
+    ) -> _Run | None:
+        if event.name == EventName.EXECUTION_STARTED:
+            previous = self._runs.pop(event.run_id, None)
+            if previous is not None:
+                previous.span.end()
+                self._active.add(-1)
+            span = self._tracer.start_span(
+                "agloom.execution",
+                attributes={
+                    key: value
+                    for key, value in attributes.items()
+                    if key != "agloom.event.name"
+                },
+                start_time=timestamp,
+            )
+            run = _Run(span=span, started_at=time.monotonic(), topology=topology)
+            self._runs[event.run_id] = run
+            self._active.add(1)
+            if len(self._runs) > _MAX_TRACKED_RUNS:
+                _, evicted = self._runs.popitem(last=False)
+                evicted.span.end()
+                self._active.add(-1)
+            return run
+        run = self._runs.get(event.run_id)
+        if run is None:
+            return None
+        if event.name == EventName.DIRECT_EXECUTION_STARTED:
+            run.topology = "direct"
+        elif event.topology:
+            run.topology = topology
+        if run.span.is_recording():
+            run.span.set_attribute("agloom.topology", run.topology)
+        return run
+
+    def _finish_run(self, event: AgentEvent, topology: str, timestamp: int) -> None:
+        status = _TERMINAL_STATUS.get(event.name)
+        if status is None:
+            return
+        with self._lock:
+            run = self._runs.pop(event.run_id, None)
+        if run is None:
+            return
+        resolved = topology if topology != _PENDING else run.topology
+        if event.name == EventName.EXECUTION_FAILED:
+            run.span.set_status(Status(StatusCode.ERROR))
+        run.span.end(end_time=timestamp)
+        labels = {"agloom.execution.status": status, "agloom.topology": resolved}
+        self._active.add(-1)
+        self._executions.add(1, labels)
+        self._duration.record(time.monotonic() - run.started_at, labels)
+
+    def shutdown(self) -> None:
+        """End execution spans still open; host providers are left untouched."""
+        with self._lock:
+            runs = list(self._runs.values())
+            self._runs.clear()
+        for run in runs:
+            run.span.end()
+            self._active.add(-1)
+
+
+def _span_attributes(event: AgentEvent) -> dict[str, str]:
+    attributes = {
+        "agloom.event.name": _bounded(event.name),
+        "agloom.agent.id": _bounded(event.agent_id),
+        "agloom.run.id": _bounded(event.run_id),
+    }
+    if event.topology is not None:
+        attributes["agloom.topology"] = _bounded(event.topology)
+    return attributes
+
+
+def _nanoseconds(event: AgentEvent) -> int:
+    return int(event.timestamp.timestamp() * 1_000_000_000)
+
+
+def _bounded(value: str) -> str:
+    return value[:_MAX_ATTRIBUTE_LENGTH]

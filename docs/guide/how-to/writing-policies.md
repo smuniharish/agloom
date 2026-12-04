@@ -1,7 +1,7 @@
 # Writing policies
 
 This guide shows how to express real policies for a
-[`PolicyManager`][agloom.PolicyManager]: rules in Python or JSON, argument
+[`PolicyManager`](../../api/policy.md#agloom.PolicyManager): rules in Python or JSON, argument
 conditions, consequential tools and their idempotency keys, approvals and
 reviewers, stores, denial handling, and tests. Read
 [Policies and approvals](../concepts/policies.md) first for the model.
@@ -150,7 +150,7 @@ policy = PolicyManager(
   because results are recorded for replay.
 - Declare approval rules only for consequential tools; an approval rule for
   any other tool fails closed with
-  [`PolicyConfigurationError`][agloom.PolicyConfigurationError].
+  [`PolicyConfigurationError`](../../api/errors.md#agloom.PolicyConfigurationError).
 - Tools contributed by middleware can be declared consequential like your own
   tools.
 - If a consequential tool raises, the action's outcome is recorded as unknown,
@@ -165,7 +165,7 @@ policy = PolicyManager(
 ## Approvals and reviewers
 
 A pending approval pauses an agent that has a checkpointer and raises
-[`ExecutionPaused`][agloom.ExecutionPaused]. Reviewers decide in agentbarrier,
+[`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused). Reviewers decide in agentbarrier,
 wherever suits your organization:
 
 === "Python"
@@ -217,7 +217,7 @@ agents of a deployment, and set `namespace` (the agent or service) and
 ## Denials
 
 `on_denied="raise"` (the default) fails the run closed with
-[`PolicyViolationError`][agloom.PolicyViolationError] or the agentbarrier
+[`PolicyViolationError`](../../api/errors.md#agloom.PolicyViolationError) or the agentbarrier
 denial. Use `on_denied="inform_model"` when the model should see the denial as
 an error tool result and continue with another approach:
 

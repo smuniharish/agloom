@@ -7,7 +7,7 @@ import json
 import os
 import time
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
@@ -46,7 +46,12 @@ from agloom.errors import (
     PolicyViolationError,
 )
 from agloom.observability.events import EventName
-from agloom.policy._arguments import InvalidArguments, call_arguments
+from agloom.policy._arguments import (
+    InvalidArguments,
+    call_arguments,
+    tool_with_validated_arguments,
+    use_validated_arguments,
+)
 from agloom.policy._visibility import certainly_denied
 
 DeniedBehavior = Literal["raise", "inform_model"]
@@ -67,6 +72,20 @@ _MAX_WAIT_SECONDS = 1.0
 
 ToolHandler = Callable[[ToolCallRequest], ToolMessage | Command[Any]]
 AsyncToolHandler = Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]
+
+
+def _invoke_tool_handler(
+    request: ToolCallRequest, handler: ToolHandler
+) -> ToolMessage | Command[Any]:
+    with use_validated_arguments(request.tool_call.get("args")):
+        return handler(request)
+
+
+async def _ainvoke_tool_handler(
+    request: ToolCallRequest, handler: AsyncToolHandler
+) -> ToolMessage | Command[Any]:
+    with use_validated_arguments(request.tool_call.get("args")):
+        return await handler(request)
 
 
 @dataclass
@@ -346,10 +365,12 @@ class PolicyManager:
                 self._gate(name, arguments)
             except PolicyViolationError as denied:
                 return self._denied(request, name, denied, run)
-            return handler(request)
+            return _invoke_tool_handler(request, handler)
         while True:
             attempt = _Attempt()
-            operation = attempt.wrap(lambda: _tool_payload(name, handler(request)))
+            operation = attempt.wrap(
+                lambda: _tool_payload(name, _invoke_tool_handler(request, handler))
+            )
             try:
                 payload = self._decided(name, arguments, key, operation, run)
             except _PRE_EXECUTION_DENIALS as denied:
@@ -378,10 +399,10 @@ class PolicyManager:
                 self._gate(name, arguments)
             except PolicyViolationError as denied:
                 return self._denied(request, name, denied, run)
-            return await handler(request)
+            return await _ainvoke_tool_handler(request, handler)
 
         async def call() -> dict[str, Any]:
-            return _tool_payload(name, await handler(request))
+            return _tool_payload(name, await _ainvoke_tool_handler(request, handler))
 
         while True:
             attempt = _Attempt()
@@ -421,6 +442,10 @@ class PolicyManager:
             return _rejected(request, name, f"Invalid arguments: {invalid}.", run)
         validated = request.override(
             tool_call={**request.tool_call, "args": arguments.values}
+        )
+        validated = replace(
+            validated,
+            tool=tool_with_validated_arguments(tool, arguments.values),
         )
         selector = self._consequential.get(name)
         if selector is None:

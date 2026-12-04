@@ -11,7 +11,7 @@ turn those events into logs, metrics, and traces.
 ## Observers
 
 Pass observers with `observers=`. An observer is any callable that accepts an
-[`AgentEvent`][agloom.AgentEvent], or an [`Observer`][agloom.Observer]
+[`AgentEvent`](../../api/observability.md#agloom.AgentEvent), or an [`Observer`](../../api/observability.md#agloom.Observer)
 subclass, which can also contribute LangChain callback handlers.
 
 ```python
@@ -44,14 +44,43 @@ finally:
 
 | Observer | Output |
 |---|---|
-| [`LoggingObserver`][agloom.LoggingObserver] | One structured log record per event with structlog; failures and denials at warning level |
-| [`PrometheusObserver`][agloom.PrometheusObserver] | Counters, a gauge, and a histogram for executions, policy actions, and loop decisions; optional built-in HTTP endpoint |
-| [`LangfuseObserver`][agloom.LangfuseObserver] | Events grouped into one Langfuse trace per run, plus LangChain callback tracing of every model, tool, and graph call |
+| [`LoggingObserver`](../../api/observability.md#agloom.LoggingObserver) | One structured log record per event with structlog; failures and denials at warning level |
+| [`PrometheusObserver`](../../api/observability.md#agloom.PrometheusObserver) | Counters, a gauge, and a histogram for executions, policy actions, and loop decisions; optional built-in HTTP endpoint |
+| [`OpenTelemetryObserver`](../../api/observability.md#agloom.OpenTelemetryObserver) | Payload-free execution and event spans plus run, event, policy, and loop metrics; uses the host tracer and meter providers |
+| [`LangfuseObserver`](../../api/observability.md#agloom.LangfuseObserver) | Events grouped into one Langfuse trace per run, plus LangChain callback tracing of every model, tool, and graph call |
 | Any callable | Whatever you need: forward to your telemetry, assert in tests |
 
 Observers are isolated: an observer that raises is logged on the
 `agloom.observability` logger and skipped, and never changes the outcome of a
 run. Call `agent.flush()` to flush telemetry and `agent.close()` on shutdown.
+
+### OpenTelemetry
+
+Install the optional SDK and OTLP exporter with
+`pip install "agloom[opentelemetry]"`. Configure the SDK and its exporters in
+the host application, then pass `OpenTelemetryObserver()` to `observers=`.
+Agloom uses the current OpenTelemetry API providers (or the `tracer`,
+`tracer_provider`, `meter`, or `meter_provider` you pass) but never configures
+or shuts them down. Without an SDK provider, the API's no-op implementation is
+used.
+
+Each run gets an `agloom.execution` span, from `ExecutionStarted` to its
+completion, failure (status `ERROR`), cancellation, or pause, and every event
+becomes an `agloom.event` child span. The execution span nests under the
+span that is current when the run starts, such as an HTTP or A2A server span.
+Event payloads are never exported. The observer records these metrics:
+
+| Instrument | Kind | Attributes |
+|---|---|---|
+| `agloom.events` | counter | `agloom.event.name`, `agloom.topology` |
+| `agloom.executions` | counter | `agloom.execution.status`, `agloom.topology` |
+| `agloom.execution.duration` | histogram (s) | `agloom.execution.status`, `agloom.topology` |
+| `agloom.executions.active` | up-down counter | none |
+| `agloom.policy.actions` | counter | `agloom.policy.outcome` |
+| `agloom.loop.iterations` | counter | `agloom.topology` |
+
+It does not create spans around model calls, tools, or LangGraph nodes; use
+`LangfuseObserver` or LangChain tracing for that level of detail.
 
 ??? example "examples/23_observability.py"
 
@@ -61,8 +90,8 @@ run. Call `agent.flush()` to flush telemetry and `agent.close()` on shutdown.
 
 ## Event catalog
 
-Each [`AgentEvent`][agloom.AgentEvent] carries `name` (an
-[`EventName`][agloom.EventName]), `agent_id`, `run_id`, a UTC `timestamp`,
+Each [`AgentEvent`](../../api/observability.md#agloom.AgentEvent) carries `name` (an
+[`EventName`](../../api/observability.md#agloom.EventName)), `agent_id`, `run_id`, a UTC `timestamp`,
 `topology` when known, and a read-only, JSON-compatible `payload`. Payloads
 never contain prompts, tool arguments, or credentials.
 

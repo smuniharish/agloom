@@ -1,6 +1,6 @@
 # Policy
 
-[`PolicyManager`][agloom.PolicyManager] governs every tool call of an agent
+[`PolicyManager`](#agloom.PolicyManager) governs every tool call of an agent
 with an [agentbarrier](https://pypi.org/project/agentbarrier/) runtime policy.
 See [Policies and approvals](../guide/concepts/policies.md) and
 [Writing policies](../guide/how-to/writing-policies.md).
@@ -19,7 +19,7 @@ See [Policies and approvals](../guide/concepts/policies.md) and
         - aexecute
 
 Agents apply the policy to every tool call automatically, and
-[`Agent.execute_capability`][agloom.Agent.execute_capability] applies it to
+[`Agent.execute_capability`](agent.md#agloom.Agent.execute_capability) applies it to
 calls made by your code. `execute` and `aexecute` run any application
 operation under the policy outside an agent, for example in a background job,
 with the same rules, approvals, and exactly-once guarantees as an agent tool of

@@ -7,19 +7,19 @@ description: >-
   Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), bounded
   recursion, capability routing and MCP servers, agentbarrier Policy Manager
   rules and approvals, Loop Engineering, checkpointing and resume, streaming,
-  structured output, and Prometheus or Langfuse observability. Also use it
-  when an Agloom agent pauses, denies a tool, loops too long, or fails. Do not
+  structured output, serving or calling agents over A2A, and OpenTelemetry,
+  Prometheus, or Langfuse observability. Also use it when an Agloom agent pauses, denies a tool, loops too long, or fails. Do not
   use it to write a custom observer, loop evaluator, or capability filter
   (use agloom-extend), or for plain LangChain or LangGraph code that does not
   use Agloom.
 license: Apache-2.0
 compatibility: >-
-  Python 3.12 or newer. Installs agloom 1.x from PyPI; Langfuse needs
+  Python 3.12 or newer. Installs agloom 3.x from PyPI; Langfuse needs
   agloom[langfuse], PostgreSQL or SQLite checkpoints need agloom[postgres]
   or agloom[sqlite]. scripts/verify_setup.py runs
   offline in the project's Python environment.
 metadata:
-  version: "1.0.1"
+  version: "3.0.0"
   documentation: "https://agloom.readthedocs.io"
 ---
 
@@ -120,6 +120,7 @@ middleware stack.
 | Policy rules, approvals, consequential tools, reconciliation, MCP policies | [references/policy-manager.md](references/policy-manager.md) |
 | Iterating with `LoopPolicy`, evaluators, feedback, refresh | [references/loop-engineering.md](references/loop-engineering.md) |
 | MCP servers, ContextSage, BehaviorWeave, feedback, refresh, agxai, persistence, observers | [references/integrations.md](references/integrations.md) |
+| Serving or calling agents over A2A, OpenTelemetry spans and metrics | [references/a2a.md](references/a2a.md) |
 | Exact arguments, methods, events, and errors | [references/api.md](references/api.md) |
 | An error, a pause, a denied or missing tool, a loop that won't stop | [references/troubleshooting.md](references/troubleshooting.md) |
 
@@ -156,6 +157,9 @@ middleware stack.
   `DefaultLoopEvaluator` completes only on explicit signals.
 - `LangfuseObserver` needs `pip install "agloom[langfuse]"`; without it,
   creating one raises `ConfigurationError`.
+- A2A handlers reject unauthenticated callers. Mount them behind
+  authentication middleware, pass `A2AUser` in in-process contexts, or set
+  `allow_anonymous=True` only for trusted private deployments.
 - `interrupt_before` and `interrupt_after` need exactly one explicit `pattern`.
 
 Full documentation: <https://agloom.readthedocs.io/en/latest/>

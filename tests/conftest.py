@@ -14,6 +14,8 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from helpers import EventLog, Responder, ScriptedChatModel
 
+os.environ["OTEL_INSTRUMENTATION_A2A_SDK_ENABLED"] = "false"
+
 settings.register_profile("dev", max_examples=60, deadline=None)
 settings.register_profile(
     "ci",

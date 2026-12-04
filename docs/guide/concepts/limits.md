@@ -1,8 +1,8 @@
 # Execution limits and recursion
 
-Every execution runs under explicit, validated bounds. [`ExecutionLimits`][agloom.ExecutionLimits]
+Every execution runs under explicit, validated bounds. [`ExecutionLimits`](../../api/models.md#agloom.ExecutionLimits)
 bounds the shape of one execution: recursion, fan-out, plans, and handoffs.
-[`LoopPolicy`][agloom.LoopPolicy] bounds the outer loop: iterations, active
+[`LoopPolicy`](../../api/loop.md#agloom.LoopPolicy) bounds the outer loop: iterations, active
 duration, tool calls, retries, and replans. Both are immutable and validated
 when created.
 
@@ -55,7 +55,7 @@ branches.
 - A Planner plan with more than `max_plan_steps` steps, duplicate ids, unknown
   dependencies, or a cycle gets one correction round with the validation
   error; if the corrected plan is still invalid, the execution fails with
-  [`ExecutionError`][agloom.ExecutionError].
+  [`ExecutionError`](../../api/errors.md#agloom.ExecutionError).
 - Supervisor delegations stop at `max_handoffs`; the answer is then synthesized
   from the work completed so far. Swarm turns stop at `max_handoffs` the same
   way.
@@ -80,7 +80,7 @@ that selects Planner can recurse again until `max_depth` is reached.
   capabilities for its own step), middleware, policy, observers, and the
   loop's tool-call budget.
 - When a depth, child, or time limit is exhausted, the execution fails with
-  [`RecursionLimitError`][agloom.RecursionLimitError]. Loop Engineering then
+  [`RecursionLimitError`](../../api/errors.md#agloom.RecursionLimitError). Loop Engineering then
   retries it if the `LoopPolicy` allows retries, and fails otherwise.
 
 Each recursive child makes one task-analysis call, so recursion trades cost for

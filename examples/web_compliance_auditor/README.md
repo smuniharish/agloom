@@ -144,10 +144,7 @@ from `data/policies.json` at startup; audits are lost) or move the data with
 
 Requires Python 3.12+, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
 `all-minilm` (for example the `db` and `ollama` services of the compose file).
-The MCP servers start with `npx` at pinned versions. Until mcp-capability-router
-3.0.0 is on PyPI, uv installs it from a checkout at `../../../mcp-capabilty-router`
-(next to the agloom repository); the compose file passes the same folder to the
-backend image build as the `mcp-capability-router` build context.
+The MCP servers start with `npx` at pinned versions.
 
 ```powershell
 uv sync --frozen

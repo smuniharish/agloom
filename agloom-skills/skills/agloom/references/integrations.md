@@ -81,6 +81,32 @@ the Policy Manager.
   lists) works the same way. Tools that middleware provides are registered as
   capabilities and governed by the Policy Manager like any other tool.
 
+## Ecosystem adapters
+
+All exported from `agloom`, imported lazily, async only (a sync call raises
+`ConfigurationError`). The application owns and closes each component.
+
+| Adapter | Package | Pass as |
+| --- | --- | --- |
+| `SkillsMiddleware(skill_manager, top_k=3)` | agskillmanager (`import skill_manager`) | `middleware=` |
+| `SufficiencyMiddleware(SufficiencyEngine(model_call=...))` | sufficiency-engine | `middleware=` |
+| `ResourceAdmissionMiddleware(manager, model=..., tools=WorkloadRequirements(...))` | resourcera | `middleware=` |
+| `ToolOutputParsingMiddleware({"tool_name": parser})` | parsefabric | `middleware=` |
+| `context_middleware(model, trigger=..., keep=...)` | contextsage | `middleware=` |
+| `behavior_middleware(BehaviorEngine(...), scope=...)` | behaviorweave | `middleware=` |
+| `RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()), max_results=8)` | retrievalloom | `capability_router=` |
+| `sandbox_tool(Sandbox(backend=...), policy=...)` | isolattice | `tools=` |
+
+- `SufficiencyMiddleware` ends the run with clarifying questions when the
+  request lacks required information; no model call is made.
+- `ResourceAdmissionMiddleware`: a rejected model call raises `ExecutionError`;
+  a rejected tool call returns an error tool message. Pass at least one of
+  `model=` or `tools=`.
+- `ToolOutputParsingMiddleware` stores the `ParseResult` as the tool message
+  `artifact` and appends an event summary for the model.
+- `sandbox_tool` returns JSON (`exit_code`, `stdout`, `stderr`, `truncated`,
+  `duration`); timeouts become tool errors.
+
 ## Feedback and refresh
 
 - `feedback=feedback_manager.FeedbackManager(...)` supplies human feedback to

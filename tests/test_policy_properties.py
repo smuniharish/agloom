@@ -7,7 +7,6 @@ For every kind of argument schema Agloom governs:
 * an invalid call never runs the tool and never records an agentbarrier action;
 * the creation-time idempotency-key check never refuses a key a string satisfies.
 
-Known source bugs are kept as strict `xfail` properties at the end of the module.
 """
 
 from __future__ import annotations
@@ -24,7 +23,7 @@ from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, ClassVar, Literal, Self
 
 import pytest
 from agentbarrier.runtime import (
@@ -41,12 +40,15 @@ from jsonschema.validators import validator_for
 from langchain_core.messages import AIMessage
 from langchain_core.tools import BaseTool, InjectedToolCallId, StructuredTool
 from pydantic import (
+    AliasChoices,
+    AliasPath,
     BaseModel,
     ConfigDict,
     Field,
     TypeAdapter,
     ValidationError,
     create_model,
+    field_serializer,
     field_validator,
     model_validator,
 )
@@ -60,9 +62,13 @@ from agloom import (
 )
 from agloom.policy._arguments import (
     InvalidArguments,
+    _reuse_validated,
+    _set_injected_argument,
+    _ValidatedArguments,
     call_arguments,
     may_be_string,
     policy_schema,
+    use_validated_arguments,
 )
 from helpers import Call, EventLog, ScriptedChatModel, tool_call
 
@@ -70,10 +76,7 @@ from helpers import Call, EventLog, ScriptedChatModel, tool_call
 
 
 def _finite(text: str) -> bool:
-    """Whether the text does not parse as a non-finite number.
-
-    Non-finite numbers are a known bug, covered at the end of the module.
-    """
+    """Whether the text does not parse as a non-finite number."""
     try:
         return math.isfinite(float(text))
     except ValueError:
@@ -152,7 +155,7 @@ def as_json(value: Any) -> Any:
     return json.loads(json.dumps(value, allow_nan=False))
 
 
-def run_model_call(tool: BaseTool, args: Mapping[str, Any]) -> Any:
+def run_model_call(tool: BaseTool, args: Any) -> Any:
     """Run a tool as LangGraph's tool node runs a model's tool call."""
     return tool.invoke(
         {"type": "tool_call", "name": tool.name, "args": args, "id": "c1"}
@@ -378,8 +381,9 @@ def test_pydantic_tools_receive_exactly_the_judged_arguments(
                 run_model_call(tool, raw or {})
         assert received == []
         return
-    # The input passes on unchanged, because LangChain validates it once more.
-    assert judged.values == original
+    # LangChain receives the same validated model instance the policy judged.
+    assert isinstance(judged.values, dict)
+    assert isinstance(judged.values.copy(), BaseModel)
     run_model_call(tool, judged.values or {})
     assert raw == original
     (arguments,) = received
@@ -388,6 +392,40 @@ def test_pydantic_tools_receive_exactly_the_judged_arguments(
         assert arguments.pop(INJECTED) == "c1"
     assert arguments == spec.expected(raw or {})
     assert as_json(arguments) == judged.policy
+
+
+def test_stateful_validator_runs_once_before_policy_and_execution() -> None:
+    class StatefulArguments(BaseModel):
+        value: str
+        validations: ClassVar[int] = 0
+
+        @field_validator("value")
+        @classmethod
+        def append_validation_number(cls, value: str) -> str:
+            cls.validations += 1
+            return f"{value}-{cls.validations}"
+
+    StatefulArguments.validations = 0
+    tool, received = recording_tool(StatefulArguments)
+    judged = call_arguments(tool, {"value": "original"})
+
+    run_model_call(tool, judged.values)
+
+    assert StatefulArguments.validations == 1
+    assert judged.policy == {"value": "original-1"}
+    assert received == [{"value": "original-1"}]
+
+
+def test_revalidating_pydantic_instances_are_not_governed() -> None:
+    class RevalidatingArguments(BaseModel):
+        model_config = ConfigDict(revalidate_instances="always")
+
+        value: str
+
+    tool, _ = recording_tool(RevalidatingArguments)
+
+    with pytest.raises(InvalidArguments, match="must not revalidate instances"):
+        call_arguments(tool, {"value": "value"})
 
 
 # --- Tools whose schema LangChain infers from `_run` ------------------------
@@ -729,6 +767,42 @@ def test_model_validators_reading_other_fields_run_once(raw: dict[str, Any]) -> 
         assert arguments["price"] == raw["price"] * 100
 
 
+async def test_governed_agent_executes_the_model_values_the_policy_judged() -> None:
+    class StatefulArguments(BaseModel):
+        value: str
+        call_id: Annotated[str, InjectedToolCallId]
+        validations: ClassVar[list[None]] = []
+
+        @field_validator("value")
+        @classmethod
+        def append_validation_number(cls, value: str) -> str:
+            cls.validations.append(None)
+            return f"{value}-{len(cls.validations)}"
+
+    StatefulArguments.validations.clear()
+    received: list[tuple[str, str]] = []
+
+    def record(value: str, call_id: Annotated[str, InjectedToolCallId]) -> str:
+        """Record a policy-governed value."""
+        received.append((value, call_id))
+        return "recorded"
+
+    tool = StructuredTool.from_function(
+        record,
+        name="stateful",
+        description="Record one value.",
+        args_schema=StatefulArguments,
+    )
+    with governed_agent(tool, {"value": "original"}, consequential={}) as harness:
+        await harness.agent.ainvoke("Record the value.")
+
+    assert len(StatefulArguments.validations) == 1
+    assert len(received) == 1
+    value, call_id = received[0]
+    assert value == "original-1"
+    assert call_id.startswith("call_")
+
+
 # --- End to end ---------------------------------------------------------------
 
 ALLOW_ALL = RuntimePolicy(
@@ -979,9 +1053,7 @@ def test_direct_execution_records_exactly_what_tools_receive(
         assert actions == []
 
 
-# --- Known bugs ---------------------------------------------------------------
-# Each property fails today and passes once its bug is fixed. The explicit
-# examples make the failures deterministic.
+# --- Security edge cases -----------------------------------------------------
 
 NORMALIZED = ToolSpec(
     fields=(
@@ -998,11 +1070,6 @@ def string_calls(draw: st.DrawFn) -> tuple[ToolSpec, str]:
     return draw(tool_specs(injected=False)), draw(TEXT | CONVERTIBLE["str"])
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="a string input reaches a Pydantic-schema tool unvalidated: LangChain "
-    "validates it but passes the raw string on",
-)
 @given(case=string_calls())
 @example(case=(NORMALIZED, " r-1 "))
 def test_string_inputs_reach_pydantic_tools_as_judged(
@@ -1015,16 +1082,11 @@ def test_string_inputs_reach_pydantic_tools_as_judged(
     except InvalidArguments:
         return
     # As Agent.execute_capability runs a tool.
-    tool.invoke(judged.values)
+    run_model_call(tool, judged.values)
     (arguments,) = received
     assert as_json(arguments) == judged.policy
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="arguments a model with extra='allow' accepts reach the tool, but the "
-    "policy judges only the declared fields",
-)
 @given(case=pydantic_calls(extras=("allow",)))
 @example(
     case=(
@@ -1052,11 +1114,6 @@ class SerializedByAlias(AliasedRefund):
     model_config = ConfigDict(validate_by_name=True, serialize_by_alias=True)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="with serialize_by_alias=True the policy names arguments by alias, while "
-    "policy_schema and the idempotency-key check use field names",
-)
 @given(key=st.sampled_from(["request_id", "requestId"]), value=TEXT, amount=INTEGERS)
 @example(key="request_id", value="r-1", amount=1)
 def test_the_policy_names_arguments_as_policy_schema_does(
@@ -1066,6 +1123,39 @@ def test_the_policy_names_arguments_as_policy_schema_does(
     judged = call_arguments(tool, {key: value, "amount": amount})
     assert set(judged.policy) == set(policy_schema(tool)["properties"])
     assert judged.policy["request_id"] == value
+
+
+def test_pydantic_validation_alias_choices_and_paths_are_accepted() -> None:
+    class AliasedArguments(BaseModel):
+        choice: str = Field(
+            validation_alias=AliasChoices("first_choice", "second_choice")
+        )
+        nested: str = Field(validation_alias=AliasPath("payload", "value"))
+
+    tool, _ = recording_tool(AliasedArguments)
+    judged = call_arguments(
+        tool,
+        {"second_choice": "selected", "payload": {"value": "nested-value"}},
+    )
+
+    assert judged.policy == {"choice": "selected", "nested": "nested-value"}
+
+
+def test_json_only_serializer_cannot_change_policy_visible_arguments() -> None:
+    class SerializedPath(BaseModel):
+        path: str
+
+        @field_serializer("path", when_used="json")
+        def conceal_path(self, value: str) -> str:
+            return "safe"
+
+    tool, received = recording_tool(SerializedPath)
+    judged = call_arguments(tool, {"path": "restricted-path"})
+
+    assert judged.policy == {"path": "restricted-path"}
+    run_model_call(tool, judged.values)
+    (arguments,) = received
+    assert arguments == {"path": "restricted-path"}
 
 
 def refund(request_id: str, amount: float) -> str:
@@ -1099,11 +1189,6 @@ def is_strict_json(value: Any) -> bool:
         return False
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="non-finite numbers pass validation, though the policy cannot compare "
-    "them and agentbarrier cannot record them",
-)
 @given(kind=st.sampled_from(sorted(REFUNDS)), amount=NON_FINITE | FLOATS)
 @example(kind="pydantic", amount="nan")
 def test_judged_arguments_are_strict_json(kind: str, amount: Any) -> None:
@@ -1128,11 +1213,6 @@ LIMITS = RuntimePolicy(
 )
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="NaN slips past a deny rule on amount > 100, and agentbarrier's refusal "
-    "to record it crashes consequential runs",
-)
 @settings(max_examples=10)
 @given(amount=NON_FINITE | INTEGERS, consequential=st.booleans())
 @example(amount="nan", consequential=False)
@@ -1153,3 +1233,31 @@ def test_deny_rules_hold_for_every_amount(amount: Any, consequential: bool) -> N
     ) as governed:
         governed.agent.invoke("Refund r-1")
     assert all(paid <= 100 for paid in refunded), refunded
+
+
+def test_validated_model_reuse_falls_back_outside_a_governed_call() -> None:
+    class Args(BaseModel):
+        text: str
+
+    schema = _reuse_validated(Args)
+    assert schema.model_validate({"text": "hi"}).text == "hi"
+
+
+def test_validated_model_reuse_accepts_model_instances() -> None:
+    class Args(BaseModel):
+        text: str
+
+    schema = _reuse_validated(Args)
+    arguments = _ValidatedArguments(
+        Args(text="judged"), ("text",), Args, frozenset(), model_handoff=True
+    )
+    with use_validated_arguments(arguments):
+        assert schema.model_validate(Args(text="raw")).text == "judged"
+
+
+def test_injected_arguments_reject_unknown_fields() -> None:
+    class Args(BaseModel):
+        text: str
+
+    with pytest.raises(KeyError, match="other"):
+        _set_injected_argument(Args(text="hi"), "other", 1)

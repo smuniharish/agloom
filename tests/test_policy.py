@@ -1316,6 +1316,22 @@ class TestArgumentValidation:
         with pytest.raises(CapabilityResolutionError, match="declares no argument"):
             agent.execute_capability("legacy", {})
 
+    async def test_async_direct_execution_governs_plain_callables(
+        self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        async def echo(value: Any) -> str:
+            return f"echo {value['text']}"
+
+        policy = PolicyManager(
+            policy=RuntimePolicy(
+                version="callable",
+                rules=(PolicyRule("allow echo", PolicyEffect.ALLOW, tool="echo"),),
+            ),
+            store=barrier_store,
+        )
+        agent = create_agent(model=model(), capabilities={"echo": echo}, policy=policy)
+        assert await agent.aexecute_capability("echo", {"text": "hi"}) == "echo hi"
+
     def test_tool_validators_shape_the_judged_arguments(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:

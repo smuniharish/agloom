@@ -62,23 +62,23 @@ the work is done, and at keeping the process bounded and explainable.
 2. **Execute.** The request runs exactly as a one-shot request would: routing,
    selection, then DIRECT or a topology. From the second iteration on, the
    execution also receives the [iteration context](#what-the-next-iteration-sees).
-3. **Observe.** A [`LoopObserver`][agloom.LoopObserver] turns the result or
-   failure into a [`LoopObservation`][agloom.LoopObservation]: success, error
+3. **Observe.** A [`LoopObserver`](../../api/loop.md#agloom.LoopObserver) turns the result or
+   failure into a [`LoopObservation`](../../api/loop.md#agloom.LoopObservation): success, error
    type, duration, tool calls, explicit signals, and a fingerprint of the
    result.
-4. **Evaluate.** A [`LoopEvaluator`][agloom.LoopEvaluator] interprets the
+4. **Evaluate.** A [`LoopEvaluator`](../../api/loop.md#agloom.LoopEvaluator) interprets the
    observation against the objective: progress, regression, stagnation,
    convergence, objective status, feedback, and a recommended action.
-5. **Decide.** A [`LoopController`][agloom.LoopController] chooses the next
-   [`LoopAction`][agloom.LoopAction] within the policy and budgets, and the
+5. **Decide.** A [`LoopController`](../../api/loop.md#agloom.LoopController) chooses the next
+   [`LoopAction`](../../api/loop.md#agloom.LoopAction) within the policy and budgets, and the
    iteration is recorded in the loop history.
 
 ## Evaluators
 
 | Evaluator | Model calls | How it judges |
 |---|---|---|
-| [`DefaultLoopEvaluator`][agloom.DefaultLoopEvaluator] | None | Deterministic: explicit signals only. `objective_complete` decides completion when reported, otherwise `validation_passed`, otherwise progress of 1.0; repeating an identical result counts as no progress |
-| [`ModelLoopEvaluator`][agloom.ModelLoopEvaluator] | One structured call per successful iteration | A model returns a [`LoopAssessment`][agloom.LoopAssessment] (completion, progress, quality, feedback, next step); stagnation, regression, convergence, and streaks are then computed deterministically. Explicit signals from your application always win, and the judge only chooses next steps the `LoopPolicy` allows |
+| [`DefaultLoopEvaluator`](../../api/loop.md#agloom.DefaultLoopEvaluator) | None | Deterministic: explicit signals only. `objective_complete` decides completion when reported, otherwise `validation_passed`, otherwise progress of 1.0; repeating an identical result counts as no progress |
+| [`ModelLoopEvaluator`](../../api/loop.md#agloom.ModelLoopEvaluator) | One structured call per successful iteration | A model returns a [`LoopAssessment`](../../api/loop.md#agloom.LoopAssessment) (completion, progress, quality, feedback, next step); stagnation, regression, convergence, and streaks are then computed deterministically. Explicit signals from your application always win, and the judge only chooses next steps the `LoopPolicy` allows |
 
 When `max_iterations` is greater than 1 and you configure neither an observer
 nor an evaluator, Agloom uses a `ModelLoopEvaluator` with the agent's model.
@@ -100,7 +100,7 @@ or coverage metrics.
 | `stop` | Stop with a termination reason |
 | `fail` | Stop as a failure |
 
-The [`DefaultLoopController`][agloom.DefaultLoopController] decides in this
+The [`DefaultLoopController`](../../api/loop.md#agloom.DefaultLoopController) decides in this
 order:
 
 1. **Failures first.** A pending approval or an unknown outcome to reconcile
@@ -145,7 +145,7 @@ suggestion, so the loop continues instead of failing on a judge's hint.
   iteration that pauses (for an approval or a breakpoint) or crashes and is
   later resumed counts only its own tool calls and active time from the
   resume, against the tool-call budget that remained when the iteration
-  started; see [`LoopBudget`][agloom.LoopBudget].
+  started; see [`LoopBudget`](../../api/loop.md#agloom.LoopBudget).
 - **Recursion** is bounded separately by
   [`ExecutionLimits`](limits.md): one recursion budget covers the whole
   invocation, including every iteration.
@@ -172,7 +172,7 @@ suggestion, so the loop continues instead of failing on a judge's hint.
 | `execution_failed` | The iteration failed and was not retried |
 
 Cancellation is not a termination reason: `agent.stop()` ends the run with
-[`CancellationError`][agloom.CancellationError] and an `ExecutionCancelled`
+[`CancellationError`](../../api/errors.md#agloom.CancellationError) and an `ExecutionCancelled`
 event, and a checkpointed thread can continue with `agent.resume(config)`.
 
 `result.state.history` keeps each iteration's observation, evaluation, and
@@ -198,8 +198,8 @@ attempts, not instructions, and contains:
 | Source | How it reaches the loop |
 |---|---|
 | Evaluators | The evaluation's feedback and recommended action |
-| Results | A `loop` mapping in a result (in a custom topology's output state, or `AIMessage.additional_kwargs["loop"]`) with keys such as `objective_progress`, `objective_complete`, `quality`, `validation_passed`, `retryable`, `refresh_required`, `replan_required`, `human_intervention_required`, `requested_topology`, `tool_calls`, and `feedback`; malformed signals raise [`LoopEvaluationError`][agloom.LoopEvaluationError] |
-| Behavioral policies | BehaviorWeave decisions bridged by [`behavior_signals`][agloom.behavior_signals]: `stop` stops, `pause` waits, `human_review` and `escalate` request a human, `redirect` replans, `retry` retries; see [Integrations](../../integrations/middleware.md#behaviorweave) |
+| Results | A `loop` mapping in a result (in a custom topology's output state, or `AIMessage.additional_kwargs["loop"]`) with keys such as `objective_progress`, `objective_complete`, `quality`, `validation_passed`, `retryable`, `refresh_required`, `replan_required`, `human_intervention_required`, `requested_topology`, `tool_calls`, and `feedback`; malformed signals raise [`LoopEvaluationError`](../../api/errors.md#agloom.LoopEvaluationError) |
+| Behavioral policies | BehaviorWeave decisions bridged by [`behavior_signals`](../../api/loop.md#agloom.behavior_signals): `stop` stops, `pause` waits, `human_review` and `escalate` request a human, `redirect` replans, `retry` retries; see [Integrations](../../integrations/middleware.md#behaviorweave) |
 | Policy approvals and reconciliations | A pending approval, or an unknown outcome waiting for reconciliation, pauses a checkpointed loop for a human |
 | Human feedback | With `feedback=FeedbackManager(...)`, feedback submitted for the thread is acknowledged and applied to every later iteration |
 | Sources | With `refresh=RefreshEngine(...)` and `allow_refresh=True`, the `refresh` action refreshes sources before the next iteration |
@@ -208,7 +208,7 @@ attempts, not instructions, and contains:
 
 With a checkpointer, `wait` and `human_intervention` pause the run at a
 LangGraph interrupt whose payload `type` is
-[`LOOP_INTERRUPT`][agloom.LOOP_INTERRUPT]. Resume with human feedback, which
+[`LOOP_INTERRUPT`](../../api/loop.md#agloom.LOOP_INTERRUPT). Resume with human feedback, which
 stays part of the context of every later iteration:
 
 ```python

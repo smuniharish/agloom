@@ -18,7 +18,7 @@ so task analysis, the model, and policies all see the same, focused inventory.
 | MCP tools | `mcp=runtime` | `mcp` | `mcp-capability-router` | Yes |
 | MCP resources and prompts | `mcp=runtime` | `mcp` | `mcp-capability-router` | No; read or render from code |
 
-Each entry is a [`CapabilityDescriptor`][agloom.CapabilityDescriptor] with a
+Each entry is a [`CapabilityDescriptor`](../../api/capabilities.md#agloom.CapabilityDescriptor) with a
 unique name, a description used for routing and analysis, its kind and
 provider, and the implementing object. Tool names must be unique across
 `tools=` and middleware. An application service's description comes from its
@@ -28,7 +28,7 @@ Tools that LangChain middleware contributes (`AgentMiddleware.tools`), such as
 `write_todos` from `TodoListMiddleware`, are registered automatically. They are routed and shown
 to task analysis like your own tools, hidden when the policy denies them for
 every call, and can be declared consequential in the
-[`PolicyManager`][agloom.PolicyManager]. With a policy, they need allow rules
+[`PolicyManager`](../../api/policy.md#agloom.PolicyManager). With a policy, they need allow rules
 like any other tool.
 
 Application capabilities, MCP resources, and MCP prompts appear in routing and
@@ -54,10 +54,10 @@ print(agent.execute_capability("policy_store", {"topic": "damaged goods"}))
 ## Routing
 
 Each request is routed before analysis and execution by a
-[`CapabilityRouter`][agloom.CapabilityRouter]; the default is
-[`DefaultCapabilityRouter`][agloom.DefaultCapabilityRouter]:
+[`CapabilityRouter`](../../api/capabilities.md#agloom.CapabilityRouter); the default is
+[`DefaultCapabilityRouter`](../../api/capabilities.md#agloom.DefaultCapabilityRouter):
 
-1. **Filter.** A [`CapabilityFilter`][agloom.CapabilityFilter] decides which
+1. **Filter.** A [`CapabilityFilter`](../../api/capabilities.md#agloom.CapabilityFilter) decides which
    capabilities may be considered for this task. Rejected capabilities are
    never shown to the analyzer or the model.
 2. **Select.** Without ranking components, every remaining capability is
@@ -104,7 +104,7 @@ tool can perform. The run proceeds: the execution is told which actions are
 unavailable and must not be claimed, so the answer says what cannot be done,
 and the `TopologySelected` event reports how many were missing. See
 [Execution selection](execution-selection.md#task-analysis).
-[`CapabilityResolutionError`][agloom.CapabilityResolutionError] is raised only
+[`CapabilityResolutionError`](../../api/errors.md#agloom.CapabilityResolutionError) is raised only
 when your code executes a capability that is not registered or cannot be
 executed, or, under a policy, calls a tool with arguments that do not match
 its schema.
@@ -113,7 +113,7 @@ its schema.
 
     A filter decides what the model is **offered** for a task; it is not an
     access-control mechanism. Authorization belongs to the
-    [`PolicyManager`][agloom.PolicyManager], which decides whether a specific
+    [`PolicyManager`](../../api/policy.md#agloom.PolicyManager), which decides whether a specific
     call with specific arguments may run, needs approval, or must run exactly
     once, including calls your own code makes with `execute_capability`. Use
     both: tools that a policy denies for every call are also hidden from the
@@ -215,16 +215,16 @@ asyncio.run(main())
 
 | Method | Returns |
 |---|---|
-| `agent.capabilities` | The [`CapabilityRegistry`][agloom.CapabilityRegistry] of local tools, middleware tools, and application services |
-| `agent.route_capabilities(task)` | A [`CapabilitySelection`][agloom.CapabilitySelection] (`.names`, `.tool_names`, `.capabilities`) |
+| `agent.capabilities` | The [`CapabilityRegistry`](../../api/capabilities.md#agloom.CapabilityRegistry) of local tools, middleware tools, and application services |
+| `agent.route_capabilities(task)` | A [`CapabilitySelection`](../../api/capabilities.md#agloom.CapabilitySelection) (`.names`, `.tool_names`, `.capabilities`) |
 | `await agent.aroute_capabilities(task)` | The same, including MCP capabilities |
 | `agent.execute_capability(name, input)` | What one local or application capability produces (a tool's output or the service's return value), under the policy |
 | `await agent.aexecute_capability(name, input)` | The same, including MCP capabilities, whose results come from mcp-capability-router unchanged: a LangChain `ToolMessage` for a tool, the list of MCP resource contents for a resource, and MCP's `GetPromptResult` for a prompt |
 
 Executing a capability directly goes through the same policy as a model tool
 call: a tool's arguments are validated against its schema first (invalid ones
-raise [`CapabilityResolutionError`][agloom.CapabilityResolutionError]), denied
-calls raise [`PolicyViolationError`][agloom.PolicyViolationError] (agentbarrier's
+raise [`CapabilityResolutionError`](../../api/errors.md#agloom.CapabilityResolutionError)), denied
+calls raise [`PolicyViolationError`](../../api/errors.md#agloom.PolicyViolationError) (agentbarrier's
 `PolicyDenied` for a consequential capability) and emit `ToolCallDenied`, and
 consequential capabilities execute exactly once per business key.
 

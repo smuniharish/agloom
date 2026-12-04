@@ -34,8 +34,8 @@ know about those libraries still applies.
 3. **Routing.** Each iteration routes capabilities for the task: filtering,
    then optional name matching, semantic retrieval, and reranking.
 4. **Selection.** With an explicit `pattern`, the topology is fixed. Otherwise
-   a structured [`TaskAnalysis`][agloom.TaskAnalysis] describes the task
-   against the routed inventory, and the [`StrategyEngine`][agloom.StrategyEngine]
+   a structured [`TaskAnalysis`](../api/models.md#agloom.TaskAnalysis) describes the task
+   against the routed inventory, and the [`StrategyEngine`](../api/models.md#agloom.StrategyEngine)
    maps it to DIRECT or one topology. Requested actions that no routed tool can
    perform are passed to the execution as actions it must not claim to perform.
 5. **Execution.** DIRECT makes one model call without tools, through your
@@ -45,11 +45,11 @@ know about those libraries still applies.
    through your middleware and the policy.
 6. **Assessment.** The iteration result is observed, evaluated against the
    objective, and a controller decides to complete, continue, adapt, pause, or
-   stop, within the [`LoopPolicy`][agloom.LoopPolicy].
+   stop, within the [`LoopPolicy`](../api/loop.md#agloom.LoopPolicy).
 7. **Result.** `invoke` returns the answer, raises
-   [`ExecutionPaused`][agloom.ExecutionPaused] for a pause, or raises the
+   [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) for a pause, or raises the
    failure. `invoke_loop` returns all of it as a
-   [`LoopResult`][agloom.LoopResult].
+   [`LoopResult`](../api/loop.md#agloom.LoopResult).
 
 Every step emits a [runtime event](../guide/concepts/observability.md#event-catalog).
 
@@ -93,9 +93,9 @@ Every step emits a [runtime event](../guide/concepts/observability.md#event-cata
 
 | Extend | With |
 |---|---|
-| How DIRECT or a topology is chosen | `strategy=` implementing [`Strategy`][agloom.Strategy] |
-| How a topology graph is built | `compiler=ArchitectureCompiler(topologies={...})` with your [`Topology`][agloom.Topology] builders |
-| Which capabilities a request sees | `capability_router=`, `capability_registry=`, or a [`CapabilityFilter`][agloom.CapabilityFilter] |
+| How DIRECT or a topology is chosen | `strategy=` implementing [`Strategy`](../api/models.md#agloom.Strategy) |
+| How a topology graph is built | `compiler=ArchitectureCompiler(topologies={...})` with your [`Topology`](../api/models.md#agloom.Topology) builders |
+| Which capabilities a request sees | `capability_router=`, `capability_registry=`, or a [`CapabilityFilter`](../api/capabilities.md#agloom.CapabilityFilter) |
 | How loop iterations are judged and decided | `loop_observer=`, `loop_evaluator=`, `loop_controller=` |
 | Model and tool behavior | Any LangChain `AgentMiddleware` in `middleware=` |
-| Telemetry | `observers=` with an [`Observer`][agloom.Observer] or any callable |
+| Telemetry | `observers=` with an [`Observer`](../api/observability.md#agloom.Observer) or any callable |

@@ -6,11 +6,51 @@ All notable changes to Agloom are documented in this file. The format follows
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-04
+
+### Breaking
+
+- A2A requests from unauthenticated callers are rejected. Mount the handler
+  behind authentication middleware, pass `A2AUser` in in-process contexts, or
+  opt out with `allow_anonymous=True`.
+- A2A conversations run on an Agloom thread derived from the tenant, caller,
+  and `context_id` instead of the raw `context_id`; checkpoints written by
+  earlier versions under the raw ID are not resumed.
+
+### Added
+
+- Official A2A SDK adapters for policy-bound server execution, in-process
+  dispatch, and a bounded remote-client tool, supporting text messages and SDK
+  task/artifact responses. `create_a2a_agent_card` builds a spec-complete card,
+  `create_a2a_handler` accepts `authorize=`, push-notification stores and
+  senders, and SDK plugins, and `A2AUser` identifies in-process callers. HTTP
+  interoperability, caller isolation, and W3C trace propagation are tested with
+  the SDK client and Starlette routes.
+- An OpenTelemetry observer with `agloom.execution` spans that nest under the
+  host's current span, payload-free `agloom.event` child spans, and run,
+  event, policy, and loop metrics, without configuring or shutting down
+  host-owned providers.
+- Continuous integration for Python 3.12–3.14: Ruff, Pyrefly, tests with a
+  100% coverage gate, a strict documentation build, and a package build.
+- Regression fixes for tool argument validation: raw string normalization,
+  undeclared extra rejection, canonical aliases, and non-finite number rejection.
+- `agloom.integrations`, exported from `agloom`, plugs every ecosystem package
+  into `create_agent`: `SkillsMiddleware` (agskillmanager),
+  `SufficiencyMiddleware` (sufficiency-engine), `ResourceAdmissionMiddleware`
+  (resourcera), `ToolOutputParsingMiddleware` (parsefabric),
+  `RetrievalLoomCapabilityRouter` (retrievalloom), `sandbox_tool` (isolattice),
+  and the `context_middleware` (contextsage) and `behavior_middleware`
+  (behaviorweave) builders. They import their package on first use and are
+  async only.
+
 ### Changed
 
+- agskillmanager 3.x and isolattice 0.3 are core dependencies.
+- mcp-capability-router 3.0.0 is installed from PyPI; the reference
+  applications no longer build it from a local checkout.
 - The package is built with `uv_build` instead of Hatchling.
 - Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
-  1.8.5, LangGraph 1.2.25, Pydantic 2.14.4, and NumPy 2.5.5 or newer.
+  1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and NumPy 2.5.5 or newer.
 - The `postgres` extra installs psycopg's bundled libpq; the separate
   `postgres-binary` extra is removed.
 
@@ -211,5 +251,7 @@ topologies; capability routing across LangChain tools, application services,
 and MCP; bounded recursion; Loop Engineering; checkpointing, human-in-the-loop,
 and streaming; and observers for structured logs, Prometheus, and Langfuse.
 
+[Unreleased]: https://github.com/smuniharish/agloom/compare/v3.0.0...HEAD
+[3.0.0]: https://github.com/smuniharish/agloom/compare/v1.0.1...v3.0.0
 [1.0.1]: https://github.com/smuniharish/agloom/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/smuniharish/agloom/releases/tag/v1.0.0

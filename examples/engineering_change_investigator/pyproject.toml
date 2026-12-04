@@ -12,9 +12,9 @@ dependencies = [
   "fastapi>=0.165.0,<1",
   "feedback-manager[langchain]>=0.3.1,<0.4",
   "langchain>=1.5.2,<2",
-  "langchain-core>=1.8.5,<2",
+  "langchain-core>=1.9.0,<2",
   "langchain-ollama>=1.2.0,<2",
-  "langchain-openai>=1.8.5,<2",
+  "langchain-openai>=1.8.6,<2",
   "mcp-capability-router[langchain]>=3.0.0,<4",
   "pgvector>=0.5.1,<1",
   "prometheus-client>=0.26.0,<1",
@@ -39,7 +39,6 @@ package = false
 
 [tool.uv.sources]
 agloom = { path = "../..", editable = true }
-mcp-capability-router = { path = "../../../mcp-capabilty-router", editable = false }  # TODO: remove once 3.0.0 is on PyPI
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

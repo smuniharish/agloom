@@ -71,7 +71,7 @@ To evaluate a change:
    again.
 
 Keep workspaces and benchmark files out of the repository. No evaluation run
-has been recorded for agloom 1.0.1 yet; add the results table here after the
+has been recorded for agloom 3.0.0 yet; add the results table here after the
 first run.
 
 ## Source review

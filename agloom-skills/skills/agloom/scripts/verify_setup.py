@@ -27,21 +27,25 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
-SKILL_MAJOR = 1
+SKILL_MAJOR = 3
 MINIMUM_PYTHON = (3, 12)
 # Core dependency ranges of the agloom release this skill describes.
 REQUIRED: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "agentbarrier": ((1, 1, 0), (2,)),
+    "a2a-sdk": ((1, 4, 0), (2,)),
+    "agskillmanager": ((3, 0, 0), (4,)),
     "agxai": ((2, 0, 1), (3,)),
     "behaviorweave": ((1, 3, 0), (2,)),
     "contextsage": ((2, 0, 0), (3,)),
     "feedback-manager": ((0, 3, 1), (0, 4)),
+    "isolattice": ((0, 3, 1), (0, 4)),
     "jsonschema": ((4, 26, 0), (5,)),
     "langchain": ((1, 5, 2), (2,)),
-    "langchain-core": ((1, 8, 5), (2,)),
+    "langchain-core": ((1, 9, 0), (2,)),
     "langgraph": ((1, 2, 25), (2,)),
     "mcp-capability-router": ((3, 0, 0), (4,)),
     "numpy": ((2, 5, 5), (3,)),
+    "opentelemetry-api": ((1, 45, 3), (2,)),
     "parsefabric": ((2, 0, 0), (3,)),
     "prometheus-client": ((0, 26, 0), (1,)),
     "pydantic": ((2, 14, 4), (3,)),
