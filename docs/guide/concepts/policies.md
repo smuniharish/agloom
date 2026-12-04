@@ -97,7 +97,7 @@ automatically; see [Failures and reconciliation](#failures-and-reconciliation).
 **Every other tool** is checked statelessly against the same policy: `allow`
 runs it, `deny` blocks it. A rule that requires approval for a tool that is not
 declared consequential fails closed with
-[`PolicyConfigurationError`][agloom.PolicyConfigurationError], because an
+[`PolicyConfigurationError`](../../api/errors.md#agloom.PolicyConfigurationError), because an
 approval needs an idempotency key to bind to.
 
 Tools contributed by middleware (for example `write_todos` from LangChain's
@@ -111,12 +111,19 @@ the model should use.
 Every call is validated against the tool's argument schema before the policy
 evaluates it, so rules see exactly the values the tool receives. A Pydantic
 schema validates with the tool's own argument model, so its conversions,
-validators, settings, and defaults apply exactly as when LangChain calls the
-tool: a model that sends `"amount": "5000"` meets the rule `amount > 100` as
-the number `5000`, and an idempotency key normalized by a validator is the key
-agentbarrier records. JSON schemas, such as those of MCP tools, are checked
-strictly and their top-level defaults filled in, so a server can never convert
-a value the policy did not see.
+validators, settings, and defaults apply once; LangChain receives that same
+validated model instance for execution. A model that sends `"amount": "5000"`
+meets the rule `amount > 100` as the number `5000`, and an idempotency key
+normalized by a validator is the key agentbarrier records. Models configured
+with `revalidate_instances` other than `"never"` are refused because they can
+change values after the policy decision. JSON schemas, such as those of MCP
+tools, are checked strictly and their top-level defaults filled in, so a server
+can never convert a value the policy did not see.
+
+Policy values come from the validated model fields, not custom JSON
+serializers. A field value that cannot be represented as strict JSON is
+rejected; normalize such values in the model before exposing them to a
+policy-governed tool.
 
 A call whose arguments do not match the schema does not run and records no
 action. Whatever `on_denied` is set to, the model receives an error tool
@@ -124,7 +131,7 @@ message naming the problem and can correct the call, and a `ToolCallDenied`
 event with the reason `InvalidArguments` is emitted. The same applies to a
 consequential call whose idempotency-key argument is missing or blank.
 `execute_capability` and `aexecute_capability` raise
-[`CapabilityResolutionError`][agloom.CapabilityResolutionError] for invalid
+[`CapabilityResolutionError`](../../api/errors.md#agloom.CapabilityResolutionError) for invalid
 arguments.
 
 `create_agent` checks the tools a policy governs:
@@ -156,7 +163,7 @@ is not authorization: whether a call may run is decided by the policy alone.
 
 | `on_denied=` | When a model's tool call is denied before it runs |
 |---|---|
-| `"raise"` (default) | The run fails closed with [`PolicyViolationError`][agloom.PolicyViolationError] (for a consequential tool, the agentbarrier denial, such as `PolicyDenied` or `ApprovalRejected`); Loop Engineering stops with `policy_violation` |
+| `"raise"` (default) | The run fails closed with [`PolicyViolationError`](../../api/errors.md#agloom.PolicyViolationError) (for a consequential tool, the agentbarrier denial, such as `PolicyDenied` or `ApprovalRejected`); Loop Engineering stops with `policy_violation` |
 | `"inform_model"` | The model receives an error tool message explaining that the call was not executed, and can choose another approach |
 
 Every denial is reported as a `ToolCallDenied` event whose `reason` names the
@@ -167,8 +174,8 @@ denial, such as `PolicyViolationError`, `PolicyDenied`, or `ApprovalRejected`.
 When a rule requires approval for a consequential tool:
 
 1. **With a checkpointer**, the run pauses at a LangGraph interrupt. `invoke`
-   raises [`ExecutionPaused`][agloom.ExecutionPaused]; its `interrupts` carry a
-   payload with `type` equal to [`APPROVAL_INTERRUPT`][agloom.APPROVAL_INTERRUPT],
+   raises [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused); its `interrupts` carry a
+   payload with `type` equal to [`APPROVAL_INTERRUPT`](../../api/policy.md#agloom.APPROVAL_INTERRUPT),
    the `action_id`, the `tool`, its `arguments`, the matching `policy_rule`, the
    `namespace` and `organization_id`, and the approval expiry (`expires_at_ns`).
 2. A reviewer decides **in agentbarrier**, never in the agent: in code with
@@ -228,8 +235,8 @@ the external system and reconciles it. Agloom emits an `ActionFailed` event
 with the tool, the error, and the `action_id`.
 
 **With a checkpointer, the run pauses**, exactly like an approval. `invoke`
-raises [`ExecutionPaused`][agloom.ExecutionPaused]; the interrupt payload has
-`type` equal to [`RECONCILIATION_INTERRUPT`][agloom.RECONCILIATION_INTERRUPT],
+raises [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused); the interrupt payload has
+`type` equal to [`RECONCILIATION_INTERRUPT`](../../api/policy.md#agloom.RECONCILIATION_INTERRUPT),
 the `action_id`, the `tool`, its `arguments`, the `error` (the type of the
 exception the tool raised), the `namespace`, and the `organization_id`. After
 the operator reconciles the action, `agent.resume(config)` retries the call:
@@ -331,7 +338,7 @@ agent and the tenant's id as the organization.
   `<server_id>__<tool>`.
 - **Direct execution.** `agent.execute_capability(...)` and
   `aexecute_capability(...)` apply the same policy to calls made by your code.
-  A denial raises [`PolicyViolationError`][agloom.PolicyViolationError]
+  A denial raises [`PolicyViolationError`](../../api/errors.md#agloom.PolicyViolationError)
   (agentbarrier's `PolicyDenied` for a consequential capability) and emits
   `ToolCallDenied`.
 - **Outside agents.** `policy.execute(tool_name, arguments, operation)` and
@@ -356,5 +363,5 @@ agent and the tenant's id as the organization.
 | `ActionReplayed` | A consequential call returned its recorded result without running again |
 | `ActionFailed` | A consequential call raised; its outcome is unknown until an operator reconciles it |
 
-The [`PrometheusObserver`][agloom.PrometheusObserver] counts them in
+The [`PrometheusObserver`](../../api/observability.md#agloom.PrometheusObserver) counts them in
 `policy_actions_total{tool,outcome}`.

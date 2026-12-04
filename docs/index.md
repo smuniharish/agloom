@@ -17,7 +17,7 @@ answer = agent.invoke("Order A-1042 arrived damaged. Refund it if it qualifies."
 print(answer.content)
 ```
 
-One call to [`create_agent`][agloom.create_agent] returns a LangChain
+One call to [`create_agent`](api/agent.md#agloom.create_agent) returns a LangChain
 `Runnable`. By default each request is analyzed first: simple requests run
 DIRECT as one plain model call, and requests that need tools, decomposition,
 specialists, or review run in one of eight bounded LangGraph topologies, with
@@ -45,7 +45,7 @@ policies, budgets, and checkpoints applied the same way everywhere.
 
     ---
 
-    A [`PolicyManager`][agloom.PolicyManager] built on agentbarrier allows,
+    A [`PolicyManager`](api/policy.md#agloom.PolicyManager) built on agentbarrier allows,
     denies, or requires approval for every tool call. Consequential tools run
     exactly once per business key and leave audit receipts.
 

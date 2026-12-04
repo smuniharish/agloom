@@ -33,7 +33,7 @@ config = {"configurable": {"thread_id": "case-17"}}
 Use `InMemorySaver` for development, `SqliteSaver` (`agloom[sqlite]`) for a
 single node, and `PostgresSaver` or `AsyncPostgresSaver` (`agloom[postgres]`)
 in production. Every invocation then needs `configurable.thread_id`; an
-unauthorized thread raises [`ConfigurationError`][agloom.ConfigurationError]
+unauthorized thread raises [`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError)
 before anything runs.
 
 ## Conversation memory
@@ -55,13 +55,13 @@ Your order **A-1002** is in transit and is expected to arrive on **8 October**.
 
 | Pause | Caused by | Interrupt value | Resume with |
 |---|---|---|---|
-| Approval | A consequential tool call waiting for a reviewer | `type` [`APPROVAL_INTERRUPT`][agloom.APPROVAL_INTERRUPT] | `agent.resume(config)` after the reviewer decided in agentbarrier |
-| Reconciliation | A consequential tool that raised, so its outcome is unknown | `type` [`RECONCILIATION_INTERRUPT`][agloom.RECONCILIATION_INTERRUPT] | `agent.resume(config)` after an operator reconciled the action in agentbarrier |
+| Approval | A consequential tool call waiting for a reviewer | `type` [`APPROVAL_INTERRUPT`](../../api/policy.md#agloom.APPROVAL_INTERRUPT) | `agent.resume(config)` after the reviewer decided in agentbarrier |
+| Reconciliation | A consequential tool that raised, so its outcome is unknown | `type` [`RECONCILIATION_INTERRUPT`](../../api/policy.md#agloom.RECONCILIATION_INTERRUPT) | `agent.resume(config)` after an operator reconciled the action in agentbarrier |
 | Tool-call review | LangChain's `HumanInTheLoopMiddleware` in `middleware=` | `action_requests` and `review_configs` | `agent.resume(config, {"decisions": [...]})` |
-| Breakpoint | `interrupt_before` or `interrupt_after` on a topology node | `type` [`BREAKPOINT_INTERRUPT`][agloom.BREAKPOINT_INTERRUPT] | `agent.resume(config)` |
-| Loop pause | Loop Engineering waiting for a human | `type` [`LOOP_INTERRUPT`][agloom.LOOP_INTERRUPT] | `agent.resume(config, "feedback text")` |
+| Breakpoint | `interrupt_before` or `interrupt_after` on a topology node | `type` [`BREAKPOINT_INTERRUPT`](../../api/agent.md#agloom.BREAKPOINT_INTERRUPT) | `agent.resume(config)` |
+| Loop pause | Loop Engineering waiting for a human | `type` [`LOOP_INTERRUPT`](../../api/loop.md#agloom.LOOP_INTERRUPT) | `agent.resume(config, "feedback text")` |
 
-`invoke` raises [`ExecutionPaused`][agloom.ExecutionPaused] with the pending
+`invoke` raises [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused) with the pending
 `interrupts` and the `thread_id`. `invoke_loop` returns the same information
 as data: `result.paused` and `result.interrupts`. Branch on the interrupt
 value to route each pause to the right people, for example approvals to
@@ -147,7 +147,7 @@ once with an audit trail, use [policy approvals](../concepts/policies.md#approva
 Breakpoints are debugging stops: they pause a topology before or after a node
 so that you can inspect the run, then continue it. Node names are topology
 specific, so breakpoints require one explicit `pattern`
-([`ConfigurationError`][agloom.ConfigurationError] otherwise), and recursive
+([`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError) otherwise), and recursive
 children never stop at them. The interrupt payload lists the configured
 breakpoints: `{"type": BREAKPOINT_INTERRUPT, "interrupt_before": [...],
 "interrupt_after": [...]}`. To have a person decide on tool calls before they
@@ -208,7 +208,7 @@ thread:
   consequential tools, are not repeated;
 - the run keeps the plan it paused in, with the same capabilities and
   topology at every recursion depth, instead of analyzing the task again;
-- a thread with nothing to resume raises [`ConfigurationError`][agloom.ConfigurationError].
+- a thread with nothing to resume raises [`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError).
 
 `agent.invoke(None, config)` and `agent.invoke_loop(None, config)` (and their
 async twins) also continue a checkpointed thread.
@@ -267,7 +267,7 @@ answer = graph.invoke(Command(resume=True), config)["answer"]
 ```
 
 An agent invoked with its own `thread_id` instead runs as a separate thread:
-its pauses raise [`ExecutionPaused`][agloom.ExecutionPaused] inside your node,
+its pauses raise [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused) inside your node,
 and you resume it with `agent.resume`.
 
 !!! note "Resuming nested graphs"

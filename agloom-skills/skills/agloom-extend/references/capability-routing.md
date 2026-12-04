@@ -49,7 +49,9 @@ agent = create_agent(
 Subclass `CapabilityRouter` and implement both `route(task, catalog)` and
 `aroute(task, catalog)`, returning `CapabilitySelection(task, capabilities)`.
 Do this only when filtering and ranking cannot express the need, for example
-routing through an external service.
+routing through an external service. For retrieval-based routing, use the
+built-in `RetrievalLoomCapabilityRouter(engine, capability_filter=..., max_results=...)`
+over a retrievalloom `RetrievalEngine`; it is async only.
 
 ## Testing
 

@@ -38,7 +38,7 @@ the provider you use, for example:
 
 | Extra | Installs | Use it for |
 |---|---|---|
-| `agloom[langfuse]` | `langfuse`, `agxai[langfuse]` | The [`LangfuseObserver`][agloom.LangfuseObserver] and exporting agxai explainability records to Langfuse |
+| `agloom[langfuse]` | `langfuse`, `agxai[langfuse]` | The [`LangfuseObserver`](../api/observability.md#agloom.LangfuseObserver) and exporting agxai explainability records to Langfuse |
 | `agloom[postgres]` | `agentbarrier[postgres-binary]`, `langgraph-checkpoint-postgres` | A PostgreSQL policy store and LangGraph checkpointer; includes psycopg's bundled libpq, so no system PostgreSQL client library is needed |
 | `agloom[sqlite]` | `langgraph-checkpoint-sqlite` | A durable SQLite LangGraph checkpointer for single-node deployments |
 
@@ -78,7 +78,7 @@ more from the model:
 - **Tool calling** for tools and every tool-capable topology.
 - **Structured output** (`with_structured_output`) for automatic execution
   selection, the Supervisor, Swarm, Planner, and Reflection decisions, and the
-  [`ModelLoopEvaluator`][agloom.ModelLoopEvaluator]. With a model that lacks it,
+  [`ModelLoopEvaluator`](../api/loop.md#agloom.ModelLoopEvaluator). With a model that lacks it,
   pin a topology that needs no structured decisions, for example
   `pattern="react"`.
 

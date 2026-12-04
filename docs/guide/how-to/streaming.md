@@ -50,7 +50,7 @@ def progress(task: str):
 Events emitted before and after the run (`ExecutionStarted` and the final
 `ExecutionCompleted`, `ExecutionPaused`, `ExecutionFailed`, or
 `ExecutionCancelled`) are delivered to [observers](../concepts/observability.md#observers),
-which receive every event as a typed [`AgentEvent`][agloom.AgentEvent]. Use an
+which receive every event as a typed [`AgentEvent`](../../api/observability.md#agloom.AgentEvent). Use an
 observer when your code needs to react to specific events.
 
 ## Tokens and events together

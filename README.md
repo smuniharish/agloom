@@ -52,11 +52,21 @@ auditable reasons.
   intervention; checkpointed iterations. One-shot by default, at no extra cost.
 - **One capability catalog.** Local LangChain tools, application services, and
   MCP tools, resources, and prompts, filtered and ranked per request.
+- **Native A2A communication.** Official SDK request handlers for Agloom
+  agents with fail-closed authentication, per-caller conversation isolation,
+  and trace propagation, plus in-process dispatch and a policy-governed tool
+  for remote A2A agents.
 - **Standard LangChain middleware.** ContextSage, BehaviorWeave, Deep Agents,
   and LangChain middleware apply to every tool-capable agent in every topology.
+- **The Agloom ecosystem built in.** Skills (agskillmanager), clarifying
+  questions (sufficiency-engine), admission control (resourcera), parsed tool
+  output (parsefabric), retrieval-ranked tool selection (retrievalloom), and
+  sandboxed commands (isolattice), each one argument away. See
+  [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/).
 - **Production runtime.** Checkpointed resume with thread authorization,
   human-in-the-loop, streaming, cooperative cancellation, bounded recursion,
-  structured output, Prometheus metrics, Langfuse traces, and structured logs.
+  structured output, OpenTelemetry spans and metrics, Prometheus metrics, Langfuse
+  traces, and structured logs.
 
 ## Install
 
@@ -64,6 +74,7 @@ auditable reasons.
 pip install agloom
 pip install "agloom[postgres]"          # PostgreSQL checkpointer and policy store
 pip install "agloom[sqlite]"            # SQLite checkpointer
+pip install "agloom[opentelemetry]"     # OpenTelemetry SDK and OTLP exporter
 ```
 
 Agloom requires Python 3.12 or later. Install the LangChain integration for

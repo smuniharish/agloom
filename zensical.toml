@@ -3,7 +3,7 @@
 
 [project]
 site_name = "Agloom"
-site_description = "Production-grade agent harness for LangChain and LangGraph: task-aware execution across eight topologies, policy-governed tools, and Loop Engineering."
+site_description = "Production-grade agent harness for LangChain and LangGraph: DIRECT and eight-topology task-aware execution, policy-governed tools, A2A, OpenTelemetry, and Loop Engineering."
 site_url = "https://agloom.readthedocs.io/en/latest/"
 site_author = "S Muni Harish"
 repo_name = "smuniharish/agloom"
@@ -32,6 +32,7 @@ nav = [
       { "Loop Engineering" = "guide/concepts/loop-engineering.md" },
       { "Execution limits and recursion" = "guide/concepts/limits.md" },
       { "Observability" = "guide/concepts/observability.md" },
+      { "Agent-to-agent communication" = "guide/concepts/a2a.md" },
       { "Errors" = "guide/concepts/errors.md" },
     ] },
     { "How-to guides" = [
@@ -49,6 +50,7 @@ nav = [
   { "Integrations" = [
     "integrations/index.md",
     { "LangChain middleware" = "integrations/middleware.md" },
+    { "Ecosystem packages" = "integrations/ecosystem.md" },
   ] },
   { "Examples" = [
     "examples/index.md",
@@ -72,6 +74,8 @@ nav = [
     { "Policy" = "api/policy.md" },
     { "Loop Engineering" = "api/loop.md" },
     { "Capabilities" = "api/capabilities.md" },
+    { "A2A" = "api/a2a.md" },
+    { "Integrations" = "api/integrations.md" },
     { "Observability" = "api/observability.md" },
     { "Errors" = "api/errors.md" },
   ] },

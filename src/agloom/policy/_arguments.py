@@ -5,21 +5,26 @@ from __future__ import annotations
 import copy
 import inspect
 import json
-from collections.abc import Mapping
+from collections.abc import Generator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 from jsonschema.validators import validator_for
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from pydantic import (
+    AliasChoices,
+    AliasPath,
     BaseModel,
     PydanticUserError,
     ValidationError,
     create_model,
+    model_validator,
 )
-from pydantic_core import PydanticSerializationError
+from pydantic.fields import FieldInfo
 
 _MAX_PROBLEMS = 5
 _UNSUPPORTED = "the tool's argument schema is not a Pydantic v2 model or a JSON schema"
@@ -39,9 +44,10 @@ class CallArguments:
     """Validated arguments of one tool call.
 
     Attributes:
-        values: The input to pass on to the tool. It is unchanged when LangChain
-            validates it with the tool's own argument model; otherwise it holds
-            the validated values, including defaults.
+        values: The input to pass on to the tool. For Pydantic schemas this is
+            a dict-compatible wrapper whose ``copy`` returns the validated
+            model instance to LangChain's tool-call adapter. Other schemas
+            receive validated values directly.
         policy: The arguments the tool runs with, as JSON: what the policy
             evaluates and records.
     """
@@ -50,16 +56,62 @@ class CallArguments:
     policy: dict[str, Any]
 
 
+class _ValidatedArguments(dict[str, Any]):
+    """Keep JSON arguments visible while forwarding one validated model."""
+
+    def __init__(
+        self,
+        model: BaseModel,
+        fields: tuple[str, ...],
+        schema: type[BaseModel],
+        injected: frozenset[str],
+        model_handoff: bool,
+    ) -> None:
+        super().__init__((name, getattr(model, name)) for name in fields)
+        self._model = model
+        self._schema = schema
+        self._injected = injected
+        self._model_handoff = model_handoff
+
+    def copy(self) -> Any:
+        """Return the validated instance when LangChain unwraps a tool call."""
+        return self._model if self._model_handoff else dict(self)
+
+
+_CURRENT_ARGUMENTS: ContextVar[_ValidatedArguments | None] = ContextVar(
+    "agloom_validated_tool_arguments", default=None
+)
+
+
+@contextmanager
+def use_validated_arguments(raw: Any) -> Generator[None, None, None]:
+    """Make the current policy-validated model available during tool parsing."""
+    if not isinstance(raw, _ValidatedArguments):
+        yield
+        return
+    token = _CURRENT_ARGUMENTS.set(raw)
+    try:
+        yield
+    finally:
+        _CURRENT_ARGUMENTS.reset(token)
+
+
+def tool_with_validated_arguments(tool: BaseTool, raw: Any) -> BaseTool:
+    """Return a per-call tool copy that reuses the policy-validated model."""
+    if not isinstance(raw, _ValidatedArguments):
+        return tool
+    schema = _reuse_validated(_validating(raw._schema, raw._injected))
+    return tool.model_copy(update={"args_schema": schema})
+
+
 def call_arguments(tool: BaseTool, raw: Any) -> CallArguments:
     """Validate arguments against the tool's schema, as invoking the tool would.
 
-    A declared Pydantic argument model validates with all its validators,
-    settings, and defaults, exactly as LangChain does before it calls the tool,
-    so the policy judges the values the tool receives. The input itself is
-    passed on unchanged, because LangChain validates it once more, and a
-    validator that is not idempotent must not run twice. Arguments LangChain
-    injects later, such as the tool call id or the graph state, are not part of
-    the call.
+    A declared Pydantic argument model validates with its validators, settings,
+    and defaults, then the validated model instance is passed on to LangChain.
+    This avoids re-running stateful validators after the policy decision.
+    Arguments LangChain injects later, such as the tool call id or graph state,
+    are not part of the policy call.
 
     Tools whose schema is inferred from their signature, and JSON schemas, are
     not validated by LangChain, so their validated values are passed on: JSON
@@ -75,12 +127,19 @@ def call_arguments(tool: BaseTool, raw: Any) -> CallArguments:
         return _json_schema_arguments(schema, raw)
     call_schema = _call_schema(tool)
     fields = tuple(call_schema.model_fields)
-    if isinstance(schema, type) and issubclass(schema, BaseModel):
-        injected = frozenset(schema.model_fields) - set(fields)
-        _, policy = _validated(_validating(schema, injected), fields, raw)
-        return CallArguments(raw, policy)
-    model, policy = _validated(call_schema, fields, raw)
-    return CallArguments({name: getattr(model, name) for name in fields}, policy)
+    full_schema = cast(type[BaseModel], tool.get_input_schema())
+    injected = frozenset(full_schema.model_fields) - set(fields)
+    model, policy = _validated(_validating(full_schema, injected), fields, raw)
+    return CallArguments(
+        _ValidatedArguments(
+            model,
+            fields,
+            full_schema,
+            injected,
+            model_handoff=isinstance(schema, type) and issubclass(schema, BaseModel),
+        ),
+        policy,
+    )
 
 
 def policy_schema(tool: BaseTool) -> Mapping[str, Any]:
@@ -135,7 +194,16 @@ def _call_schema(tool: BaseTool) -> type[BaseModel]:
         return _inferred_schema(tool)
     if not (isinstance(schema, type) and issubclass(schema, BaseModel)):
         raise InvalidArguments(_UNSUPPORTED)
-    return cast(type[BaseModel], tool.tool_call_schema)
+    model = cast(type[BaseModel], tool.tool_call_schema)
+    if any(
+        candidate.model_config.get("revalidate_instances", "never") != "never"
+        for candidate in (schema, model)
+    ):
+        raise InvalidArguments(
+            "Pydantic argument models must not revalidate instances, so validated "
+            "values can be passed to the tool unchanged"
+        )
+    return model
 
 
 def _inferred_schema(tool: BaseTool) -> type[BaseModel]:
@@ -160,17 +228,63 @@ def _validating(schema: type[BaseModel], injected: frozenset[str]) -> type[BaseM
     """Return the argument model with injected arguments made optional.
 
     LangChain supplies injected arguments only after the policy judged the call;
-    every validator and setting of the model still applies.
+    every validator and setting of the model still applies. LangChain's injected
+    fields are then assigned without revalidating the remaining arguments.
     """
     if not injected:
         return schema
-    overrides: dict[str, Any] = dict.fromkeys(sorted(injected), (Any, None))
-    return create_model(
+    overrides: dict[str, Any] = {}
+    for name in sorted(injected):
+        field = schema.model_fields[name]
+        annotation = cast(Any, field.annotation)
+        annotation = (
+            Annotated[annotation, *field.metadata] if field.metadata else annotation
+        )
+        overrides[name] = (annotation, None)
+    model = create_model(
         schema.__name__,
         __base__=schema,
         __module__=schema.__module__,
         **overrides,
     )
+    model.__setitem__ = _set_injected_argument
+    return model
+
+
+@lru_cache(maxsize=256)
+def _reuse_validated(schema: type[BaseModel]) -> type[BaseModel]:
+    """Make LangChain reuse the policy model after its tool node copies args."""
+
+    def reuse(cls: type[BaseModel], value: Any, handler: Any) -> BaseModel:
+        arguments = _CURRENT_ARGUMENTS.get()
+        if arguments is None or type(arguments._model) is not schema:
+            return handler(value)
+        values = {
+            name: getattr(arguments._model, name)
+            for name in schema.model_fields
+            if hasattr(arguments._model, name)
+        }
+        if isinstance(value, Mapping):
+            values.update(
+                (name, value[name]) for name in arguments._injected if name in value
+            )
+        return cls.model_construct(**values)
+
+    reuse_validator = model_validator(mode="wrap")(reuse)
+    return create_model(
+        f"{schema.__name__}Validated",
+        __base__=schema,
+        __module__=schema.__module__,
+        __validators__={"_reuse_validated": cast(Any, reuse_validator)},
+    )
+
+
+def _set_injected_argument(model: BaseModel, name: str, value: Any) -> None:
+    """Let LangChain add an injected value without revalidating the model."""
+    if name not in type(model).model_fields:
+        raise KeyError(name)
+    object.__setattr__(model, name, value)
+    model.__pydantic_fields_set__.add(name)
 
 
 def _validated(
@@ -180,9 +294,21 @@ def _validated(
     if isinstance(raw, str) and fields:
         # LangChain passes a plain string input to the tool's first argument.
         raw = {fields[0]: raw}
+    arguments = _mapping(raw)
+    injected = model_type.model_fields.keys() - set(fields)
+    for name in injected:
+        for input_name in _field_input_names(name, model_type.model_fields[name]):
+            arguments.pop(input_name, None)
+    allowed = set(fields)
+    for name, field in model_type.model_fields.items():
+        allowed.update(_field_input_names(name, field))
+    extras = arguments.keys() - allowed
+    if model_type.model_config.get("extra") == "allow" and extras:
+        raise InvalidArguments(f"undeclared arguments: {', '.join(sorted(extras))}")
     try:
-        model = model_type.model_validate(_mapping(raw))
-        return model, model.model_dump(mode="json", include=set(fields))
+        model = model_type.model_validate(arguments)
+        policy = {name: getattr(model, name) for name in fields}
+        return model, _strict_json(policy)
     except ValidationError as error:
         raise InvalidArguments(
             "; ".join(
@@ -190,7 +316,30 @@ def _validated(
                 for problem in error.errors()[:_MAX_PROBLEMS]
             )
         ) from error
-    except PydanticSerializationError as error:
+
+
+def _field_input_names(name: str, field: FieldInfo) -> set[str]:
+    """Return field names and declared aliases accepted as input keys."""
+    names = {name}
+    for alias in (field.alias, field.validation_alias):
+        if isinstance(alias, str):
+            names.add(alias)
+        elif isinstance(alias, AliasChoices):
+            names.update(choice for choice in alias.choices if isinstance(choice, str))
+        elif (
+            isinstance(alias, AliasPath)
+            and alias.path
+            and isinstance(alias.path[0], str)
+        ):
+            names.add(alias.path[0])
+    return names
+
+
+def _strict_json(value: Any) -> dict[str, Any]:
+    """Return canonical JSON data, rejecting NaN, infinities, and opaque values."""
+    try:
+        return json.loads(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError) as error:
         raise InvalidArguments("the arguments are not JSON-compatible") from error
 
 
@@ -210,10 +359,7 @@ def _json_schema_arguments(schema: Mapping[str, Any], raw: Any) -> CallArguments
                 for problem in problems[:_MAX_PROBLEMS]
             )
         )
-    try:
-        policy = json.loads(json.dumps(arguments))
-    except (TypeError, ValueError) as error:
-        raise InvalidArguments("the arguments are not JSON-compatible") from error
+    policy = _strict_json(arguments)
     return CallArguments(arguments, policy)
 
 

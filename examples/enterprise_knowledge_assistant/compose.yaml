@@ -3,9 +3,6 @@ services:
     build:
       context: ../..
       dockerfile: examples/enterprise_knowledge_assistant/backend.Containerfile
-      # TODO: remove once mcp-capability-router 3.0.0 is on PyPI
-      additional_contexts:
-        mcp-capabilty-router: ../../../mcp-capabilty-router
     environment:
       EXPLABS_API_KEY: ${EXPLABS_API_KEY:?Set EXPLABS_API_KEY}
       EXPLABS_BASE_URL: ${EXPLABS_BASE_URL:-https://api.experientiallabs.ai/v1}

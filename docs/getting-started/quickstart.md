@@ -79,7 +79,7 @@ returns an `AIMessage` (or a mapping with `messages` for mapping input).
 ## 3. See what Agloom decided
 
 Every decision is an event. Pass any callable, or a built-in observer such as
-[`LoggingObserver`][agloom.LoggingObserver], through `observers=`:
+[`LoggingObserver`](../api/observability.md#agloom.LoggingObserver), through `observers=`:
 
 ```python
 from agloom import AgentEvent, EventName
@@ -118,7 +118,7 @@ An allow-list always selects one of its topologies, never DIRECT. See
 
 ## 5. Govern tool calls with a policy
 
-A [`PolicyManager`][agloom.PolicyManager] enforces an agentbarrier policy on
+A [`PolicyManager`](../api/policy.md#agloom.PolicyManager) enforces an agentbarrier policy on
 every tool call. Rules are ordered, the first match wins, and anything no rule
 allows is denied. Tools that are denied for every possible call are never shown
 to the model.
@@ -165,7 +165,7 @@ approve cancellations instead, see
 
 ## 6. Keep going until the objective is met
 
-By default every request runs once. A [`LoopPolicy`][agloom.LoopPolicy] with
+By default every request runs once. A [`LoopPolicy`](../api/loop.md#agloom.LoopPolicy) with
 more iterations adds an outer loop: a model evaluator judges each result
 against the objective, feeds concrete feedback into the next iteration, and
 stops when the objective is met or a budget is exhausted.
@@ -197,7 +197,7 @@ print(result.state.iteration, result.state.termination_reason)
 The evaluator judged the first result complete, so the loop stopped after one
 iteration with an explicit termination reason.
 
-`invoke_loop` returns a [`LoopResult`][agloom.LoopResult] with the answer and
+`invoke_loop` returns a [`LoopResult`](../api/loop.md#agloom.LoopResult) with the answer and
 the typed loop state, including every iteration's observation, evaluation, and
 decision. Learn more in [Loop Engineering](../guide/concepts/loop-engineering.md).
 

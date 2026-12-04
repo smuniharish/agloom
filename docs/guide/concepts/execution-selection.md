@@ -30,7 +30,7 @@ in sequence, use [Hybrid](topologies.md#hybrid) with an explicit
 ## Task analysis
 
 In automatic and allow-list modes, the model produces a structured
-[`TaskAnalysis`][agloom.TaskAnalysis] using provider-native structured output.
+[`TaskAnalysis`](../../api/models.md#agloom.TaskAnalysis) using provider-native structured output.
 The analysis describes the task; it does not answer it and does not choose a
 topology:
 
@@ -64,7 +64,7 @@ untrusted data.
 
 ## The strategy
 
-The [`StrategyEngine`][agloom.StrategyEngine] maps the analysis to a decision
+The [`StrategyEngine`](../../api/models.md#agloom.StrategyEngine) maps the analysis to a decision
 deterministically. The preferred topology follows the dominant requirement, in
 this priority order:
 
@@ -101,7 +101,7 @@ needs a composition. Configured values always win:
 - Hybrid uses `composition=` when given, otherwise the analysis proposal.
 
 If the selected topology still cannot run (for example, Supervisor without any
-workers), Agloom raises [`TopologySelectionError`][agloom.TopologySelectionError].
+workers), Agloom raises [`TopologySelectionError`](../../api/errors.md#agloom.TopologySelectionError).
 
 The blueprint's `instructions` (objective, constraints, success criteria) reach
 the selected execution as clearly labelled data in the user turn. They never
@@ -110,7 +110,7 @@ grant capabilities and never become system instructions.
 ## Requirements and costs
 
 - Automatic and allow-list modes need a model with structured output. Without
-  it, `create_agent` raises [`ConfigurationError`][agloom.ConfigurationError]
+  it, `create_agent` raises [`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError)
   and suggests pinning a topology.
 - The analysis adds one model call per request (one per iteration when Loop
   Engineering iterates, and one per recursive child). Pin a topology for
@@ -119,7 +119,7 @@ grant capabilities and never become system instructions.
 
 ## Custom strategies
 
-Implement the [`Strategy`][agloom.Strategy] protocol to change the mapping,
+Implement the [`Strategy`](../../api/models.md#agloom.Strategy) protocol to change the mapping,
 for example to prefer Reflection for every validated task:
 
 ```python

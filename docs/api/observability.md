@@ -13,4 +13,6 @@ Runtime events and the built-in observers. See
 
 ::: agloom.PrometheusObserver
 
+::: agloom.OpenTelemetryObserver
+
 ::: agloom.LangfuseObserver

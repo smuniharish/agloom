@@ -32,8 +32,8 @@ for entry in result.state.history:
 ```
 
 `invoke` and `ainvoke` return only the answer; `invoke_loop` and
-`ainvoke_loop` return a [`LoopResult`][agloom.LoopResult] with the answer and
-the typed [`LoopState`][agloom.LoopState]: phase, iteration, budget usage,
+`ainvoke_loop` return a [`LoopResult`](../../api/loop.md#agloom.LoopResult) with the answer and
+the typed [`LoopState`](../../api/loop.md#agloom.LoopState): phase, iteration, budget usage,
 objective and progress status, and bounded history.
 
 ## Choose how iterations are judged
@@ -97,7 +97,7 @@ Progress of 1.0 completes the loop with `objective_satisfied` (an explicit
 `objective_complete` or `validation_passed` signal, when reported, decides
 instead); the feedback of an incomplete iteration reaches the next one as
 data. Implement `aevaluate` as
-well (see [`AsyncLoopEvaluator`][agloom.AsyncLoopEvaluator]) when your check
+well (see [`AsyncLoopEvaluator`](../../api/loop.md#agloom.AsyncLoopEvaluator)) when your check
 does I/O.
 
 ## Adapt within the policy
@@ -113,7 +113,7 @@ does I/O.
 Topology change needs automatic selection or an allow-list: with an
 allow-list, only listed topologies can be requested, and `create_agent` rejects
 `allow_topology_change=True` together with a single explicit `pattern`
-([`ConfigurationError`][agloom.ConfigurationError]).
+([`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError)).
 
 ## Refresh stale sources
 

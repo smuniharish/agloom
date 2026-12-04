@@ -1,9 +1,9 @@
 # Configuration
 
-[`create_agent`][agloom.create_agent] takes keyword-only arguments; only
+[`create_agent`](../api/agent.md#agloom.create_agent) takes keyword-only arguments; only
 `model` is required. This guide walks through every parameter, grouped by
 concern. Configuration is validated when the agent is created, so mistakes
-fail fast with [`ConfigurationError`][agloom.ConfigurationError].
+fail fast with [`ConfigurationError`](../api/errors.md#agloom.ConfigurationError).
 
 ```python
 from agloom import create_agent
@@ -25,15 +25,15 @@ agent = create_agent(model=model, tools=[order_status])
 |---|---|---|
 | `pattern` | `None` | `None` for automatic selection, one topology name (`"planner"`) to pin it, or a list (`["planner", "supervisor"]`) as an allow-list. See [Execution selection](../guide/concepts/execution-selection.md). |
 | `composition` | `None` | Two to four distinct, non-Hybrid topologies for Hybrid, such as `["react", "reflection"]`. Valid only when Hybrid can be selected, and required when `pattern` pins Hybrid or lists it in an allow-list. |
-| `strategy` | `StrategyEngine()` | A custom [`Strategy`][agloom.Strategy] mapping a task analysis to DIRECT or a topology. |
-| `compiler` | `ArchitectureCompiler()` | A custom [`ArchitectureCompiler`][agloom.ArchitectureCompiler], for example with replacement topology builders. |
+| `strategy` | `StrategyEngine()` | A custom [`Strategy`](../api/models.md#agloom.Strategy) mapping a task analysis to DIRECT or a topology. |
+| `compiler` | `ArchitectureCompiler()` | A custom [`ArchitectureCompiler`](../api/models.md#agloom.ArchitectureCompiler), for example with replacement topology builders. |
 
 ## Topology configuration
 
 | Parameter | Default | Description |
 |---|---|---|
-| `workers` | `()` | [`WorkerSpec`][agloom.WorkerSpec] entries (`name`, `description`, `instructions`) for Supervisor, Swarm, and Blackboard. Names must be unique; `FINISH` and `STOP` are reserved. |
-| `stages` | `()` | [`PipelineStage`][agloom.PipelineStage] entries (`name`, `instruction`, optional `transform`) for Pipeline. |
+| `workers` | `()` | [`WorkerSpec`](../api/models.md#agloom.WorkerSpec) entries (`name`, `description`, `instructions`) for Supervisor, Swarm, and Blackboard. Names must be unique; `FINISH` and `STOP` are reserved. |
+| `stages` | `()` | [`PipelineStage`](../api/models.md#agloom.PipelineStage) entries (`name`, `instruction`, optional `transform`) for Pipeline. |
 | `max_reflections` | `1` | Review-and-revise rounds for Reflection, from 1 to 5. |
 | `limits` | `ExecutionLimits()` | Recursion, parallelism, plan length, handoffs, and wall-clock bounds. See [Execution limits and recursion](../guide/concepts/limits.md). |
 
@@ -61,8 +61,8 @@ agent = create_agent(
 | Parameter | Default | Description |
 |---|---|---|
 | `capabilities` | `None` | Application services by name: `{"policy_store": store}`. They appear in routing and analysis, and your code runs them with `execute_capability`. |
-| `capability_router` | `DefaultCapabilityRouter()` | Routing per request: a [`CapabilityFilter`][agloom.CapabilityFilter], `embeddings`, `retriever`, `reranker`, and `max_results`. Calls to tools that were not offered are refused; routing is not authorization, which belongs to `policy`. |
-| `capability_registry` | in-memory | A custom [`CapabilityRegistry`][agloom.CapabilityRegistry], for example one shared with other components. Agloom registers the agent's tools, middleware tools, and services in it. |
+| `capability_router` | `DefaultCapabilityRouter()` | Routing per request: a [`CapabilityFilter`](../api/capabilities.md#agloom.CapabilityFilter), `embeddings`, `retriever`, `reranker`, and `max_results`. Calls to tools that were not offered are refused; routing is not authorization, which belongs to `policy`. |
+| `capability_registry` | in-memory | A custom [`CapabilityRegistry`](../api/capabilities.md#agloom.CapabilityRegistry), for example one shared with other components. Agloom registers the agent's tools, middleware tools, and services in it. |
 | `mcp` | `None` | An `MCPRuntime` from mcp-capability-router that your application owns and registers servers on, with `refresh=RefreshPolicy(on_register=True)` (or `await runtime.refresh()`) so that their capabilities are discovered. Requires the async API. |
 
 See [Capabilities and MCP](../guide/concepts/capabilities.md).
@@ -79,7 +79,7 @@ See [Integrations via LangChain middleware](../integrations/middleware.md).
 
 | Parameter | Default | Description |
 |---|---|---|
-| `policy` | `None` | A [`PolicyManager`][agloom.PolicyManager] enforcing an agentbarrier policy on every tool call, including middleware tools and `execute_capability` calls. Tools the policy always denies are removed; every `consequential=` tool must be configured (or come from MCP). |
+| `policy` | `None` | A [`PolicyManager`](../api/policy.md#agloom.PolicyManager) enforcing an agentbarrier policy on every tool call, including middleware tools and `execute_capability` calls. Tools the policy always denies are removed; every `consequential=` tool must be configured (or come from MCP). |
 
 See [Policies and approvals](../guide/concepts/policies.md) and
 [Writing policies](../guide/how-to/writing-policies.md).
@@ -115,14 +115,14 @@ See [Loop Engineering](../guide/concepts/loop-engineering.md) and the
 
 | Parameter | Default | Description |
 |---|---|---|
-| `observers` | `()` | [`Observer`][agloom.Observer] instances or plain callables receiving every [`AgentEvent`][agloom.AgentEvent]. |
+| `observers` | `()` | [`Observer`](../api/observability.md#agloom.Observer) instances or plain callables receiving every [`AgentEvent`](../api/observability.md#agloom.AgentEvent). |
 | `explainability` | `None` | An `XAIRuntime` from agxai instrumenting analysis, DIRECT, topologies, and the loop evaluator; available as `agent.xai`. |
 
 See [Observability](../guide/concepts/observability.md).
 
 ## Validation rules
 
-`create_agent` raises [`ConfigurationError`][agloom.ConfigurationError] when,
+`create_agent` raises [`ConfigurationError`](../api/errors.md#agloom.ConfigurationError) when,
 among other checks:
 
 - `model` is not a LangChain chat model, or `max_reflections` is outside 1 to 5;
@@ -145,7 +145,7 @@ among other checks:
 
 A pinned topology is compiled immediately, so its errors also surface at
 creation: a Supervisor without workers raises `ConfigurationError`, and an
-unknown breakpoint node raises [`CompilationError`][agloom.CompilationError].
+unknown breakpoint node raises [`CompilationError`](../api/errors.md#agloom.CompilationError).
 
 ## Every parameter in one place
 

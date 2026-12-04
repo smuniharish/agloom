@@ -21,7 +21,7 @@ Around every model call and tool call, the stack runs in this order:
    cancellation, and enforces the loop's tool-call budget.
 2. **Your middleware**, in the order you list it.
 3. **Policy enforcement (Agloom, innermost).** Applies the
-   [`PolicyManager`][agloom.PolicyManager] directly around the tool.
+   [`PolicyManager`](../api/policy.md#agloom.PolicyManager) directly around the tool.
 
 Because policy is innermost, a middleware that retries tool calls, such as
 LangChain's `ToolRetryMiddleware`, re-enters the policy on every attempt, and
@@ -47,7 +47,7 @@ capabilities with provider `middleware`:
 - they are routed per request and shown to task analysis like your own tools;
 - they are hidden when the policy denies them for every call;
 - they can be declared consequential in the
-  [`PolicyManager`][agloom.PolicyManager], with an idempotency key.
+  [`PolicyManager`](../api/policy.md#agloom.PolicyManager), with an idempotency key.
 
 With a `PolicyManager`, middleware tools are governed like any other tool.
 agentbarrier denies whatever no rule matches, so add allow rules for the
@@ -74,7 +74,7 @@ oscillation, and returns interventions. Its LangChain integration,
 - **One source of truth.** The middleware is maintained with the engine and
   composes in an explicit order with ContextSage and any other middleware.
 
-Agloom adds one small bridge: [`behavior_signals`][agloom.behavior_signals], an
+Agloom adds one small bridge: [`behavior_signals`](../api/loop.md#agloom.behavior_signals), an
 `on_decision` hook that feeds actionable decisions into
 [Loop Engineering](../guide/concepts/loop-engineering.md). `stop` stops the loop, `pause` waits,
 `human_review` and `escalate` request human intervention, `retry` retries, and

@@ -1,0 +1,141 @@
+"""resourcera integration: admit model and tool calls by machine capacity."""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from langchain.agents.middleware import AgentMiddleware, ModelRequest, ToolCallRequest
+from langchain_core.messages import ToolMessage
+from langgraph.types import Command
+from resourcera import (
+    AdmissionRejectedError,
+    AdmissionRequest,
+    ResourceManager,
+    WorkloadRequirements,
+)
+
+from agloom.errors import ConfigurationError, ExecutionError
+from agloom.integrations._shared import async_only
+
+
+class ResourceAdmissionMiddleware(AgentMiddleware):
+    """Hold a resourcera capacity lease while model or tool calls run.
+
+    Each governed call is admitted by an application-owned resourcera
+    `ResourceManager` against its `WorkloadRequirements` and keeps the lease
+    while it runs, so concurrent agents never overcommit the machine. With
+    `wait`, a call waits for capacity (up to `wait_timeout` seconds); otherwise
+    it is rejected at once. A rejected tool call is answered with an error the
+    model can react to; a rejected model call raises `ExecutionError`.
+
+    The manager is asynchronous: run the agent with `ainvoke`, `astream`, or
+    `ainvoke_loop`.
+
+    Args:
+        manager: The started resource manager.
+        model: Requirements of each model call; model calls are not governed
+            when omitted.
+        tools: Requirements of each tool call; tool calls are not governed
+            when omitted.
+        wait: Whether calls wait for capacity instead of being rejected.
+        wait_timeout: Maximum seconds to wait for capacity, if waiting.
+
+    Raises:
+        ConfigurationError: If neither `model` nor `tools` is given.
+    """
+
+    def __init__(
+        self,
+        manager: ResourceManager,
+        *,
+        model: WorkloadRequirements | None = None,
+        tools: WorkloadRequirements | None = None,
+        wait: bool = True,
+        wait_timeout: float | None = None,
+    ) -> None:
+        super().__init__()
+        if model is None and tools is None:
+            raise ConfigurationError(
+                "ResourceAdmissionMiddleware needs model or tools requirements"
+            )
+        self._manager = manager
+        self._model = self._request(model, wait, wait_timeout)
+        self._tools = self._request(tools, wait, wait_timeout)
+
+    @staticmethod
+    def _request(
+        requirements: WorkloadRequirements | None, wait: bool, timeout: float | None
+    ) -> AdmissionRequest | None:
+        if requirements is None:
+            return None
+        if wait and timeout is not None:
+            return AdmissionRequest(
+                requirements=requirements, wait=True, wait_timeout_seconds=timeout
+            )
+        return AdmissionRequest(requirements=requirements, wait=wait)
+
+    @property
+    def name(self) -> str:
+        """The middleware name."""
+        return "agloom_resource_admission"
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Any],
+    ) -> Any:
+        """Reject synchronous execution; admission is asynchronous."""
+        if self._model is None:
+            return handler(request)
+        raise async_only("ResourceAdmissionMiddleware")
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[Any]],
+    ) -> Any:
+        """Run the model call while holding a capacity lease."""
+        if self._model is None:
+            return await handler(request)
+        try:
+            async with self._manager.admission(self._model):
+                return await handler(request)
+        except AdmissionRejectedError as error:
+            raise ExecutionError(
+                f"the model call was not admitted: {error.decision.reason}"
+            ) from error
+
+    def wrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
+    ) -> ToolMessage | Command[Any]:
+        """Reject synchronous execution; admission is asynchronous."""
+        if self._tools is None:
+            return handler(request)
+        raise async_only("ResourceAdmissionMiddleware")
+
+    async def awrap_tool_call(
+        self,
+        request: ToolCallRequest,
+        handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
+    ) -> ToolMessage | Command[Any]:
+        """Run the tool call while holding a capacity lease."""
+        if self._tools is None:
+            return await handler(request)
+        try:
+            async with self._manager.admission(self._tools):
+                return await handler(request)
+        except AdmissionRejectedError as error:
+            name = request.tool_call["name"]
+            return ToolMessage(
+                content=(
+                    f"Tool {name!r} was not run: not enough capacity "
+                    f"({error.decision.reason}). Try again later or continue "
+                    "without it."
+                ),
+                tool_call_id=request.tool_call.get("id") or "",
+                name=name,
+                status="error",
+            )

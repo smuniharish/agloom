@@ -7,8 +7,6 @@ ENV UV_PROJECT_ENVIRONMENT=/opt/venv \
     PYTHONUNBUFFERED=1 \
     PATH="/opt/venv/bin:${PATH}"
 
-# TODO: remove once mcp-capability-router 3.0.0 is on PyPI
-COPY --from=mcp-capabilty-router . /mcp-capabilty-router
 WORKDIR /workspace
 COPY pyproject.toml README.md LICENSE /workspace/
 COPY src /workspace/src

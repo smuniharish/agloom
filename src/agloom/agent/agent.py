@@ -82,7 +82,12 @@ from agloom.models import (
 )
 from agloom.observability.base import CompositeObserver
 from agloom.observability.events import AgentEvent, EventName
-from agloom.policy._arguments import InvalidArguments, call_arguments
+from agloom.policy._arguments import (
+    InvalidArguments,
+    call_arguments,
+    tool_with_validated_arguments,
+    use_validated_arguments,
+)
 from agloom.policy._middleware import PolicyMiddleware
 from agloom.policy.manager import PolicyManager
 from agloom.topology._shared import (
@@ -577,7 +582,10 @@ class Agent(Runnable[Any, Any]):
             return _call(capability, input)
         arguments, value = _governed_input(name, capability, input)
         return policy._execute(
-            name, arguments, lambda: _call(capability, value), self._direct_run()
+            name,
+            arguments,
+            lambda: _call_with_validated_arguments(capability, value),
+            self._direct_run(),
         )
 
     async def aexecute_capability(self, name: str, input: Any = None) -> Any:
@@ -613,7 +621,7 @@ class Agent(Runnable[Any, Any]):
         arguments, value = _governed_input(name, schema_tool, input)
 
         async def operation() -> Any:
-            return await _acall(capability, value)
+            return await _acall_with_validated_arguments(capability, value)
 
         return await policy._aexecute(name, arguments, operation, self._direct_run())
 
@@ -1581,3 +1589,19 @@ async def _acall(capability: Any, value: Any) -> Any:
     else:
         raise CapabilityResolutionError("the capability is not executable")
     return await result if inspect.isawaitable(result) else result
+
+
+def _call_with_validated_arguments(capability: Any, value: Any) -> Any:
+    if not isinstance(capability, BaseTool):
+        return _call(capability, value)
+    tool = tool_with_validated_arguments(capability, value)
+    with use_validated_arguments(value):
+        return _call(tool, value)
+
+
+async def _acall_with_validated_arguments(capability: Any, value: Any) -> Any:
+    if not isinstance(capability, BaseTool):
+        return await _acall(capability, value)
+    tool = tool_with_validated_arguments(capability, value)
+    with use_validated_arguments(value):
+        return await _acall(tool, value)

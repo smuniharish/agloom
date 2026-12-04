@@ -242,17 +242,17 @@ outputs as untrusted.
 
 ## Observability
 
-- **Metrics.** Register a [`PrometheusObserver`][agloom.PrometheusObserver] on
+- **Metrics.** Register a [`PrometheusObserver`](../../api/observability.md#agloom.PrometheusObserver) on
   your application's registry and serve it from your metrics endpoint, or call
   `start_http_server(port)` in workers. Alert on the execution failure ratio,
   on failed consequential actions (`policy_actions_total{outcome="failed"}`:
   their outcome is unknown until reconciled), on repeated denials
   (`outcome="denied"`), on pending approvals, and on loops that end on
   budgets, stagnation, or oscillation (`loop_terminations_total` by `reason`).
-- **Traces.** A [`LangfuseObserver`][agloom.LangfuseObserver] groups each run's
+- **Traces.** A [`LangfuseObserver`](../../api/observability.md#agloom.LangfuseObserver) groups each run's
   events into one trace and traces every model and tool call. Traces contain
   prompts and tool arguments; apply your data-retention rules.
-- **Logs.** [`LoggingObserver`][agloom.LoggingObserver] writes one structured
+- **Logs.** [`LoggingObserver`](../../api/observability.md#agloom.LoggingObserver) writes one structured
   record per event; event payloads never contain prompts, tool arguments, or
   credentials.
 - **A ready-made stack.** The repository's `examples/observability/` directory

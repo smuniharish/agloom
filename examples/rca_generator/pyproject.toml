@@ -6,8 +6,8 @@ dependencies = [
   "agentbarrier>=1.1.0,<2",
   "agloom[langfuse]",
   "fastapi>=0.165.0,<1",
-  "langchain-core>=1.8.5,<2",
-  "langchain-openai>=1.8.5,<2",
+  "langchain-core>=1.9.0,<2",
+  "langchain-openai>=1.8.6,<2",
   "prometheus-client>=0.26.0,<1",
   "pydantic>=2.14.4,<3",
   "uvicorn>=0.55.0,<1",
@@ -26,7 +26,6 @@ package = false
 
 [tool.uv.sources]
 agloom = { path = "../..", editable = true }
-mcp-capability-router = { path = "../../../mcp-capabilty-router", editable = false }  # TODO: remove once 3.0.0 is on PyPI
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
