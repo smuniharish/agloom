@@ -73,7 +73,7 @@ when the agent runs.
 | [`LoopBudgetExceededError`](../api/errors.md#agloom.LoopBudgetExceededError) | The tool-call budget was exhausted before a tool ran | Raise `LoopPolicy(max_tool_calls=...)` or narrow the task |
 | `GraphRecursionError` chained in [`ExecutionError`](../api/errors.md#agloom.ExecutionError) | A LangGraph `recursion_limit` from your run configuration, or an enclosing chain, was reached | Raise `recursion_limit` in the configuration you pass |
 | [`TopologySelectionError`](../api/errors.md#agloom.TopologySelectionError) | Task analysis was invalid, or the selected topology cannot run, for example Supervisor without workers | Provide workers or stages, or pin a topology |
-| [`CompilationError`](../api/errors.md#agloom.CompilationError) | A topology could not be built, for example a breakpoint naming an unknown node | Use a valid [node name](human-in-the-loop.md#breakpoint-node-names) |
+| [`CompilationError`](../api/errors.md#agloom.CompilationError) | A topology could not be built, for example a breakpoint naming an unknown node (the message lists the valid nodes) | Use a valid [node name](human-in-the-loop.md#breakpoint-node-names) |
 | A loop always runs to its budget | `DefaultLoopEvaluator` completes only on explicit signals | Report `objective_complete`, `validation_passed`, or progress 1.0, or use a domain evaluator. See [Run objective loops](loops.md#choose-how-iterations-are-judged). |
 | A loop runs past `max_duration` | Duration is checked when each iteration ends | Set timeouts on the model client and tools |
 | `xstructured.ParseError` from `with_structured_output` | The answer had no valid structured block | Pass `repair=model`. See [Structured output](structured-output.md). |

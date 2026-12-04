@@ -82,10 +82,12 @@ def main() -> None:
         "engineering blog, then polish it on the next pass."
     )
 
-    first_draft, second_prompt = audit.calls.answers[0], audit.calls.prompts[1]
+    prompts, answers = audit.calls.prompts, audit.calls.answers
+    second = next(i for i, prompt in enumerate(prompts) if "Previous result:" in prompt)
+    first_draft, second_prompt = answers[second - 1], prompts[second]
     assert result.state.termination_reason is LoopTerminationReason.ITERATION_LIMIT
     assert len(first_draft) > CONTEXT_CHARS, len(first_draft)
-    assert first_draft[:CONTEXT_CHARS] in second_prompt
+    assert first_draft[:CONTEXT_CHARS].rstrip() in second_prompt
     assert first_draft not in second_prompt
     print(f"Pass 2 received the first {CONTEXT_CHARS} of {len(first_draft)} chars.")
     print(result.result.text)

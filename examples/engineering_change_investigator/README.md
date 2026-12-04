@@ -95,7 +95,7 @@ uv run --frozen agentbarrier approvals reconcile --postgres-dsn-env DATABASE_URL
 `--outcome committed --result-json '{"recorded_at": "..."}'` when the row was
 written; publishing then replays that receipt without writing again. The
 endpoint answers 409 while the action is still unknown. With Compose, run the
-CLI in the backend container: `docker compose exec backend agentbarrier approvals reconcile ...`.
+CLI in the backend container: `podman compose exec backend agentbarrier approvals reconcile ...`.
 
 ## API
 
@@ -122,8 +122,10 @@ Copy `.env.example` to `.env` (git-ignored) and set `EXPLABS_API_KEY` and
 ### Containers
 
 ```powershell
-docker compose up --build
+podman compose up --build
 ```
+
+Podman is the preferred workflow; `docker compose` accepts the same arguments.
 
 Open `http://localhost:5177`. The API is on port 8004. The backend joins the
 shared `agloom-observability_default` network and exports spans and metrics over
@@ -138,7 +140,7 @@ downloads (`MCP_SERVER_LAUNCHER=installed`).
 The database image is `pgvector/pgvector:pg18` (PostgreSQL 18). It keeps its data
 in `/var/lib/postgresql/18/docker`, so the `engineering-postgres` volume is
 mounted at `/var/lib/postgresql`. A volume from an older PostgreSQL major
-version is not upgraded: remove it with `docker compose down -v` (the evidence
+version is not upgraded: remove it with `podman compose down -v` (the evidence
 index is rebuilt from `workspace/` at startup; investigations and approvals are
 lost) or move the data with `pg_dump`/`pg_restore`.
 

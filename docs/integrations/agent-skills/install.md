@@ -8,8 +8,8 @@ reads the same directories, so there is no separate copy per agent.
 ## With the skills CLI
 
 The [skills CLI](https://github.com/vercel-labs/skills) finds both skills in
-the repository through its `skills.sh.json`, and installs them into the
-agents you choose:
+the repository (its `skills.sh.json` points the CLI at `agloom-skills/skills`)
+and installs them into the agents you choose:
 
 ```bash
 npx skills add smuniharish/agloom                         # both skills
@@ -38,8 +38,8 @@ skills, so you can leave them out.
     | Current repository | `.claude/skills/<skill>/` |
     | All local projects | `~/.claude/skills/<skill>/` |
 
-    Restart Claude Code. It selects a skill when the task matches, or invoke
-    it with `/agloom` or `/agloom-extend`.
+    Claude Code detects new skills during a session. It selects a skill when
+    the task matches, or invoke it with `/agloom` or `/agloom-extend`.
 
 === "Codex"
 
@@ -68,8 +68,8 @@ skills, so you can leave them out.
     | Current repository | `.agents/skills/<skill>/`, `.github/skills/<skill>/`, or `.claude/skills/<skill>/` |
     | All local projects | `~/.agents/skills/<skill>/` or `~/.copilot/skills/<skill>/` |
 
-    In Copilot CLI, start a new session or run `/skills reload`. Invoke a
-    skill with `/agloom` or `/agloom-extend`.
+    In Copilot CLI, start a new session or run `/skills reload`. Name a skill
+    with a slash in your prompt, for example `Use /agloom to add a policy`.
 
 === "Other agents"
 

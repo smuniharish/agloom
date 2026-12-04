@@ -207,7 +207,9 @@ Naming rules for the generated names:
 - `<topology>` is the child topology's name, such as `react` or `reflection`.
 
 A name that is not a node of the pinned topology makes `create_agent` raise
-[`CompilationError`](../api/errors.md#agloom.CompilationError).
+[`CompilationError`](../api/errors.md#agloom.CompilationError). The message
+lists the unknown names and the valid nodes of that topology, for example
+`unknown breakpoint node(s) plan for the react topology; valid nodes: model, tools`.
 
 ### Loop pauses
 

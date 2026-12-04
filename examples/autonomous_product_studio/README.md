@@ -185,7 +185,7 @@ approval is bound to the policy version it was requested under.
 
 ## Run
 
-Prerequisites: Docker Compose and an API key for the OpenAI-compatible
+Prerequisites: Podman with `podman compose` (or Docker Compose) and an API key for the OpenAI-compatible
 endpoint in `EXPLABS_*`.
 The backend image uses the Chromium binary bundled with its pinned Playwright
 base image and installs the pinned Playwright MCP server at build time.
@@ -194,21 +194,21 @@ base image and installs the pinned Playwright MCP server at build time.
 Set-Location examples\autonomous_product_studio
 Copy-Item .env.example .env
 # Put EXPLABS_API_KEY and fresh Keycloak/demo secrets in .env; do not commit it.
-docker compose up --build
+podman compose up --build
 ```
 
-`docker compose up` starts Keycloak, provisions the `agloom` realm, runs the
+`docker compose` accepts the same arguments. `podman compose up` starts Keycloak, provisions the `agloom` realm, runs the
 `migrate` service (`python -m backend.migrate`), then starts the API, the
 worker, the isolated validation executor, and the UI. Open
 <http://localhost:5178>; API docs are at <http://localhost:8005/docs>. Scale
-workers with `docker compose up --scale worker=3`.
+workers with `podman compose up --scale worker=3`.
 
 To attach the repository observability stack (configured in the repository's
 `.env`; see [`../observability`](../observability/README.md)):
 
 ```powershell
-docker compose --env-file ..\..\.env -f ..\observability\compose.yaml up -d
-docker compose up --build
+podman compose --env-file ..\..\.env -f ..\observability\compose.yaml up -d
+podman compose up --build
 ```
 
 ### Without containers

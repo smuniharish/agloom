@@ -116,7 +116,8 @@ describes. They read the same `EXPLABS_*` model variables.
 
 The Compose files of the last four applications join the network of the shared
 observability stack, so start that stack first (or remove the network from the
-Compose file). Their READMEs use `docker compose`.
+Compose file). Their READMEs use `podman compose`; `docker compose` accepts the same
+arguments.
 
 ## Shared resources
 

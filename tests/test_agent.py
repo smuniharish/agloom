@@ -333,6 +333,7 @@ class TestExecution:
         selected = [e for e in events if e.name == EventName.TOPOLOGY_SELECTED]
         assert selected[0].topology == "react"
         assert selected[0].payload["mode"] == "topology"
+        assert selected[0].payload["topology"] == "react"
 
     def test_long_tool_loops_use_langgraphs_recursion_limit(
         self, model: Callable[..., ScriptedChatModel]

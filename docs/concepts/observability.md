@@ -94,8 +94,9 @@ includes an observer template and a check for these contracts.
 Each [`AgentEvent`](../api/observability.md#agloom.AgentEvent) carries `name`
 (an [`EventName`](../api/observability.md#agloom.EventName) value), `agent_id`,
 `run_id`, a UTC `timestamp`, `topology` when known, and a read-only,
-JSON-compatible `payload`. Payloads never contain prompts, tool arguments, or
-credentials.
+JSON-compatible `payload`. When an event reports a topology, it is both
+`event.topology` and `payload["topology"]`. Payloads never contain prompts,
+tool arguments, or credentials.
 
 | Event | Emitted when | Payload |
 |---|---|---|
@@ -103,7 +104,7 @@ credentials.
 | `ExecutionStarted` | An invocation, stream, or resume started | `resume` |
 | `CapabilitiesRouted` | Capabilities were routed for an iteration | `selected`, `available` |
 | `TopologySelectionStarted` | Task analysis started | `depth` |
-| `TopologySelected` | DIRECT or a topology was chosen, by analysis or by an explicit `pattern`; the event's `topology` is set for topologies | `mode`, `reason`, `missing_capabilities` (count) |
+| `TopologySelected` | DIRECT or a topology was chosen, by analysis or by an explicit `pattern`; the event's `topology` is set for topologies | `topology` (`None` for DIRECT), `mode`, `reason`, `missing_capabilities` (count), `depth` (`0` for the top-level run) |
 | `DirectExecutionStarted` | DIRECT execution started | none |
 | `ExecutionCompleted` | The invocation finished | `iterations` (not reported for streamed runs) |
 | `ExecutionPaused` | The invocation paused at an interrupt, also inside an enclosing graph, or LangGraph drained it at a step boundary | `interrupts` (`0` for a drain) |

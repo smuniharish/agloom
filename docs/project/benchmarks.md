@@ -17,6 +17,7 @@ runs one request in each execution mode and reports, per case:
 | `cold_ms` | Median time to create the agent and run one request |
 | `warm_ms` | Median time to run one request on an agent that is reused, the production pattern |
 | `peak_kib` | Peak traced memory, the larger of the cold and warm runs |
+| `compiles_cold`, `compiles_warm` | How many times the topology graph was compiled; DIRECT compiles none, and a reused agent compiles its graph once and caches it |
 
 | Case | Configuration |
 | --- | --- |
@@ -47,27 +48,33 @@ case and every loop case), then time it with `tracemalloc` running.
 
 ## Results
 
-A single run of each script with its default iteration count (20 timed
-repetitions per execution case, 50 per loop case); times are medians of those
-repetitions:
+Each script was run five times with its default iteration count (20 timed
+repetitions per execution case, 50 per loop case). Each run reports the median
+of its repetitions; the tables show the median of the five runs, with the
+lowest and highest run in brackets.
 
 | Execution case | cold_ms | warm_ms | peak_kib |
 | --- | ---: | ---: | ---: |
-| `DIRECT` | 49.7 | 29.5 | 5,411.5 |
-| `automatic` | 82.7 | 36.3 | 9,505.9 |
-| `Planner` | 68.9 | 48.2 | 5,966.4 |
-| `Supervisor` | 63.2 | 29.1 | 5,070.7 |
-| `multiple workers` | 67.2 | 31.5 | 6,864.9 |
-| `Hybrid` | 153.1 | 46.1 | 12,566.7 |
-| `recursive` | 94.8 | 36.4 | 6,451.1 |
+| `DIRECT` | 32.4 (29.7–34.0) | 17.0 (15.0–19.6) | 6,016.5 |
+| `automatic` | 72.1 (60.6–76.8) | 29.2 (27.3–32.8) | 9,533.1 |
+| `Planner` | 50.2 (44.2–62.4) | 21.3 (19.3–26.0) | 5,658.4 |
+| `Supervisor` | 52.7 (45.0–53.2) | 24.1 (20.8–29.0) | 4,356.0 |
+| `multiple workers` | 54.2 (51.5–60.2) | 21.0 (19.4–26.2) | 7,143.2 |
+| `Hybrid` | 104.7 (99.7–115.5) | 35.1 (32.7–36.8) | 12,059.2 |
+| `recursive` | 62.7 (62.2–69.3) | 30.8 (26.8–35.5) | 4,471.3 |
+
+In every run, the cold cases compiled one graph per request (20) except
+DIRECT (0), and every warm case compiled once.
 
 | Loop case | median_ms | peak_kib |
 | --- | ---: | ---: |
-| `one-shot loop` | 18.6 | 2,173.4 |
-| `eight iterations` | 129.8 | 18,031.4 |
-| `bounded replan` | 44.5 | 2,934.8 |
-| `checkpointed` | 25.0 | 8,547.0 |
-| `16 concurrent` | 364.1 | 22,866.8 |
+| `one-shot loop` | 13.8 (13.4–15.7) | 4,000.1 |
+| `eight iterations` | 85.0 (83.7–99.8) | 16,188.5 |
+| `bounded replan` | 25.4 (21.5–27.9) | 2,827.1 |
+| `checkpointed` | 21.4 (20.5–26.3) | 10,106.6 |
+| `16 concurrent` | 243.3 (235.9–246.8) | 22,146.7 |
+
+Peak memory varied by less than 10% between runs.
 
 - **Reuse agents.** Running requests on a reused agent (`warm_ms`) is
   consistently faster than creating an agent per request (`cold_ms`), so
@@ -85,10 +92,9 @@ repetitions:
 | Python | 3.14.4 |
 | Packages | agloom 3.0.0, langgraph 1.2.25, langchain-core 1.9.0 |
 
-These are single runs on one development machine, with `tracemalloc` slowing
-every case. Absolute numbers vary between machines and runs; compare cases
-with each other, and measure on your own hardware before setting latency
-budgets.
+These numbers come from one development machine, with `tracemalloc` slowing
+every case. Absolute numbers vary between machines; compare cases with each
+other, and measure on your own hardware before setting latency budgets.
 
 ## Reproduce
 

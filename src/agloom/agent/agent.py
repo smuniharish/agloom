@@ -831,7 +831,7 @@ class Agent(Runnable[Any, Any]):
     def _emitter(self, run_id: str) -> Callable[[str, Mapping[str, Any]], None]:
         def emit(name: str, payload: Mapping[str, Any]) -> None:
             details = dict(payload)
-            topology = details.pop("topology", None)
+            topology = details.get("topology")
             self._observers.on_event(
                 AgentEvent(
                     name=name,
