@@ -1,9 +1,9 @@
 # Integrations
 
-Agloom is built on LangChain and LangGraph and uses their standard extension
-points, so the models, tools, middleware, and checkpointers you already use
-work unchanged. This page summarizes what that means in practice and links to
-the pages for each integration.
+Agloom uses LangChain and LangGraph as its underlying runtime and keeps their
+standard extension points, so the models, tools, middleware, and checkpointers
+you already use work unchanged. This page summarizes what that means in
+practice and links to the pages for each integration.
 
 ## LangChain
 

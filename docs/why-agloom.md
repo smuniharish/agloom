@@ -1,14 +1,15 @@
 # Why Agloom
 
-Calling a model is easy. Running agents in production is not: requests vary
+Calling a model is easy. Operating autonomous agents is not: requests vary
 from "hello" to multi-step investigations, tools have real side effects, and a
 run that finishes without errors has not necessarily done what was asked.
-Agloom is a harness for exactly that gap. It sits on top of LangChain and
-LangGraph and adds the decisions those libraries deliberately leave to you.
+Agloom addresses that gap with adaptive execution, orchestration, tool
+governance, and operational controls: the decisions that model and graph
+libraries deliberately leave to the application.
 
 ## The problems Agloom solves
 
-| Problem in production | Without a harness | With Agloom |
+| Problem | Typical approach | With Agloom |
 |---|---|---|
 | Every request pays for orchestration | One planner or multi-agent graph handles every request, including greetings | Each request is analyzed; simple work runs DIRECT, the rest in the lightest suitable topology |
 | One graph does not fit every task | Workflow code accumulates branches for each new kind of request | Eight bounded topologies with explicit semantics, selected per request or pinned by you |
@@ -41,10 +42,11 @@ progress rather than trusting a single successful run.
 ![Inner model/tool loop inside the outer objective loop](assets/diagrams/inner-outer-loop-light.png#only-light)
 ![Inner model/tool loop inside the outer objective loop](assets/diagrams/inner-outer-loop-dark.png#only-dark)
 
-**Standards over adapters.** Agloom agents are LangChain runnables; topologies
-are LangGraph graphs; persistence is a LangGraph checkpointer; ecosystem
-behavior is LangChain `AgentMiddleware`; remote capabilities are MCP. You keep
-using the tools you already know.
+**Standards over adapters.** Agloom uses established components rather than
+inventing its own: agents are LangChain runnables, topologies are LangGraph
+graphs, persistence is a LangGraph checkpointer, extensions are LangChain
+`AgentMiddleware`, and remote capabilities use MCP and A2A. You keep using the
+tools you already know.
 
 **Untrusted text stays data.** Task analysis notes, loop feedback, and previous
 results reach the model as clearly labelled data in the user turn, never as

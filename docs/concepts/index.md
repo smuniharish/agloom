@@ -95,7 +95,7 @@ explicit bounds. Each page below explains one of these concepts.
 
 ## Shared properties
 
-- **Built on LangChain and LangGraph.** Topologies are LangGraph graphs, and
+- **Standard components.** Topologies are LangGraph graphs, and
   every worker, stage, step, and peer is a tool-capable LangChain agent that
   uses the routed tools and your [middleware](../integrations/middleware.md).
 - **Enforced in code.** Policies, limits, and loop budgets are checked by

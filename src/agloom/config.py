@@ -177,7 +177,7 @@ class CheckpointConfig(_Section):
 
 
 class LoopConfig(_Section):
-    """Loop Engineering: the control loop above the harness runtime.
+    """Loop Engineering: the objective-driven control loop around each agent run.
 
     Attributes:
         policy: Loop Engineering bounds; one-shot by default.

@@ -5,8 +5,8 @@
 <h1 align="center">Agloom</h1>
 
 <p align="center">
-  <strong>The agent harness for LangChain and LangGraph.</strong><br>
-  Task-aware execution, policy-governed tools, and objective-driven loops in one <code>create_agent</code> call.
+  <strong>Intelligent execution for autonomous AI agents.</strong><br>
+  Adaptive execution, orchestration, governed tool use, and objective-driven loops in one <code>create_agent</code> call.
 </p>
 
 <p align="center">
@@ -29,15 +29,16 @@
 
 ---
 
-Calling a model is easy; running agents in production is not. Requests range
-from a greeting to a multi-step investigation, tools change real systems, and a
-run that finishes without errors has not necessarily done what was asked.
+Agloom provides adaptive execution, orchestration, tool governance, and
+operational capabilities for complex autonomous agent systems.
 
-Agloom is a Python library that turns a chat model and your tools into a
-production-ready agent. One `create_agent` call returns a LangChain `Runnable`
-that chooses the right execution structure for each request, checks every tool
+Autonomous agents receive requests that range from a greeting to a multi-step
+investigation, call tools that change real systems, and can finish a run
+without errors yet without doing what was asked. Agloom analyzes each request
+and runs it with the lightest execution structure that fits, checks every tool
 call against an explicit policy, and can keep working until the objective is
-met, within budgets you set.
+met, within budgets you set. You configure all of it in one `AgentConfig`
+passed to `create_agent`.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/architecture-dark.png">
@@ -48,12 +49,13 @@ met, within budgets you set.
 
 | Capability | What you get |
 |---|---|
-| **Task-aware execution** | Simple requests run DIRECT as one model call; others run in one of eight bounded topologies (ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), chosen per request or pinned by you. |
-| **Policy-governed tools** | Allow, deny, or require human approval for every tool call, based on its validated arguments. Consequential tools run exactly once per business key and leave audit receipts. |
-| **Loop Engineering** | An outer loop that evaluates the objective, adapts within budgets, detects stagnation, and stops with a typed reason. One-shot by default. |
-| **One capability catalog** | LangChain tools, application services, and MCP tools, resources, and prompts, filtered and ranked per request. |
-| **A2A** | Serve agents over the Agent2Agent protocol with fail-closed authentication, and call remote agents through a policy-governed tool. |
-| **Production runtime** | Checkpointed resume, human-in-the-loop, streaming, cancellation, structured output, OpenTelemetry traces and metrics, Langfuse, and structured logs. |
+| **Adaptive execution** | Simple requests run DIRECT as one model call; others run in one of eight bounded execution topologies (ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), selected per request or pinned by you. |
+| **Orchestration and coordination** | Supervisors, pipelines, planners, swarms, and shared blackboards coordinate specialist workers under explicit limits on depth, fan-out, handoffs, and time. |
+| **Tool governance** | Allow, deny, or require human approval for every tool call, based on its validated arguments. Consequential tools run exactly once per business key and leave audit receipts. |
+| **Objective-driven loops** | Loop Engineering wraps a run in an outer loop that evaluates the objective, adapts within budgets, detects stagnation, and stops with a typed reason. One-shot by default. |
+| **Reliability and long-running work** | Checkpointed pause and resume, human-in-the-loop, conversation memory, context management, cancellation, and structured output. |
+| **Interoperability** | Local tools, application services, and MCP tools, resources, and prompts share one capability catalog; agents serve and call other agents over A2A with fail-closed authentication. |
+| **Observability** | A stable event catalog feeds structured logs, OpenTelemetry traces and metrics, and Langfuse. |
 
 ## Why Agloom
 
@@ -63,9 +65,11 @@ met, within budgets you set.
   between the model and every tool; denied tools are never offered.
 - **Bounded by construction.** Depth, fan-out, handoffs, iterations, tool
   calls, and time all have validated limits.
-- **Standards, not adapters.** Agents are LangChain runnables, persistence is a
-  LangGraph checkpointer, extensions are LangChain middleware, and remote
-  capabilities are MCP or A2A.
+- **Objectives, not just runs.** A run that finishes is not always a finished
+  job; objective-driven loops measure progress and stop for explicit reasons.
+- **Fits your existing stack.** Agloom uses established standards: agents are
+  LangChain runnables, persistence is a LangGraph checkpointer, and remote
+  capabilities connect over MCP and A2A.
 
 Read more in [Why Agloom](https://agloom.readthedocs.io/en/latest/why-agloom/).
 
@@ -84,7 +88,8 @@ pip install "agloom[postgres]"   # PostgreSQL checkpointer and policy store
 pip install "agloom[langfuse]"   # Langfuse tracing
 ```
 
-Install the LangChain integration for your model provider as well, for example
+Agloom runs on LangChain and LangGraph, which are installed with it. Install
+the LangChain integration for your model provider as well, for example
 `pip install langchain-openai`.
 
 ## Quickstart
@@ -198,7 +203,7 @@ Learn more in [Policies and approvals](https://agloom.readthedocs.io/en/latest/c
 | [MCP](https://agloom.readthedocs.io/en/latest/integrations/mcp/) | Remote tools, resources, and prompts in the capability catalog |
 | [A2A](https://agloom.readthedocs.io/en/latest/integrations/a2a/) | Serve Agloom agents and call remote agents |
 | [OpenTelemetry and Langfuse](https://agloom.readthedocs.io/en/latest/integrations/observability/) | Traces and metrics over OTLP, Langfuse traces |
-| [agentbarrier](https://agloom.readthedocs.io/en/latest/concepts/policies/) | Policy decisions, approvals, and exactly-once execution |
+| [agentbarrier](https://agloom.readthedocs.io/en/latest/concepts/policies/) | Policy engine behind tool governance: decisions, approvals, and exactly-once execution |
 | [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/) | Skills, clarifying questions, admission control, tool-output parsing, retrieval-ranked tools, sandboxed commands |
 | [Coding agent skills](https://agloom.readthedocs.io/en/latest/integrations/agent-skills/) | Teach your coding agent to build with Agloom |
 
