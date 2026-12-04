@@ -40,7 +40,7 @@ from .config import Settings
 from .jobs import enqueue_or_reuse
 from .mcp import mcp_servers
 from .models import DecisionRequest, RunRequest, RunView
-from .observability import DECISIONS, RUNS, observability_status, process_telemetry
+from .observability import observability_status, process_telemetry
 from .policy import PUBLISH_TOOL, load_policy
 from .runtime import ApiResources, open_api_resources, open_worker_runtime
 from .streaming import RunEventBroker
@@ -95,8 +95,9 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncIterator[None]:
         token_authenticator.verify_configuration()
         async with AsyncExitStack() as stack:
-            # Serves this process's metrics; an in-process worker shares it.
+            # An in-process worker shares this process's telemetry.
             telemetry = process_telemetry("api")
+            holder["metrics"] = telemetry.metrics
             stack.callback(telemetry.shutdown)
             opened = resources or await stack.enter_async_context(
                 open_api_resources(config)
@@ -217,7 +218,7 @@ def create_app(
                 503, f"unable to schedule evidence run ({type(exc).__name__})"
             ) from exc
         if created:
-            RUNS.labels("queued").inc()
+            holder["metrics"].runs.add(1, {"status": "queued"})
         return {
             "run_id": str(run_id),
             "status": run.status if run else "running",
@@ -288,7 +289,7 @@ def create_app(
 
     async def _cancelled(run_id: UUID) -> dict[str, str]:
         run = await platform().store.get_run(run_id)
-        RUNS.labels("cancelled").inc()
+        holder["metrics"].runs.add(1, {"status": "cancelled"})
         await broker().publish(
             run_id,
             "cancelled",
@@ -334,7 +335,7 @@ def create_app(
         )
         if run is None:
             raise HTTPException(409, "run is not awaiting approval")
-        DECISIONS.labels(request.decision).inc()
+        holder["metrics"].decisions.add(1, {"decision": request.decision})
         await broker().publish(
             run_id,
             "decision",

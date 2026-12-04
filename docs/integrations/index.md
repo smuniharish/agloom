@@ -28,11 +28,11 @@ are LangGraph checkpointers, and tools are LangChain tools.
 | Integration | Role | How it plugs in |
 | --- | --- | --- |
 | [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies, approvals, exactly-once actions | `policy=` ([Policies and approvals](../guide/concepts/policies.md)) |
-| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `mcp=` ([Capabilities and MCP](../guide/concepts/capabilities.md)) |
+| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([Capabilities and MCP](../guide/concepts/capabilities.md)) |
 | [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([Agent-to-agent communication](../guide/concepts/a2a.md)) |
 | LangChain middleware | Behavior around every model and tool call | `middleware=` ([LangChain middleware](middleware.md)) |
-| LangGraph checkpointers | Durable pauses, resume, and memory | `checkpointer=` ([Human-in-the-loop and resume](../guide/how-to/human-in-the-loop.md)) |
-| OpenTelemetry, Prometheus, Langfuse | Traces, metrics, and structured logs | `observers=` ([Observability](../guide/concepts/observability.md)) |
+| LangGraph checkpointers | Durable pauses, resume, and memory | `CheckpointConfig(checkpointer=...)` ([Human-in-the-loop and resume](../guide/how-to/human-in-the-loop.md)) |
+| OpenTelemetry, Prometheus, Langfuse | Traces, metrics, and structured logs | `ObservabilityConfig(observers=...)` ([Observability](../guide/concepts/observability.md)) |
 
 The ecosystem packages are core dependencies. The optional extras add
 backends: `postgres` (PostgreSQL checkpointer and policy store), `sqlite`

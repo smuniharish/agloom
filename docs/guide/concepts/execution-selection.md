@@ -2,30 +2,38 @@
 
 For every request, Agloom decides **how** to execute it: DIRECT (one model
 call) or one of eight [topologies](topologies.md). You control how much of
-that decision is automatic with `pattern=`.
+that decision is automatic with `TopologyConfig(pattern=...)`.
 
 ![Execution selection](../../assets/diagrams/execution-selection-light.png#only-light)
 ![Execution selection](../../assets/diagrams/execution-selection-dark.png#only-dark)
 
 ## Three modes
 
-| `pattern=` | Behavior | Analysis call |
+| `TopologyConfig(pattern=...)` | Behavior | Analysis call |
 |---|---|---|
 | `None` (default) | **Automatic.** DIRECT or any of the eight topologies | One per request |
 | `["planner", "supervisor"]` | **Allow-list.** Exactly one of the listed topologies; never DIRECT | One per request |
 | `"planner"` | **Explicit.** Always this topology | None |
 
 ```python
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
-automatic = create_agent(model=model, tools=tools)
-constrained = create_agent(model=model, tools=tools, pattern=["planner", "supervisor"])
-pinned = create_agent(model=model, tools=tools, pattern="planner")
+automatic = create_agent(AgentConfig(model=model, tools=tools))
+constrained = create_agent(
+    AgentConfig(
+        model=model,
+        tools=tools,
+        topology=TopologyConfig(pattern=["planner", "supervisor"]),
+    )
+)
+pinned = create_agent(
+    AgentConfig(model=model, tools=tools, topology=TopologyConfig(pattern="planner"))
+)
 ```
 
 An allow-list chooses one topology; it never runs several. To run topologies
 in sequence, use [Hybrid](topologies.md#hybrid) with an explicit
-`composition=`.
+`TopologyConfig(composition=...)`.
 
 ## Task analysis
 
@@ -91,14 +99,14 @@ in your list. The decision is reported in the `TopologySelected` event with its
 Supervisor, Swarm, and Blackboard need workers; Pipeline uses stages; Hybrid
 needs a composition. Configured values always win:
 
-- `workers=[WorkerSpec(...)]` and `stages=[PipelineStage(...)]` are used for
-  every request.
+- `TopologyConfig(workers=[WorkerSpec(...)])` and
+  `TopologyConfig(stages=[PipelineStage(...)])` are used for every request.
 - Without configured workers or stages, the analysis may propose them in its
   `blueprint`. Proposals are validated (unique names, bounded lengths) before
   use.
 - Pipeline falls back to three stages (analyze, draft, finalize) when nothing
   is configured or proposed.
-- Hybrid uses `composition=` when given, otherwise the analysis proposal.
+- Hybrid uses the configured `composition` when given, otherwise the analysis proposal.
 
 If the selected topology still cannot run (for example, Supervisor without any
 workers), Agloom raises [`TopologySelectionError`](../../api/errors.md#agloom.TopologySelectionError).
@@ -162,5 +170,9 @@ class ReviewFirst(StrategyEngine):
         return super().decide(analysis, candidates, allow_direct=allow_direct)
 
 
-agent = create_agent(model=model, tools=tools, strategy=ReviewFirst())
+agent = create_agent(
+    AgentConfig(
+        model=model, tools=tools, topology=TopologyConfig(strategy=ReviewFirst())
+    )
+)
 ```

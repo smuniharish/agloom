@@ -26,7 +26,15 @@ from agentbarrier.runtime import (
     SQLiteRuntimeStore,
 )
 
-from agloom import AgentEvent, EventName, PolicyManager, create_agent
+from agloom import (
+    AgentConfig,
+    AgentEvent,
+    EventName,
+    ObservabilityConfig,
+    PolicyManager,
+    TopologyConfig,
+    create_agent,
+)
 
 POLICY_FILE = Path(__file__).with_name("policies") / "procurement.json"
 
@@ -83,18 +91,20 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")
         agent = create_agent(
-            model=real_model(),
-            tools=[lookup_invoice, create_purchase_order],
-            pattern="react",
-            policy=PolicyManager(
-                policy=POLICY_FILE,
-                store=store,
-                consequential={"create_purchase_order": invoice_key},
-                namespace="procurement",
-                organization_id="acme",
-                on_denied="inform_model",
-            ),
-            observers=[events.append],
+            AgentConfig(
+                model=real_model(),
+                tools=[lookup_invoice, create_purchase_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=PolicyManager(
+                    policy=POLICY_FILE,
+                    store=store,
+                    consequential={"create_purchase_order": invoice_key},
+                    namespace="procurement",
+                    organization_id="acme",
+                    on_denied="inform_model",
+                ),
+                observability=ObservabilityConfig(observers=[events.append]),
+            )
         )
 
         answer = agent.invoke("Pay invoice U-77 by creating its purchase order.")

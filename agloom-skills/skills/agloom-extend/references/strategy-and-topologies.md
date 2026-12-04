@@ -6,7 +6,16 @@ After analysis, the strategy chooses DIRECT or one topology from the
 `TaskAnalysis`:
 
 ```python
-from agloom import ExecutionDecision, ExecutionMode, StrategyEngine, TaskAnalysis, TopologyName
+from agloom import (
+    AgentConfig,
+    ExecutionDecision,
+    ExecutionMode,
+    StrategyEngine,
+    TaskAnalysis,
+    TopologyConfig,
+    TopologyName,
+    create_agent,
+)
 
 
 class PreferPlanner:
@@ -14,17 +23,25 @@ class PreferPlanner:
         self._default = StrategyEngine()
 
     def decide(self, analysis: TaskAnalysis, candidates=None, *, allow_direct=True):
-        if analysis.requires_ordering and (candidates is None or TopologyName.PLANNER in candidates):
-            return ExecutionDecision(mode=ExecutionMode.TOPOLOGY,
-                                     topology=TopologyName.PLANNER,
-                                     reason="ordered work")
+        if analysis.requires_ordering and (
+            candidates is None or TopologyName.PLANNER in candidates
+        ):
+            return ExecutionDecision(
+                mode=ExecutionMode.TOPOLOGY,
+                topology=TopologyName.PLANNER,
+                reason="ordered work",
+            )
         return self._default.decide(analysis, candidates, allow_direct=allow_direct)
 
 
-agent = create_agent(model=model, tools=tools, strategy=PreferPlanner())
+agent = create_agent(
+    AgentConfig(
+        model=model, tools=tools, topology=TopologyConfig(strategy=PreferPlanner())
+    )
+)
 ```
 
-- `candidates` is the allow-list from `pattern=[...]`, or `None` for every
+- `candidates` is the allow-list from `TopologyConfig(pattern=[...])`, or `None` for every
   topology. Return only a listed topology.
 - Return DIRECT only when `allow_direct` is true.
 - `ExecutionDecision` requires `topology` exactly when `mode` is
@@ -35,7 +52,7 @@ agent = create_agent(model=model, tools=tools, strategy=PreferPlanner())
   `requires_handoffs`, `requires_shared_workspace`, `requires_ordering`,
   `requires_validation`, `requires_composition`, `missing_capabilities`,
   `rationale`, `blueprint`.
-- An explicit single `pattern=` skips analysis and the strategy.
+- An explicit single `TopologyConfig(pattern=...)` skips analysis and the strategy.
 
 ## Topology builders
 
@@ -55,8 +72,15 @@ class TerseReAct:
         return TopologyArtifact(name=TopologyName.REACT, graph=graph)
 
 
-agent = create_agent(model=model, tools=tools,
-                     compiler=ArchitectureCompiler(topologies={TopologyName.REACT: TerseReAct()}))
+agent = create_agent(
+    AgentConfig(
+        model=model,
+        tools=tools,
+        topology=TopologyConfig(
+            compiler=ArchitectureCompiler(topologies={TopologyName.REACT: TerseReAct()})
+        ),
+    )
+)
 ```
 
 - The set of topology names is fixed; you replace builders, you do not add

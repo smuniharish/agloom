@@ -10,26 +10,38 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import ExecutionLimits, WorkerSpec, create_agent
+from agloom import (
+    AgentConfig,
+    ExecutionLimits,
+    TopologyConfig,
+    WorkerSpec,
+    create_agent,
+)
 
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="swarm",
-        workers=[
-            WorkerSpec(
-                name="converter",
-                description="Converts temperatures and shows the formula used.",
-                instructions="After converting, hand off to the reviewer.",
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(
+                pattern="swarm",
+                workers=[
+                    WorkerSpec(
+                        name="converter",
+                        description="Converts temperatures and shows the formula used.",
+                        instructions="After converting, hand off to the reviewer.",
+                    ),
+                    WorkerSpec(
+                        name="reviewer",
+                        description=("Checks conversions and writes the final answer."),
+                        instructions=(
+                            "Verify the arithmetic, then STOP with the answer."
+                        ),
+                    ),
+                ],
             ),
-            WorkerSpec(
-                name="reviewer",
-                description="Checks conversions and writes the final answer.",
-                instructions="Verify the arithmetic, then STOP with the answer.",
-            ),
-        ],
-        limits=ExecutionLimits(max_handoffs=4),
+            limits=ExecutionLimits(max_handoffs=4),
+        )
     )
 
     answer = agent.invoke(

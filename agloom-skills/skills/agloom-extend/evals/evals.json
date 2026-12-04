@@ -21,7 +21,7 @@
     {
       "id": 2,
       "prompt": "Our Agloom loop generates a migration script. Write a loop evaluator that completes only when the script parses with sqlglot and contains no DROP TABLE, and gives the agent feedback otherwise. Prove it works.",
-      "expected_output": "A deterministic evaluator with evaluate (and aevaluate) that enriches the observation with objective_progress or validation_passed and feedback, delegates to DefaultLoopEvaluator, is passed as loop_evaluator=, and is tested with assets/test_loop_evaluator.py patterns and scripts/check_extension.py.",
+      "expected_output": "A deterministic evaluator with evaluate (and aevaluate) that enriches the observation with objective_progress or validation_passed and feedback, delegates to DefaultLoopEvaluator, is passed as LoopConfig(evaluator=...), and is tested with assets/test_loop_evaluator.py patterns and scripts/check_extension.py.",
       "files": [],
       "assertions": [
         "evaluate has the signature (state, observation, policy) and returns a LoopEvaluation",

@@ -29,8 +29,7 @@ def test_defaults_are_safe_for_local_development() -> None:
     assert configured.target_site_url == "http://target-site"
     assert configured.mcp_launcher == "npx"
     assert configured.browser_sandbox is True
-    assert configured.metrics_enabled is False
-    assert configured.metrics_port == 9468
+    assert configured.observability_enabled is False
     assert configured.workspace.name == "workspace"
 
 
@@ -41,7 +40,6 @@ def test_defaults_are_safe_for_local_development() -> None:
         ({"MCP_SERVER_LAUNCHER": "docker"}, "MCP_SERVER_LAUNCHER"),
         ({"TARGET_SITE_URL": "file:///etc/passwd"}, "TARGET_SITE_URL"),
         ({"METRICS_ENABLED": "maybe"}, "METRICS_ENABLED must be a boolean"),
-        ({"METRICS_PORT": "http"}, "METRICS_PORT must be a number"),
         ({"INVESTIGATION_TIMEOUT_SECONDS": "-1"}, "must be positive"),
     ],
 )

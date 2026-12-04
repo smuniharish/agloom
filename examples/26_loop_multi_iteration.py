@@ -13,12 +13,16 @@ Run:
 from _support import real_model, verified_text
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     EventName,
     LoopAction,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
     ModelLoopEvaluator,
+    ObservabilityConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -44,18 +48,22 @@ def rollout_status() -> str:
 def main() -> None:
     model = real_model()
     agent = create_agent(
-        model=model,
-        tools=[rollout_status],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=5),
-        loop_evaluator=ModelLoopEvaluator(
-            model,
-            criteria=(
-                "Complete only when the report says release v2.4 is live in all "
-                "three regions."
+        AgentConfig(
+            model=model,
+            tools=[rollout_status],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=5),
+                evaluator=ModelLoopEvaluator(
+                    model,
+                    criteria=(
+                        "Complete only when the report says release v2.4 is live "
+                        "in all three regions."
+                    ),
+                ),
             ),
-        ),
-        observers=[rollout_clock],
+            observability=ObservabilityConfig(observers=[rollout_clock]),
+        )
     )
 
     result = agent.invoke_loop(

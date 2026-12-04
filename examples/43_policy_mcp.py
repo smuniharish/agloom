@@ -28,9 +28,13 @@ from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerReque
 
 from agloom import (
     APPROVAL_INTERRUPT,
+    AgentConfig,
+    CapabilityConfig,
+    CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
     PolicyViolationError,
+    TopologyConfig,
     create_agent,
 )
 
@@ -63,19 +67,21 @@ async def main() -> None:
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
             store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")
             agent = create_agent(
-                model=real_model(),
-                mcp=runtime,
-                pattern="react",
-                policy=PolicyManager(
-                    policy=OPS_POLICY,
-                    store=store,
-                    consequential={"ops__restart_service": "change_id"},
-                    namespace="operations",
-                ),
-                checkpointer=InMemorySaver(),
-                checkpoint_authorizer=lambda thread_id: thread_id.startswith(
-                    "incident-"
-                ),
+                AgentConfig(
+                    model=real_model(),
+                    topology=TopologyConfig(pattern="react"),
+                    capabilities=CapabilityConfig(mcp=runtime),
+                    policy=PolicyManager(
+                        policy=OPS_POLICY,
+                        store=store,
+                        consequential={"ops__restart_service": "change_id"},
+                        namespace="operations",
+                    ),
+                    checkpoint=CheckpointConfig(
+                        checkpointer=InMemorySaver(),
+                        authorizer=lambda thread_id: thread_id.startswith("incident-"),
+                    ),
+                )
             )
 
             runbook = await agent.aexecute_capability(

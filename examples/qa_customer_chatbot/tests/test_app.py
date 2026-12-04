@@ -392,8 +392,17 @@ def test_drafter_wiring_and_scoped_tools(
             captured["structured"] = (schema, options)
             return object()
 
-    def fake_create_agent(**kwargs: Any) -> StubAgent:
-        captured.update(kwargs)
+    def fake_create_agent(config: Any) -> StubAgent:
+        captured.update(
+            model=config.model,
+            tools=config.tools,
+            system_prompt=config.system_prompt,
+            middleware=config.middleware,
+            pattern=config.topology.pattern,
+            limits=config.limits,
+            policy=config.policy,
+            observers=config.observability.observers,
+        )
         return StubAgent()
 
     monkeypatch.setenv("EXPLABS_API_KEY", "test-only")
@@ -411,7 +420,7 @@ def test_drafter_wiring_and_scoped_tools(
         str(captured["model"].openai_api_base).rstrip("/")
         == "https://example.invalid/v1"
     )
-    assert captured["pattern"] == "react"
+    assert captured["pattern"] == ("react",)
     assert captured["system_prompt"] == service.SYSTEM_PROMPT
     assert captured["limits"].max_depth == 0
     assert captured["policy"] is policy

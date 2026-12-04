@@ -2,8 +2,11 @@
 
 Every agent emits normalized events (`AgentEvent`, see `EventName`) to its
 observers. `LoggingObserver` writes structured logs with structlog,
-`PrometheusObserver` exports execution, policy, and loop metrics, and any
-plain callable receives events too. `LangfuseObserver` also traces model and
+`Telemetry` owns OpenTelemetry SDK providers (never installed globally)
+whose observer records execution, policy, loop, and worker metrics and spans,
+exported over OTLP when `OTEL_EXPORTER_OTLP_ENDPOINT` is set (Prometheus scrapes
+them through the OpenTelemetry Collector), and any plain callable receives
+events too. `LangfuseObserver` also traces model and
 tool calls; it is attached here when `LANGFUSE_BASE_URL`,
 `LANGFUSE_PUBLIC_KEY`, and `LANGFUSE_SECRET_KEY` point at a reachable Langfuse
 (see examples/observability for a local stack).
@@ -13,19 +16,22 @@ Run:
 """
 
 import os
-import urllib.request
 from collections.abc import Callable
 
-from _support import real_model, verified_text
-from prometheus_client import CollectorRegistry
+from _support import metric_points, real_model, verified_text
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     EventName,
     LangfuseObserver,
     LoggingObserver,
+    ObservabilityConfig,
     Observer,
-    PrometheusObserver,
+    Telemetry,
+    TelemetryConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -56,37 +62,47 @@ def stock_level(sku: str) -> int:
 
 
 def main() -> None:
-    prometheus = PrometheusObserver(registry=CollectorRegistry())
-    prometheus.start_http_server(0)
+    reader = InMemoryMetricReader()
+    telemetry = Telemetry(
+        TelemetryConfig(
+            service_name="agloom-example",
+            otlp_endpoint=os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"),
+            otlp_insecure=True,
+            metric_readers=(reader,),
+        )
+    )
     events: list[AgentEvent] = []
     observers: list[Observer | Callable[[AgentEvent], object]] = [
         LoggingObserver(),
-        prometheus,
+        telemetry.observer(),
         events.append,
     ]
     if (tracing := langfuse()) is not None:
         observers.append(tracing)
 
     agent = create_agent(
-        model=real_model(), tools=[stock_level], pattern="react", observers=observers
+        AgentConfig(
+            model=real_model(),
+            tools=[stock_level],
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(observers=observers),
+        )
     )
     answer = agent.invoke("How many units of SKU-778 are in stock?")
     print(verified_text(answer, "42"))
 
-    url = f"http://127.0.0.1:{prometheus.server_port}/metrics"
-    with urllib.request.urlopen(url, timeout=10) as response:
-        metrics = response.read().decode()
     agent.close()
+    executions = metric_points(reader, "agloom.executions")
+    telemetry.shutdown()
 
     names = [event.name for event in events]
     assert names[0] == EventName.AGENT_CREATED, names
     assert names[-1] == EventName.EXECUTION_COMPLETED, names
-    assert 'agloom_executions_total{status="completed"' in metrics
+    assert {"agloom.execution.status": "completed", "agloom.topology": "react"} in (
+        executions
+    ), executions
     print("Events:", ", ".join(names))
-    print(
-        "Metrics:",
-        [line for line in metrics.splitlines() if "executions_total{" in line],
-    )
+    print("Executions:", executions)
     print(f"Langfuse: {'traced' if tracing else 'off'}")
 
 

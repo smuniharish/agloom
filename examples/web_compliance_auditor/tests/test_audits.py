@@ -33,6 +33,7 @@ def test_health_reports_runtime_state(make_harness: HarnessFactory) -> None:
     assert body["database"] == {"policies": 3}
     assert body["mcp_servers"] == [PLAYWRIGHT, FILESYSTEM, EVERYTHING]
     assert body["policy_version"] == "web-compliance-2026-10"
+    assert body["observability"] == {"enabled": True, "otlp": False, "langfuse": False}
 
 
 def test_policy_file_changes_reach_the_index(make_harness: HarnessFactory) -> None:
@@ -80,6 +81,8 @@ def test_failing_audit_is_recorded_once_with_verified_mcp_evidence(
     ]
     assert harness.servers.opened == [TARGET]
     assert harness.audits_counted("fail") == 1
+    completed = {"agloom.execution.status": "completed", "agloom.topology": "react"}
+    assert harness.metric("agloom.executions", **completed) == 1
     assert {"ExecutionCompleted", "ActionExecuted"} <= set(harness.events.names)
 
 

@@ -18,11 +18,15 @@ from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.outputs import LLMResult
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     DefaultLoopEvaluator,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
+    ObservabilityConfig,
     Observer,
+    TopologyConfig,
     create_agent,
 )
 
@@ -62,11 +66,15 @@ class PromptAudit(Observer):
 def main() -> None:
     audit = PromptAudit()
     agent = create_agent(
-        model=real_model(),
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=2, max_context_chars=CONTEXT_CHARS),
-        loop_evaluator=DefaultLoopEvaluator(),
-        observers=[audit],
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=2, max_context_chars=CONTEXT_CHARS),
+                evaluator=DefaultLoopEvaluator(),
+            ),
+            observability=ObservabilityConfig(observers=[audit]),
+        )
     )
 
     result = agent.invoke_loop(

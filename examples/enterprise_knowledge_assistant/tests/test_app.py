@@ -16,7 +16,7 @@ from backend.app import (
     tool_policy,
 )
 from backend.knowledge import KnowledgeBase
-from backend.observability import Telemetry
+from backend.observability import AppTelemetry
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 
@@ -201,7 +201,7 @@ def test_shutdown_releases_telemetry_without_an_agent(
 ) -> None:
     observer = RecordingObserver()
     monkeypatch.setattr(
-        "backend.app.start_telemetry", lambda *_, **__: Telemetry((observer,))
+        "backend.app.start_telemetry", lambda *_, **__: AppTelemetry((observer,))
     )
     with TestClient(create_app(kb)) as client:
         assert client.get("/api/health").is_success
@@ -234,8 +234,16 @@ def test_provider_configuration_and_tool_wiring(
 ) -> None:
     captured: dict[str, Any] = {}
 
-    def fake_create_agent(**kwargs: Any) -> RecordingAgent:
-        captured.update(kwargs)
+    def fake_create_agent(config: Any) -> RecordingAgent:
+        captured.update(
+            model=config.model,
+            tools=config.tools,
+            system_prompt=config.system_prompt,
+            pattern=config.topology.pattern,
+            limits=config.limits,
+            policy=config.policy,
+            observers=config.observability.observers,
+        )
         return RecordingAgent()
 
     monkeypatch.setenv("EXPLABS_API_KEY", "test-only-key")
@@ -251,7 +259,7 @@ def test_provider_configuration_and_tool_wiring(
     model = captured["model"]
     assert model.model_name == "test-model"
     assert str(model.openai_api_base).rstrip("/") == "https://example.invalid/v1"
-    assert captured["pattern"] == "react"
+    assert captured["pattern"] == ("react",)
     assert captured["system_prompt"] == SYSTEM_PROMPT
     assert captured["limits"].max_depth == 0
     assert captured["policy"] is policy

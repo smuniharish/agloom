@@ -6,18 +6,30 @@ default `LoopPolicy()` is one iteration with no extra model calls. Raise
 budget runs out.
 
 ```python
-from agloom import LoopPolicy, ModelLoopEvaluator
+from agloom import AgentConfig, LoopConfig, LoopPolicy, ModelLoopEvaluator, create_agent
 
 agent = create_agent(
-    model=model, tools=tools,
-    loop_policy=LoopPolicy(max_iterations=5, allow_retry=True, max_retries=2,
-                           allow_replan=True, max_replans=1),
-    loop_evaluator=ModelLoopEvaluator(model, criteria="Cite a source for every claim."),
+    AgentConfig(
+        model=model,
+        tools=tools,
+        loop=LoopConfig(
+            policy=LoopPolicy(
+                max_iterations=5,
+                allow_retry=True,
+                max_retries=2,
+                allow_replan=True,
+                max_replans=1,
+            ),
+            evaluator=ModelLoopEvaluator(
+                model, criteria="Cite a source for every claim."
+            ),
+        ),
+    )
 )
 result = await agent.ainvoke_loop("Summarize the incident with sources")
-result.result                       # final AIMessage, or None when paused
-result.state.termination_reason     # for example objective_satisfied
-result.state.history                # one entry per iteration
+result.result  # final AIMessage, or None when paused
+result.state.termination_reason  # for example objective_satisfied
+result.state.history  # one entry per iteration
 ```
 
 `invoke` and `ainvoke` run the same loop and return only the answer.

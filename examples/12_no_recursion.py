@@ -11,16 +11,26 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import AgentEvent, EventName, ExecutionLimits, create_agent
+from agloom import (
+    AgentConfig,
+    AgentEvent,
+    EventName,
+    ExecutionLimits,
+    ObservabilityConfig,
+    TopologyConfig,
+    create_agent,
+)
 
 
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(),
-        pattern="planner",
-        limits=ExecutionLimits(max_plan_steps=3, max_workers=2),
-        observers=[events.append],
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="planner"),
+            limits=ExecutionLimits(max_plan_steps=3, max_workers=2),
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
 
     answer = agent.invoke(

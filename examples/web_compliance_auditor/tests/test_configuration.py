@@ -33,8 +33,7 @@ def test_defaults_are_safe_for_local_development() -> None:
 
     assert configured.mcp_launcher == "npx"
     assert configured.browser_sandbox is True
-    assert configured.metrics_enabled is False
-    assert configured.metrics_port == 9467
+    assert configured.observability_enabled is False
     assert configured.policies_file.name == "policies.json"
     assert configured.workspace.name == "workspace"
 
@@ -45,6 +44,7 @@ def test_defaults_are_safe_for_local_development() -> None:
         ({"DATABASE_URL": " "}, "DATABASE_URL is required"),
         ({"MCP_SERVER_LAUNCHER": "docker"}, "MCP_SERVER_LAUNCHER"),
         ({"BROWSER_SANDBOX": "sometimes"}, "BROWSER_SANDBOX must be a boolean"),
+        ({"METRICS_ENABLED": "maybe"}, "METRICS_ENABLED must be a boolean"),
         ({"AUDIT_TIMEOUT_SECONDS": "soon"}, "must be a number"),
         ({"APPROVAL_TTL_SECONDS": "0"}, "must be positive"),
     ],

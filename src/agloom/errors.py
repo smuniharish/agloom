@@ -65,6 +65,10 @@ class CancellationError(HarnessError):
     """An execution was cooperatively cancelled with `Agent.stop()`."""
 
 
+class WorkerTimeoutError(ExecutionError):
+    """A topology worker exceeded `ExecutionLimits.worker_timeout`."""
+
+
 class ExecutionPaused(AgloomError):
     """An invocation paused and is waiting to be resumed.
 

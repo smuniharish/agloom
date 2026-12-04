@@ -27,7 +27,7 @@ from contextsage.integrations.langchain import (
     LangChainTokenCounter,
 )
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 CONVERSATION = [
     ("user", "Hi, I'm Dana. Order ORD-48213 arrived with a cracked screen."),
@@ -77,7 +77,13 @@ def main() -> None:
             )
         )
     )
-    agent = create_agent(model=model, pattern="react", middleware=[summarizer])
+    agent = create_agent(
+        AgentConfig(
+            model=model,
+            middleware=[summarizer],
+            topology=TopologyConfig(pattern="react"),
+        )
+    )
 
     answer = agent.invoke(CONVERSATION)
 

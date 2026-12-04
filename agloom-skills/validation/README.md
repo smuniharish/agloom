@@ -100,8 +100,8 @@ Check that the descriptions send each task to the right skill:
 | Task | Skill | Route | Avoids |
 | --- | --- | --- | --- |
 | "Let the agent choose how to run each task." | `agloom` | Omit `pattern`; automatic selection. | Pinning a topology without a reason. |
-| "Only allow Planner or Supervisor." | `agloom` | `pattern=["planner", "supervisor"]`, an allow-list. | Treating the list as a composition. |
-| "Run ReAct, then Reflection." | `agloom` | `pattern="hybrid"` with `composition`. | Chaining two agents by hand. |
+| "Only allow Planner or Supervisor." | `agloom` | `TopologyConfig(pattern=["planner", "supervisor"])`, an allow-list. | Treating the list as a composition. |
+| "Run ReAct, then Reflection." | `agloom` | `TopologyConfig(pattern="hybrid", composition=[...])`. | Chaining two agents by hand. |
 | "Require approval for refunds over 100." | `agloom` | A `REQUIRE_APPROVAL` rule, a consequential tool, a checkpointer. | Approval prompts inside the tool. |
 | "Iterate until the report is complete." | `agloom` | `LoopPolicy(max_iterations=...)` with an evaluator. | Unbounded `while` loops around `invoke`. |
 | "Add MCP tools from our server." | `agloom` | `RegisterServerRequest` with `RefreshPolicy(on_register=True)` and async APIs. | `register_mcp` from router 2.x. |

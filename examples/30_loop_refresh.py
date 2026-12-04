@@ -27,11 +27,14 @@ from refresh_engine import (
 )
 
 from agloom import (
+    AgentConfig,
     DefaultLoopObserver,
     LoopAction,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
+    TopologyConfig,
     create_agent,
 )
 
@@ -90,14 +93,18 @@ async def main() -> None:
         CATALOG["pro"] = "$59 per month"
 
         agent = create_agent(
-            model=real_model(),
-            tools=[plan_price],
-            pattern="react",
-            refresh=engine,
-            loop_policy=LoopPolicy(
-                max_iterations=5, stagnation_threshold=2, allow_refresh=True
-            ),
-            loop_observer=GroundingCheck(),
+            AgentConfig(
+                model=real_model(),
+                tools=[plan_price],
+                topology=TopologyConfig(pattern="react"),
+                loop=LoopConfig(
+                    policy=LoopPolicy(
+                        max_iterations=5, stagnation_threshold=2, allow_refresh=True
+                    ),
+                    observer=GroundingCheck(),
+                ),
+                refresh=engine,
+            )
         )
         result = await agent.ainvoke_loop("How much does the pro plan cost?")
 

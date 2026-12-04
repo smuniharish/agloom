@@ -27,6 +27,8 @@ from sufficiency_engine import SufficiencyEngine
 
 import agloom
 from agloom import (
+    AgentConfig,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityFilter,
     CapabilityKind,
@@ -38,6 +40,7 @@ from agloom import (
     SkillsMiddleware,
     SufficiencyMiddleware,
     ToolOutputParsingMiddleware,
+    TopologyConfig,
     behavior_middleware,
     context_middleware,
     create_agent,
@@ -108,10 +111,12 @@ async def test_skills_are_added_to_the_system_prompt(
         scripted = model(lambda call: "ok")
         middleware = SkillsMiddleware(manager, top_k=1)
         agent = create_agent(
-            model=scripted,
-            pattern="react",
-            system_prompt="You are on call.",
-            middleware=[middleware],
+            AgentConfig(
+                model=scripted,
+                system_prompt="You are on call.",
+                middleware=[middleware],
+                topology=TopologyConfig(pattern="react"),
+            )
         )
         await agent.ainvoke("The production database outage needs triage.")
         await agent.ainvoke("zzz qqq")
@@ -208,7 +213,11 @@ async def test_sandbox_tool_runs_commands_in_fresh_instances(
             "run_in_sandbox", {"argv": ["python", "-c", "print(1 + 1)"], "stdin": "x"}
         )
 
-    agent = create_agent(model=model(respond), tools=[run], pattern="react")
+    agent = create_agent(
+        AgentConfig(
+            model=model(respond), tools=[run], topology=TopologyConfig(pattern="react")
+        )
+    )
     assert (await agent.ainvoke("Compute 1 + 1 in Python.")).text == "result: 2"
     request = sandbox.requests[0]
     assert request.argv == ("python", "-c", "print(1 + 1)")
@@ -327,10 +336,14 @@ async def test_retrievalloom_router_selects_agent_tools(
     scripted = model(lambda call: "ok")
     async with RetrievalEngine(EngineSetup()) as engine:
         agent = create_agent(
-            model=scripted,
-            tools=[search_orders, send_email],
-            pattern="react",
-            capability_router=RetrievalLoomCapabilityRouter(engine, max_results=1),
+            AgentConfig(
+                model=scripted,
+                tools=[search_orders, send_email],
+                topology=TopologyConfig(pattern="react"),
+                capabilities=CapabilityConfig(
+                    router=RetrievalLoomCapabilityRouter(engine, max_results=1)
+                ),
+            )
         )
         await agent.ainvoke("Look up the customer orders for id 42.")
     assert scripted.calls[0].tools == ("search_orders",)
@@ -369,9 +382,13 @@ async def test_sufficiency_asks_for_missing_information(
 
     scripted = model(lambda call: "deploying")
     agent = create_agent(
-        model=scripted,
-        pattern="react",
-        middleware=[SufficiencyMiddleware(SufficiencyEngine(model_call=model_call))],
+        AgentConfig(
+            model=scripted,
+            middleware=[
+                SufficiencyMiddleware(SufficiencyEngine(model_call=model_call))
+            ],
+            topology=TopologyConfig(pattern="react"),
+        )
     )
     question = await agent.ainvoke("Deploy the billing service.")
     assert "Which platform should the service run on?" in question.text
@@ -424,10 +441,14 @@ async def test_resource_admission_governs_calls(
     small = WorkloadRequirements(memory="1MiB")
     async with ResourceManager() as manager:
         agent = create_agent(
-            model=model(_lookup_then_answer),
-            tools=[lookup],
-            pattern="react",
-            middleware=[ResourceAdmissionMiddleware(manager, model=small, tools=small)],
+            AgentConfig(
+                model=model(_lookup_then_answer),
+                tools=[lookup],
+                middleware=[
+                    ResourceAdmissionMiddleware(manager, model=small, tools=small)
+                ],
+                topology=TopologyConfig(pattern="react"),
+            )
         )
         assert (await agent.ainvoke("Look up a.")).text == "answer: a=1"
         with pytest.raises(ConfigurationError, match="asynchronous"):
@@ -440,22 +461,28 @@ async def test_resource_admission_rejections(
     huge = WorkloadRequirements(memory="1PiB")
     async with ResourceManager() as manager:
         tools_only = create_agent(
-            model=model(_lookup_then_answer),
-            tools=[lookup],
-            pattern="react",
-            middleware=[ResourceAdmissionMiddleware(manager, tools=huge, wait=False)],
+            AgentConfig(
+                model=model(_lookup_then_answer),
+                tools=[lookup],
+                middleware=[
+                    ResourceAdmissionMiddleware(manager, tools=huge, wait=False)
+                ],
+                topology=TopologyConfig(pattern="react"),
+            )
         )
         answer = await tools_only.ainvoke("Look up a.")
         assert "was not run: not enough capacity" in answer.text
         model_only = create_agent(
-            model=model(_lookup_then_answer),
-            tools=[lookup],
-            pattern="react",
-            middleware=[
-                ResourceAdmissionMiddleware(
-                    manager, model=huge, wait=True, wait_timeout=0.05
-                )
-            ],
+            AgentConfig(
+                model=model(_lookup_then_answer),
+                tools=[lookup],
+                middleware=[
+                    ResourceAdmissionMiddleware(
+                        manager, model=huge, wait=True, wait_timeout=0.05
+                    )
+                ],
+                topology=TopologyConfig(pattern="react"),
+            )
         )
         with pytest.raises(ExecutionError, match="not admitted"):
             await model_only.ainvoke("Look up a.")
@@ -496,10 +523,14 @@ async def test_tool_output_is_parsed(
 
     scripted = model(respond)
     agent = create_agent(
-        model=scripted,
-        tools=[read_log],
-        pattern="react",
-        middleware=[ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})],
+        AgentConfig(
+            model=scripted,
+            tools=[read_log],
+            middleware=[
+                ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})
+            ],
+            topology=TopologyConfig(pattern="react"),
+        )
     )
     await agent.ainvoke("Why did checkout fail?")
     message = scripted.calls[-1].last
@@ -586,7 +617,13 @@ def test_context_middleware_summarizes_long_conversations(
         analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
     )
     assert isinstance(middleware, IntelligentSummarizationMiddleware)
-    agent = create_agent(model=scripted, pattern="react", middleware=[middleware])
+    agent = create_agent(
+        AgentConfig(
+            model=scripted,
+            middleware=[middleware],
+            topology=TopologyConfig(pattern="react"),
+        )
+    )
     agent.invoke(conversation)
     assert len(scripted.calls[-1].messages) < len(conversation)
 
@@ -620,7 +657,12 @@ def test_behavior_middleware_feeds_the_loop(
     )
     assert isinstance(middleware, BehaviorWeaveMiddleware)
     agent = create_agent(
-        model=model(respond), tools=[lookup], pattern="react", middleware=[middleware]
+        AgentConfig(
+            model=model(respond),
+            tools=[lookup],
+            middleware=[middleware],
+            topology=TopologyConfig(pattern="react"),
+        )
     )
     result = agent.invoke_loop("Look up a")
     assert (

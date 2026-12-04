@@ -20,23 +20,23 @@ rather than configure it. It covers:
 
 The agent loads the skill when a task writes, tests, or debugs one of
 Agloom's extension points. Building an application with `create_agent`,
-writing policy rules, or configuring the bundled Prometheus and Langfuse
+writing policy rules, or configuring the bundled OpenTelemetry and Langfuse
 observers belongs to the [agloom](agloom.md) skill instead.
 
 ## Extension points
 
 Each extension is a small abstract base class or protocol, passed to
-`create_agent`. None of them needs a live model to test.
+`create_agent` through `AgentConfig`. None of them needs a live model to test.
 
 | Extension | Contract | Pass it as |
 | --- | --- | --- |
-| Telemetry sink | [`Observer`](../api/observability.md#agloom.Observer) (`on_event`, optional `callback_handlers`, `flush`, `shutdown`) | `observers=[...]` |
-| Objective check | [`LoopEvaluator`](../api/loop.md#agloom.LoopEvaluator) (`evaluate`), optionally [`AsyncLoopEvaluator`](../api/loop.md#agloom.AsyncLoopEvaluator) (`aevaluate`) | `loop_evaluator=` |
-| Signal extraction | [`LoopObserver`](../api/loop.md#agloom.LoopObserver) (`observe`) | `loop_observer=` |
-| Next action | [`LoopController`](../api/loop.md#agloom.LoopController) (`decide`) | `loop_controller=` |
-| Tool visibility | [`CapabilityFilter`](../api/capabilities.md#agloom.CapabilityFilter) (`allows`) inside `DefaultCapabilityRouter`, or a whole [`CapabilityRouter`](../api/capabilities.md#agloom.CapabilityRouter) | `capability_router=` |
-| Execution choice | [`Strategy`](../api/models.md#agloom.Strategy) (`decide`) | `strategy=` |
-| Topology graph | [`Topology`](../api/models.md#agloom.Topology) (`name`, `build`) inside `ArchitectureCompiler(topologies=...)` | `compiler=` |
+| Telemetry sink | [`Observer`](../api/observability.md#agloom.Observer) (`on_event`, optional `callback_handlers`, `flush`, `shutdown`) | `ObservabilityConfig(observers=[...])` |
+| Objective check | [`LoopEvaluator`](../api/loop.md#agloom.LoopEvaluator) (`evaluate`), optionally [`AsyncLoopEvaluator`](../api/loop.md#agloom.AsyncLoopEvaluator) (`aevaluate`) | `LoopConfig(evaluator=...)` |
+| Signal extraction | [`LoopObserver`](../api/loop.md#agloom.LoopObserver) (`observe`) | `LoopConfig(observer=...)` |
+| Next action | [`LoopController`](../api/loop.md#agloom.LoopController) (`decide`) | `LoopConfig(controller=...)` |
+| Tool visibility | [`CapabilityFilter`](../api/capabilities.md#agloom.CapabilityFilter) (`allows`) inside `DefaultCapabilityRouter`, or a whole [`CapabilityRouter`](../api/capabilities.md#agloom.CapabilityRouter) | `CapabilityConfig(router=...)` |
+| Execution choice | [`Strategy`](../api/models.md#agloom.Strategy) (`decide`) | `TopologyConfig(strategy=...)` |
+| Topology graph | [`Topology`](../api/models.md#agloom.Topology) (`name`, `build`) inside `ArchitectureCompiler(topologies=...)` | `TopologyConfig(compiler=...)` |
 
 The skill steers the agent to the narrowest extension: a filter over a
 router, an evaluator over a controller.
@@ -46,14 +46,15 @@ router, an evaluator over a controller.
 - **An observer.** Copy the observer template, replace its sink with the real
   exporter, keep `on_event` fast (it runs inline with the agent), buffer and
   send in `flush`, and release resources in `shutdown`. Run the template's
-  tests and the extension check, then call `agent.flush()` and
-  `agent.shutdown()` from the application's shutdown hook.
+  tests and the extension check, then call `agent.close()`, which flushes
+  and shuts the observers down, from the application's shutdown hook.
 - **A loop component.** Copy the loop evaluator template, replace its
   required-facts check with the domain check (a validator, a schema, a test
   run), and let `DefaultLoopEvaluator` apply the rules. Run its tests and the
   extension check, which also drives a real loop to termination.
 - **Routing, strategy, or topology.** Subclass `CapabilityFilter` for tool
-  visibility, and pass it in a `DefaultCapabilityRouter`. For a strategy or a
+  visibility, and pass it in a `DefaultCapabilityRouter` as
+  `CapabilityConfig(router=...)`. For a strategy or a
   replacement topology builder, read the strategy reference first and test
   with the scripted chat model.
 
@@ -101,7 +102,8 @@ is unsupported.
 - **Test it.** Agloom logs and skips an observer that raises, so a broken
   observer fails silently.
 - **Keep payloads clean.** Event payloads never contain prompts, tool
-  arguments, or credentials; don't add them through `event_metadata=` either.
+  arguments, or credentials; don't add them through
+  `LangfuseObserver(event_metadata=...)` either.
 - **Keep evaluators deterministic.** A resumed loop re-evaluates recorded
   observations.
 - **A filter is not a security boundary.** A `CapabilityFilter` controls

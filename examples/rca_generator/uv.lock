@@ -45,7 +45,7 @@ wheels = [
 
 [[package]]
 name = "agloom"
-version = "1.0.1"
+version = "3.0.0"
 source = { editable = "../../" }
 dependencies = [
     { name = "a2a-sdk", extra = ["http-server"] },
@@ -61,10 +61,10 @@ dependencies = [
     { name = "langchain-core" },
     { name = "langgraph" },
     { name = "mcp-capability-router", extra = ["langchain"] },
-    { name = "numpy" },
     { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc" },
+    { name = "opentelemetry-sdk" },
     { name = "parsefabric" },
-    { name = "prometheus-client" },
     { name = "pydantic" },
     { name = "refresh-engine" },
     { name = "resourcera" },
@@ -100,12 +100,10 @@ requires-dist = [
     { name = "langgraph-checkpoint-postgres", marker = "extra == 'postgres'", specifier = ">=3.2.1,<4" },
     { name = "langgraph-checkpoint-sqlite", marker = "extra == 'sqlite'", specifier = ">=3.1.1,<4" },
     { name = "mcp-capability-router", extras = ["langchain"], specifier = ">=3.0.0,<4" },
-    { name = "numpy", specifier = ">=2.5.5,<3" },
     { name = "opentelemetry-api", specifier = ">=1.45.3,<2" },
-    { name = "opentelemetry-exporter-otlp-proto-grpc", marker = "extra == 'opentelemetry'", specifier = ">=1.45.3,<2" },
-    { name = "opentelemetry-sdk", marker = "extra == 'opentelemetry'", specifier = ">=1.45.3,<2" },
+    { name = "opentelemetry-exporter-otlp-proto-grpc", specifier = ">=1.45.3,<2" },
+    { name = "opentelemetry-sdk", specifier = ">=1.45.3,<2" },
     { name = "parsefabric", specifier = ">=2.0.0,<3" },
-    { name = "prometheus-client", specifier = ">=0.26.0,<1" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "refresh-engine", specifier = ">=2.0.0,<3" },
     { name = "resourcera", specifier = ">=0.5.0,<0.6" },
@@ -114,7 +112,7 @@ requires-dist = [
     { name = "sufficiency-engine", specifier = ">=2.0.0,<3" },
     { name = "xstructured", specifier = ">=1.0.1,<2" },
 ]
-provides-extras = ["langfuse", "opentelemetry", "postgres", "sqlite"]
+provides-extras = ["langfuse", "postgres", "sqlite"]
 
 [package.metadata.requires-dev]
 dev = [
@@ -152,7 +150,6 @@ dependencies = [
     { name = "fastapi" },
     { name = "langchain-core" },
     { name = "langchain-openai" },
-    { name = "prometheus-client" },
     { name = "pydantic" },
     { name = "uvicorn" },
     { name = "xstructured" },
@@ -172,7 +169,6 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0,<1" },
     { name = "langchain-core", specifier = ">=1.9.0,<2" },
     { name = "langchain-openai", specifier = ">=1.8.6,<2" },
-    { name = "prometheus-client", specifier = ">=0.26.0,<1" },
     { name = "pydantic", specifier = ">=2.14.4,<3" },
     { name = "uvicorn", specifier = ">=0.55.0,<1" },
     { name = "xstructured", specifier = ">=1.0.1,<2" },
@@ -2147,6 +2143,25 @@ wheels = [
 ]
 
 [[package]]
+name = "opentelemetry-exporter-otlp-proto-grpc"
+version = "1.45.3"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "googleapis-common-protos" },
+    { name = "grpcio" },
+    { name = "opentelemetry-api" },
+    { name = "opentelemetry-exporter-otlp-common" },
+    { name = "opentelemetry-exporter-otlp-proto-common" },
+    { name = "opentelemetry-proto" },
+    { name = "opentelemetry-sdk" },
+    { name = "typing-extensions" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/a2/37/7d6172c957e8e8f3ccc9e1fbb53c1fa00be94a69a92f7f78b69a0b6858dd/opentelemetry_exporter_otlp_proto_grpc-1.45.3.tar.gz", hash = "sha256:4f81254adc85c63a2119477483c49b1fdaaaa01f42391d6850273bae6424d69f", size = 25995, upload-time = "2026-12-01T09:38:34.54Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/16/5d/14a2cc96396c03f9ac65552a79988de51551854a273d520e5a364b5aa865/opentelemetry_exporter_otlp_proto_grpc-1.45.3-py3-none-any.whl", hash = "sha256:636cc0eea9e89e747e555e47a36f5f32e0ed15d331b7e16df4f4e53a197ad378", size = 19491, upload-time = "2026-12-01T09:38:15.188Z" },
+]
+
+[[package]]
 name = "opentelemetry-exporter-otlp-proto-http"
 version = "1.45.3"
 source = { registry = "https://pypi.org/simple" }
@@ -2362,15 +2377,6 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/7f/d9/586fb0510fdfbd95a86f9d5c5046463aca41a55f6573d1a5a082a62e0acb/portalocker-4.4.2.tar.gz", hash = "sha256:7ac85bb2aa3c7873bf2ac72586fc6154afa4671ac786994a16617a6b7ccb3e5e", size = 310698, upload-time = "2026-10-28T00:24:58.214Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/e8/43/bca094221a0f9f592fe1e982d090a92075aa302ecaa92c94cc6268a39b2c/portalocker-4.4.2-py3-none-any.whl", hash = "sha256:e661b91af34fc1806740f8e0e42990fe55cd85cbae55675ac48a400a9656a51b", size = 129702, upload-time = "2026-10-28T00:24:56.625Z" },
-]
-
-[[package]]
-name = "prometheus-client"
-version = "0.26.0"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/52/73/f1334c29c2af4cd9dba6c7817e61b611bd0215e2eb5565c6064a4de18802/prometheus_client-0.26.0.tar.gz", hash = "sha256:04a91bcf94e2cf74a44a1a874d651a2e853ed354b6e822f3b7487751465d5c2b", size = 92910, upload-time = "2026-07-24T19:36:41.893Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/eb/a3/b69efbf4143b5b9859b977770bbbabcc2796b702fa69dc40271e45cd5a56/prometheus_client-0.26.0-py3-none-any.whl", hash = "sha256:fa93d06737aa02bacd05794768508bb97d2fbee28cb3bca04eaae92f0ca953d6", size = 64494, upload-time = "2026-07-24T19:36:40.854Z" },
 ]
 
 [[package]]

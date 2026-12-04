@@ -26,7 +26,7 @@ procrastinate worker(s) ── create_agent(ChatOpenAI(EXPLABS_*), pattern="reac
    ├── PolicyManager(PostgresRuntimeStore): allow/deny every tool; publication needs approval
    ├── MCPRuntime: Filesystem MCP (workspace/) · Everything MCP · isolated Playwright browser
    ├── RefreshEngine: revision-aware re-indexing of data/sources.json into pgvector
-   ├── ContextSage summarization middleware · Prometheus/Langfuse observers
+   ├── ContextSage summarization middleware · OpenTelemetry (OTLP)/Langfuse observers
    └── Ollama all-minilm embeddings ── pgvector semantic retrieval
 ```
 
@@ -168,8 +168,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open <http://localhost:5180>. The API is on `8007`, Prometheus metrics on
-`9470` (API and worker), PostgreSQL 18 (`pgvector/pgvector:pg18`) on `55437`.
+Open <http://localhost:5180>. The API is on `8007` and PostgreSQL 18
+(`pgvector/pgvector:pg18`) on `55437`.
 The `migrate` service runs `python -m backend.setup_database` before the API
 and worker start. Scale workers with `docker compose up --scale worker=3`.
 `/api/health` reports process liveness; `/api/ready` returns HTTP 503 while
@@ -227,19 +227,32 @@ also stops the server processes.
 | `JOB_MAX_ATTEMPTS`, `JOB_RETRY_BACKOFF_SECONDS`, `STALLED_JOB_SECONDS` | retries and stalled-job recovery |
 | `AGENTBARRIER_SCHEMA` | PostgreSQL schema of the agentbarrier store (default `agentbarrier`) |
 | `BROWSER_BRIDGE_HOST`, `BROWSER_BRIDGE_PORT`, `BROWSER_BRIDGE_TOKEN` | isolated browser; registered only when the token is set |
-| `OBSERVABILITY_ENABLED`, `METRICS_HOST`, `METRICS_PORT` | Prometheus metrics and structured event logs |
+| `OBSERVABILITY_ENABLED`, `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_SERVICE_NAME` | OpenTelemetry (OTLP) spans and metrics and structured event logs |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | optional Langfuse tracing (through the `agloom[langfuse]` extra) |
 | `OIDC_ISSUER`, `OIDC_AUDIENCE`, `OIDC_JWKS_URI`, `OIDC_ALGORITHMS` | token validation |
 
 ### Observability
 
-With `OBSERVABILITY_ENABLED=true`, each process serves Prometheus metrics under
-the `agloom_continuous_evidence_lab_` prefix (executions, durations, events,
-loop iterations, decisions, terminations, and policy actions by tool and
-outcome) next to the application's `continuous_evidence_runs_total`,
-`continuous_evidence_decisions_total`, and `continuous_evidence_quality`. The
-shared observability stack scrapes `continuous-evidence-lab-api:9470` and
-`continuous-evidence-lab-worker:9470` as job `continuous-evidence-lab`.
+With `OBSERVABILITY_ENABLED=true`, each process turns on structured event logs
+and OpenTelemetry spans and metrics through `agloom.Telemetry`, exported over
+OTLP gRPC to `OTEL_EXPORTER_OTLP_ENDPOINT` (set
+`OTEL_EXPORTER_OTLP_INSECURE=true` for a plaintext Collector); without an
+endpoint nothing is exported. The service name is `continuous-evidence-lab`
+(override with `OTEL_SERVICE_NAME`), and `service.instance.id` is
+`<hostname>/api` or `<hostname>/worker`, so API and worker series stay
+distinct. Compose points both at `http://otel-collector:4317` on the shared
+observability network.
+
+Besides Agloom's execution (`agloom.executions`, `agloom.execution.duration`),
+policy (`agloom.policy.actions`), and loop (`agloom.loop.iterations`,
+`agloom.loop.decisions`, `agloom.loop.terminations`) instruments, the app
+records `continuous_evidence_lab.runs{status}`,
+`continuous_evidence_lab.decisions{decision}`, and the
+`continuous_evidence_lab.quality` gauge. Through the Collector's Prometheus
+exporter they appear as `agloom_executions_total`,
+`continuous_evidence_lab_runs_total`,
+`continuous_evidence_lab_decisions_total`, and
+`continuous_evidence_lab_quality_ratio`.
 Agloom events are also logged with structlog and streamed to the dashboard.
 With Langfuse keys, model, tool, and graph calls are traced with the run as the
 session and the tenant and user as metadata.

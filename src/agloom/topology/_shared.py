@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 import time
 from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
@@ -12,8 +13,8 @@ from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, System
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from langgraph.errors import GraphBubbleUp
 
-from agloom._runtime import current_run
-from agloom.errors import CancellationError, ExecutionError
+from agloom._runtime import PAUSED_WORKERS, current_run, scoped
+from agloom.errors import CancellationError, ExecutionError, WorkerTimeoutError
 from agloom.models import WorkerSpec
 from agloom.observability.events import EventName
 
@@ -35,8 +36,9 @@ def node(
 ) -> RunnableLambda[Any, Any]:
     """Return a graph node that maps state through one runnable, sync or async.
 
-    When `skip` returns an update, the node returns it without calling the runnable.
-    x, the node emits worker lifecycle events around the call.
+    When `skip` returns an update, the node returns it without calling the
+    runnable. When `worker` is given, the node emits worker lifecycle events
+    around the call and enforces `ExecutionLimits.worker_timeout`.
     """
 
     def run(state: State, config: RunnableConfig) -> dict[str, Any]:
@@ -51,8 +53,9 @@ def node(
         ensure_active(config)
         if skip is not None and (update := skip(state)) is not None:
             return update
-        with _worker_lifecycle(worker, topology, name, config):
-            result = await runnable.ainvoke(build(state), config)
+        with _worker_lifecycle(worker, topology, name, config) as timeout:
+            async with asyncio.timeout(timeout):
+                result = await runnable.ainvoke(build(state), config)
         return finish(state, result)
 
     return RunnableLambda(run, afunc=arun, name=name)
@@ -61,27 +64,45 @@ def node(
 @contextmanager
 def _worker_lifecycle(
     worker: str | None, topology: str | None, node_id: str, config: RunnableConfig
-) -> Generator[None]:
-    """Emit start and terminal events for one worker execution.
+) -> Generator[float | None]:
+    """Run one worker execution under its deadline and report its lifecycle.
 
-    A LangGraph pause (`GraphBubbleUp`) is not a terminal outcome: the worker
-    runs again when the thread resumes, so no terminal event is emitted.
+    Every started or resumed execution ends with exactly one of: completed,
+    failed, cancelled, timed out, or paused. A LangGraph pause (`GraphBubbleUp`)
+    is not terminal: the worker reports `WorkerResumed` when its thread is
+    resumed by the same agent instance (after a restart it reports
+    `WorkerStarted`). Yields the seconds left before the deadline,
+    or `None` without a worker timeout.
     """
     run = current_run(config) if worker is not None else None
     if run is None:
-        yield
+        yield None
         return
     details = {"worker": worker, "node": node_id, "topology": topology}
-    run.emit(EventName.WORKER_STARTED, details)
+    resumed = node_id in run.resumed_nodes
+    run.emit(EventName.WORKER_RESUMED if resumed else EventName.WORKER_STARTED, details)
     started = time.monotonic()
+    scope = run
+    if run.worker_timeout is not None:
+        scope = run.derive(deadline=started + run.worker_timeout)
     try:
-        yield
+        with scoped(scope):
+            yield None if scope.deadline is None else scope.deadline - started
     except GraphBubbleUp:
+        run.scratch.setdefault(PAUSED_WORKERS, set()).add(node_id)
+        run.emit(EventName.WORKER_PAUSED, {**details, **_elapsed(started)})
         raise
-    except CancellationError:
+    except (CancellationError, asyncio.CancelledError):
         run.emit(EventName.WORKER_CANCELLED, {**details, **_elapsed(started)})
         raise
     except Exception as error:
+        if isinstance(error, WorkerTimeoutError | TimeoutError) and scope.expired():
+            run.emit(EventName.WORKER_TIMED_OUT, {**details, **_elapsed(started)})
+            if isinstance(error, WorkerTimeoutError):
+                raise
+            raise WorkerTimeoutError(
+                f"worker {worker!r} exceeded its {run.worker_timeout}s timeout"
+            ) from error
         run.emit(
             EventName.WORKER_FAILED,
             {**details, **_elapsed(started), "error": type(error).__name__},

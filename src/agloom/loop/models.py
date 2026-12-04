@@ -112,7 +112,7 @@ class LoopPolicy(BaseModel):
         complete_on_convergence: Whether converged results complete the loop.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     max_iterations: int = Field(default=1, ge=1, le=1_000)
     max_duration: float = Field(default=300.0, gt=0, le=86_400)

@@ -5,14 +5,22 @@ from __future__ import annotations
 from observer_template import AuditTrailObserver
 from scripted_model import ScriptedChatModel
 
-from agloom import EventName, create_agent
+from agloom import (
+    AgentConfig,
+    EventName,
+    ObservabilityConfig,
+    TopologyConfig,
+    create_agent,
+)
 
 
 def run(observer: AuditTrailObserver) -> str:
     agent = create_agent(
-        model=ScriptedChatModel(queue=["Order A-1 shipped."]),
-        pattern="react",
-        observers=[observer],
+        AgentConfig(
+            model=ScriptedChatModel(queue=["Order A-1 shipped."]),
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(observers=[observer]),
+        )
     )
     return agent.invoke("Where is order A-1? My card is 4111 1111 1111 1111.").text
 

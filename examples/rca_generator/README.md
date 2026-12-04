@@ -11,7 +11,7 @@ credentials or reports are persisted.
   with `agent.aexecute_capability(...)`. The bundle passes through the same tool
   policy as the model's own tool calls.
 - **Pipeline.** Agloom's fixed **pipeline** topology
-  (`create_agent(pattern="pipeline", stages=...)`) runs three stages:
+  (`create_agent(AgentConfig(topology=TopologyConfig(pattern="pipeline", stages=...)))`) runs three stages:
   `hypothesize`, `verify`, and `report`. Recursion is disabled with
   `ExecutionLimits(max_depth=0)`. Every stage can call the scoped evidence
   tools `get_incident`, `get_logs`, and `get_metrics`.
@@ -28,7 +28,8 @@ credentials or reports are persisted.
   natural-language inference is correct.
 - **Telemetry.** `backend/observability.py` creates Agloom observers at
   startup; see [Observability](#observability). On shutdown the service calls
-  `agent.close()`.
+  `agent.close()`, which stops the observers, and then
+  shuts down the OpenTelemetry providers, which flushes pending spans and metrics.
 
 ## Tool policy
 
@@ -122,11 +123,25 @@ Telemetry is off by default. Set `AGLOOM_OBSERVABILITY_ENABLED=true` to turn
 it on. At startup the service then:
 
 - logs every Agloom event with structlog;
-- serves Prometheus metrics on `AGLOOM_METRICS_HOST:AGLOOM_METRICS_PORT`
-  (default `127.0.0.1:9466`) with the prefix `agloom_rca_generator_`;
+- records OpenTelemetry spans and metrics with the service name
+  `rca-generator` (override it with `OTEL_SERVICE_NAME`) and the
+  `service.instance.id` resource attribute `<hostname>/api`;
+- exports them over OTLP gRPC to `OTEL_EXPORTER_OTLP_ENDPOINT`, such as the
+  shared OpenTelemetry Collector at `http://otel-collector:4317`. Set
+  `OTEL_EXPORTER_OTLP_INSECURE=true` for plaintext gRPC. Without an endpoint,
+  nothing is exported;
 - traces runs in Langfuse when both `LANGFUSE_PUBLIC_KEY` and
   `LANGFUSE_SECRET_KEY` are set. The Langfuse SDK also reads
-  `LANGFUSE_BASE_URL`.
+  `LANGFUSE_BASE_URL`. Events carry `application_id` and `tenant_id` metadata.
+
+The Agloom metrics include `agloom.executions` (labelled
+`agloom.execution.status` and `agloom.topology`), `agloom.execution.duration`,
+`agloom.executions.active`, `agloom.events`, and `agloom.policy.actions`
+(labelled `agloom.policy.outcome`). When the Collector exports to Prometheus,
+they appear as `agloom_executions_total`, `agloom_policy_actions_total`, and so
+on, with `job="rca-generator"`. The `observability` object in `/api/health` and
+`/api/governance` reports `enabled`, `otlp` (an endpoint is configured), and
+`langfuse`; it never includes the endpoint or credentials.
 
 ## Focused validation
 

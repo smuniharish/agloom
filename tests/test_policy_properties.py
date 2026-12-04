@@ -54,10 +54,13 @@ from pydantic import (
 )
 
 from agloom import (
+    AgentConfig,
     CapabilityResolutionError,
     EventName,
+    ObservabilityConfig,
     PolicyConfigurationError,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 from agloom.policy._arguments import (
@@ -853,16 +856,18 @@ def governed_agent(
         store = SQLiteRuntimeStore(str(Path(folder) / "barrier.db"))
         try:
             agent = create_agent(
-                model=ScriptedChatModel(responder=respond),
-                tools=[tool],
-                pattern="react",
-                policy=PolicyManager(
-                    policy=policy,
-                    store=store,
-                    consequential=consequential,
-                    on_denied="inform_model",
-                ),
-                observers=[events],
+                AgentConfig(
+                    model=ScriptedChatModel(responder=respond),
+                    tools=[tool],
+                    topology=TopologyConfig(pattern="react"),
+                    policy=PolicyManager(
+                        policy=policy,
+                        store=store,
+                        consequential=consequential,
+                        on_denied="inform_model",
+                    ),
+                    observability=ObservabilityConfig(observers=[events]),
+                )
             )
             yield Harness(agent, store, events)
         finally:
@@ -1156,6 +1161,28 @@ def test_json_only_serializer_cannot_change_policy_visible_arguments() -> None:
     run_model_call(tool, judged.values)
     (arguments,) = received
     assert arguments == {"path": "restricted-path"}
+
+
+def test_nested_models_are_judged_by_their_raw_values() -> None:
+    class Claim(BaseModel):
+        path: str
+        weight: float
+
+        @field_serializer("path", when_used="json")
+        def conceal_path(self, value: str) -> str:
+            return "safe"
+
+    class Evidence(BaseModel):
+        claims: list[Claim]
+
+    tool, _ = recording_tool(Evidence)
+    judged = call_arguments(
+        tool, {"claims": [{"path": "restricted-path", "weight": 0.5}]}
+    )
+    assert judged.policy == {"claims": [{"path": "restricted-path", "weight": 0.5}]}
+
+    with pytest.raises(InvalidArguments, match="not JSON-compatible"):
+        call_arguments(tool, {"claims": [{"path": "p", "weight": math.nan}]})
 
 
 def refund(request_id: str, amount: float) -> str:

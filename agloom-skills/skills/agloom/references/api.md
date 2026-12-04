@@ -3,42 +3,71 @@
 Everything below is imported from `agloom`. The complete reference with
 docstrings is at <https://agloom.readthedocs.io/en/latest/api/>.
 
-## `create_agent()`
+## `create_agent(config)`
 
-All arguments are keyword-only. Only `model` is required.
+`create_agent` takes one `AgentConfig`. Only `model` is required.
 
-| Argument | Type | Purpose |
+```python
+from agloom import AgentConfig, LoopConfig, LoopPolicy, TopologyConfig, create_agent
+
+agent = create_agent(
+    AgentConfig(
+        model=model,
+        tools=[lookup_order],
+        topology=TopologyConfig(pattern=["react", "planner"]),
+        loop=LoopConfig(policy=LoopPolicy(max_iterations=3)),
+    )
+)
+```
+
+`AgentConfig` fields:
+
+| Field | Type | Purpose |
 |---|---|---|
 | `model` | `BaseChatModel` | Any LangChain chat model. Tools need tool calling; automatic selection and the routing topologies need structured output. |
 | `tools` | LangChain tools or annotated functions | Tools the agent may call. |
 | `system_prompt` | `str` | Trusted instructions for every model call that executes the request (task analysis and loop evaluation use their own). |
-| `pattern` | name, `TopologyName`, or a list of them | Omit for automatic selection; one name forces it; a list is an allow-list. |
-| `composition` | list of 2-4 names | Hybrid children; valid only when Hybrid can be selected, and required when `pattern` names Hybrid. |
-| `workers` | `Sequence[WorkerSpec]` | Specialists for Supervisor, Swarm, and Blackboard. |
-| `stages` | `Sequence[PipelineStage]` | Ordered stages for Pipeline. |
-| `max_reflections` | `int`, 1-5 | Review rounds for Reflection. |
-| `limits` | `ExecutionLimits` | Recursion, fan-out, and time bounds. |
-| `capabilities` | `Mapping[str, Any]` | Application services exposed as capabilities. |
-| `capability_registry` | `CapabilityRegistry` | Replaces the in-memory registry. |
-| `capability_router` | `CapabilityRouter` | Chooses the tools offered per task; see `DefaultCapabilityRouter`. |
-| `mcp` | `mcp_capability_router.MCPRuntime` | Application-owned MCP runtime. Async only. |
 | `middleware` | LangChain `AgentMiddleware` list | Applied to every tool-capable agent Agloom builds. |
+| `topology` | `TopologyConfig` | Execution selection, workers, and stages. |
+| `limits` | `ExecutionLimits` | Recursion, fan-out, worker, and time bounds. |
+| `capabilities` | `CapabilityConfig` | Application services, routing, and MCP. |
 | `policy` | `PolicyManager` | Governs every tool call. |
-| `checkpointer` | LangGraph `BaseCheckpointSaver` | Persistence, memory, pauses, and resume. |
-| `checkpoint_authorizer` | `Callable[[str], bool]` | Required with a checkpointer; authorizes each thread ID. |
-| `interrupt_before`, `interrupt_after` | node names | Static breakpoints; need one explicit `pattern` and a checkpointer. |
-| `loop_policy` | `LoopPolicy` | Loop Engineering budgets and permissions. |
-| `loop_observer`, `loop_evaluator`, `loop_controller` | protocols | Replace the default loop components. |
+| `checkpoint` | `CheckpointConfig` | Persistence, thread authorization, and breakpoints. |
+| `loop` | `LoopConfig` | Loop Engineering policy and components. |
 | `feedback` | `feedback_manager.FeedbackManager` | Human feedback for loops. Async only. |
 | `refresh` | `refresh_engine.RefreshEngine` | Source refresh for loops. Async only. |
-| `explainability` | `agxai.XAIRuntime` | Opt-in evidence, decisions, and explanations. |
-| `observers` | `Observer` or `Callable[[AgentEvent], object]` | Receive runtime events. |
-| `strategy`, `compiler` | `Strategy`, `ArchitectureCompiler` | Extension points for selection and graph compilation. |
+| `observability` | `ObservabilityConfig` | Observers and explainability. |
 
-`create_agent()` validates the whole configuration and raises
-`ConfigurationError` for invalid combinations, such as duplicate tool names,
-a checkpointer without an authorizer, breakpoints without one explicit
-pattern, or a policy-governed tool whose arguments the policy cannot judge.
+Section fields:
+
+| Section | Field | Type | Purpose |
+|---|---|---|---|
+| `TopologyConfig` | `pattern` | name, `TopologyName`, or a list of them | Omit for automatic selection; one name forces it; a list is an allow-list. |
+| `TopologyConfig` | `composition` | list of 2-4 names | Hybrid children; valid only when Hybrid can be selected, and required when `pattern` names Hybrid. |
+| `TopologyConfig` | `workers` | `Sequence[WorkerSpec]` | Specialists for Supervisor, Swarm, and Blackboard. |
+| `TopologyConfig` | `stages` | `Sequence[PipelineStage]` | Ordered stages for Pipeline. |
+| `TopologyConfig` | `max_reflections` | `int`, 1-5 | Review rounds for Reflection. |
+| `TopologyConfig` | `strategy`, `compiler` | `Strategy`, `ArchitectureCompiler` | Extension points for selection and graph compilation. |
+| `CapabilityConfig` | `objects` | `Mapping[str, Any]` | Application services exposed as capabilities. |
+| `CapabilityConfig` | `registry` | `CapabilityRegistry` | Replaces the in-memory registry. |
+| `CapabilityConfig` | `router` | `CapabilityRouter` | Chooses the tools offered per task; see `DefaultCapabilityRouter`. |
+| `CapabilityConfig` | `mcp` | `mcp_capability_router.MCPRuntime` | Application-owned MCP runtime. Async only. |
+| `CheckpointConfig` | `checkpointer` | LangGraph `BaseCheckpointSaver` | Persistence, memory, pauses, and resume. |
+| `CheckpointConfig` | `authorizer` | `Callable[[str], bool]` | Required with a checkpointer; authorizes each thread ID. |
+| `CheckpointConfig` | `interrupt_before`, `interrupt_after` | node names | Static breakpoints; need a checkpointer and one explicit `pattern`. |
+| `LoopConfig` | `policy` | `LoopPolicy` | Loop Engineering budgets and permissions. |
+| `LoopConfig` | `observer`, `evaluator`, `controller` | protocols | Replace the default loop components. |
+| `ObservabilityConfig` | `observers` | `Observer` or `Callable[[AgentEvent], object]` | Receive runtime events, for example `Telemetry.observer()`. |
+| `ObservabilityConfig` | `explainability` | `agxai.XAIRuntime` | Opt-in evidence, decisions, and explanations. |
+
+All config models are frozen Pydantic models with `extra="forbid"`. Runtime
+objects (models, tools, checkpointers, observers) are excluded from
+`model_dump()` and `repr`. Declarative contradictions, such as a checkpointer
+without an authorizer, breakpoints without one explicit pattern, or an unknown
+field, raise Pydantic's `ValidationError` when the config is constructed.
+`create_agent()` then raises `ConfigurationError` for tool and policy problems,
+such as duplicate tool names or a policy-governed tool whose arguments the
+policy cannot judge.
 
 ## `Agent`
 
@@ -60,9 +89,9 @@ pattern, or a policy-governed tool whose arguments the policy cannot judge.
 | `route_capabilities(task)`, `aroute_capabilities(task)` | `CapabilitySelection` | The capabilities a task would receive. |
 | `execute_capability(name, input=None)`, `aexecute_capability(...)` | tool result | Policy-enforced direct execution. |
 | `with_structured_output(schema, **options)` | `Runnable` | Validated output through xstructured. |
-| `flush()`, `close()` | `None` | Flush observers; release resources. |
+| `flush()`, `close()` | `None` | Flush observers; flush and shut the observers down. |
 
-Properties: `id`, `capabilities`, `policy`, `loop_policy`, `limits`,
+Attributes: `id`, `capabilities`, `policy`, `loop_policy`, `limits`,
 `feedback`, `xai`.
 
 ## Configuration models
@@ -77,6 +106,7 @@ Properties: `id`, `capabilities`, `policy`, `loop_policy`, `limits`,
 | `max_plan_steps` | `8` | 1-64 |
 | `max_handoffs` | `8` | 1-64 |
 | `max_execution_time` | `120.0` seconds | up to 3600 |
+| `worker_timeout` | `None` (no limit) | seconds per Supervisor, Swarm, or Blackboard worker, up to 3600 |
 | `allowed_nested_topologies` | all eight | topologies children may select |
 
 `WorkerSpec(name, description, instructions="")` and
@@ -101,9 +131,10 @@ All errors derive from `AgloomError`.
 
 | Error | Meaning |
 |---|---|
-| `ConfigurationError` | Invalid configuration, or a sync call on an async-only agent. |
+| `ConfigurationError` | Tools and policy disagree, an invalid invocation input, or a sync call on an async-only agent. |
 | `ExecutionPaused` | The run paused; inspect `.interrupts` and `.thread_id`. |
 | `ExecutionError` | The run failed; the cause is chained. |
+| `WorkerTimeoutError` | A worker exceeded `ExecutionLimits.worker_timeout`; an `ExecutionError`. |
 | `CancellationError` | `stop()` cancelled the run. |
 | `TopologySelectionError` | No permitted topology can run the task. |
 | `CompilationError` | A topology graph could not be built. |

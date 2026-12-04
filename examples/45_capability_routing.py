@@ -20,11 +20,15 @@ from _support import real_model, verified_text
 from langchain_core.embeddings import Embeddings
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityFilter,
     DefaultCapabilityRouter,
     EventName,
+    ObservabilityConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -106,23 +110,27 @@ class LoyaltyProgram:
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(),
-        tools=[
-            weather_forecast,
-            currency_converter,
-            flight_status,
-            hotel_search,
-            translate_text,
-            admin_reset_password,
-        ],
-        capabilities={"loyalty_points": LoyaltyProgram()},
-        capability_router=DefaultCapabilityRouter(
-            capability_filter=CustomerFacing(),
-            embeddings=HashingEmbeddings(),
-            max_results=3,
-        ),
-        pattern="react",
-        observers=[events.append],
+        AgentConfig(
+            model=real_model(),
+            tools=[
+                weather_forecast,
+                currency_converter,
+                flight_status,
+                hotel_search,
+                translate_text,
+                admin_reset_password,
+            ],
+            topology=TopologyConfig(pattern="react"),
+            capabilities=CapabilityConfig(
+                objects={"loyalty_points": LoyaltyProgram()},
+                router=DefaultCapabilityRouter(
+                    capability_filter=CustomerFacing(),
+                    embeddings=HashingEmbeddings(),
+                    max_results=3,
+                ),
+            ),
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
     request = "What is the weather forecast for Paris tomorrow?"
 

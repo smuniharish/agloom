@@ -1,4 +1,5 @@
-# Prometheus, Grafana, and Langfuse for the reference applications.
+# An OpenTelemetry Collector, Prometheus, Grafana, and Langfuse for the reference
+# applications. Applications export OTLP to the Collector, which Prometheus scrapes.
 # Langfuse's ClickHouse, Redis, PostgreSQL, and MinIO follow the versions that
 # Langfuse pins in its own docker-compose.yml.
 name: agloom-observability
@@ -11,18 +12,19 @@ services:
       dockerfile: examples/enterprise_knowledge_assistant/backend.Containerfile
     depends_on:
       - langfuse-web
+      - otel-collector
     environment: &observed-app-environment
       EXPLABS_API_KEY: ${EXPLABS_API_KEY:-}
       EXPLABS_BASE_URL: ${EXPLABS_BASE_URL:-https://api.experientiallabs.ai/v1}
       EXPLABS_MODEL: ${EXPLABS_MODEL:-gpt-5.6-luna}
       AGLOOM_OBSERVABILITY_ENABLED: "true"
-      AGLOOM_METRICS_HOST: 0.0.0.0
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+      OTEL_EXPORTER_OTLP_INSECURE: "true"
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?required}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?required}
       LANGFUSE_BASE_URL: http://langfuse-web:3000
     expose:
       - "8000"
-      - "9464"
 
   customer-chatbot-api:
     profiles: ["apps"]
@@ -31,13 +33,12 @@ services:
       dockerfile: examples/qa_customer_chatbot/backend.Containerfile
     depends_on:
       - langfuse-web
+      - otel-collector
     environment:
       <<: *observed-app-environment
-      AGLOOM_METRICS_PORT: "9465"
       REVIEW_TOKEN: ${REVIEW_TOKEN:-local-review-token}
     expose:
       - "8000"
-      - "9465"
 
   rca-generator-api:
     profiles: ["apps"]
@@ -46,12 +47,23 @@ services:
       dockerfile: examples/rca_generator/backend.Containerfile
     depends_on:
       - langfuse-web
-    environment:
-      <<: *observed-app-environment
-      AGLOOM_METRICS_PORT: "9466"
+      - otel-collector
+    environment: *observed-app-environment
     expose:
       - "8000"
-      - "9466"
+
+  otel-collector:
+    image: docker.io/otel/opentelemetry-collector:0.166.0
+    restart: unless-stopped
+    command:
+      - --config=/etc/otelcol/config.yaml
+    volumes:
+      - ./otel-collector/config.yaml:/etc/otelcol/config.yaml:ro
+    ports:
+      - "127.0.0.1:4317:4317"
+    expose:
+      - "8889"
+      - "13133"
 
   prometheus:
     image: docker.io/prom/prometheus:v3.15.0
@@ -65,8 +77,8 @@ services:
       - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
       - prometheus_data:/prometheus
-    extra_hosts:
-      - "host.docker.internal:host-gateway"
+    depends_on:
+      - otel-collector
 
   grafana:
     image: docker.io/grafana/grafana:13.2.3

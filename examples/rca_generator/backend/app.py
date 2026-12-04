@@ -27,21 +27,22 @@ from xstructured import XStructuredError
 
 from agloom import (
     Agent,
+    AgentConfig,
     AgloomError,
     ExecutionLimits,
+    ObservabilityConfig,
     Observer,
     PipelineStage,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
-from backend.observability import Telemetry, observability_status, start_telemetry
+from backend.observability import AppTelemetry, observability_status, start_telemetry
 from backend.store import Incident, IncidentStore, Record
 
 log = logging.getLogger(__name__)
 SERVICE_ID = "rca-generator"
 TENANT_ID = "demo-sre"
-METRICS_NAMESPACE = "rca_generator"
-METRICS_PORT = 9466
 POLICY_VERSION = "rca-generator-v1"
 EVIDENCE_TOOLS = {
     "incident": "get_incident",
@@ -312,14 +313,15 @@ def make_analyst(
     store: IncidentStore, policy: PolicyManager, observers: Sequence[Observer]
 ) -> IncidentAnalyst:
     agent = create_agent(
-        model=chat_model(),
-        tools=make_tools(store),
-        system_prompt=SYSTEM_PROMPT,
-        pattern="pipeline",
-        stages=STAGES,
-        limits=ExecutionLimits(max_depth=0),
-        policy=policy,
-        observers=observers,
+        AgentConfig(
+            model=chat_model(),
+            tools=make_tools(store),
+            system_prompt=SYSTEM_PROMPT,
+            topology=TopologyConfig(pattern="pipeline", stages=STAGES),
+            limits=ExecutionLimits(max_depth=0),
+            policy=policy,
+            observability=ObservabilityConfig(observers=observers),
+        )
     )
     return IncidentAnalyst(agent)
 
@@ -372,7 +374,7 @@ def create_app(
     analyst_factory: AnalystFactory = make_analyst,
 ) -> FastAPI:
     data = store if store is not None else IncidentStore()
-    telemetry = Telemetry()
+    telemetry = AppTelemetry()
     policy: PolicyManager | None = None
     analyst: Analyst | None = None
     analyst_lock = asyncio.Lock()
@@ -381,8 +383,6 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         nonlocal analyst, policy, telemetry
         telemetry = start_telemetry(
-            METRICS_NAMESPACE,
-            default_metrics_port=METRICS_PORT,
             metadata={"application_id": SERVICE_ID, "tenant_id": TENANT_ID},
         )
         policy = tool_policy(data)
@@ -391,10 +391,11 @@ def create_app(
         finally:
             if analyst is not None:
                 analyst.close()
+                telemetry.shutdown_providers()
             else:
                 telemetry.shutdown()
             policy.store.close()
-            analyst, policy, telemetry = None, None, Telemetry()
+            analyst, policy, telemetry = None, None, AppTelemetry()
 
     app = FastAPI(title="RCA Generator", version="1.0.0", lifespan=lifespan)
 
@@ -412,7 +413,7 @@ def create_app(
                 "structured_output",
                 "evidence_validation",
             ],
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.get("/api/governance")
@@ -424,7 +425,7 @@ def create_app(
             "structured_schema": "RcaReport",
             "confidence_bounds": [0, 1],
             "human_review_required": True,
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.get("/api/incidents")

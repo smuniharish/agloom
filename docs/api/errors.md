@@ -21,6 +21,8 @@ LangGraph interrupts and agentbarrier runtime exceptions (for example
 
 ::: agloom.ExecutionError
 
+::: agloom.WorkerTimeoutError
+
 ::: agloom.CancellationError
 
 ::: agloom.RecursionLimitError

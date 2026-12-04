@@ -44,11 +44,22 @@ app = Starlette(
 ```python
 from a2a.client import ClientCallContext, ClientConfig, create_client
 
-from agloom import a2a_send_message_tool
+from agloom import AgentConfig, a2a_send_message_tool, create_agent
 
-async with await create_client(url, client_config=ClientConfig(httpx_client=authed_client)) as client:
-    agent = create_agent(model=model, tools=[a2a_send_message_tool(client,
-        client_context=ClientCallContext(timeout=30))], policy=policy)
+async with await create_client(
+    url, client_config=ClientConfig(httpx_client=authed_client)
+) as client:
+    agent = create_agent(
+        AgentConfig(
+            model=model,
+            tools=[
+                a2a_send_message_tool(
+                    client, client_context=ClientCallContext(timeout=30)
+                )
+            ],
+            policy=policy,
+        )
+    )
     answer = await agent.ainvoke("Ask the reviewer to check this report")
 ```
 
@@ -58,9 +69,14 @@ It is async only; sync invocation raises `ConfigurationError`.
 ## OpenTelemetry
 
 ```python
-from agloom import OpenTelemetryObserver
+from agloom import AgentConfig, ObservabilityConfig, OpenTelemetryObserver, create_agent
 
-agent = create_agent(model=model, observers=[OpenTelemetryObserver()])
+agent = create_agent(
+    AgentConfig(
+        model=model,
+        observability=ObservabilityConfig(observers=[OpenTelemetryObserver()]),
+    )
+)
 ```
 
 - Uses the host's global tracer and meter providers (or `tracer=`,

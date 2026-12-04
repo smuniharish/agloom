@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
@@ -19,8 +20,10 @@ from backend.policy import ApprovalDesk
 from backend.runtime import ApiResources
 from fastapi import HTTPException
 from langgraph.checkpoint.memory import InMemorySaver
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from procrastinate import App
 
+from agloom import AgentEvent, Observer
 from tests.support import (
     AUTHORIZATION,
     TEST_PRINCIPAL,
@@ -54,9 +57,16 @@ class Api:
     jobs: App
     barrier: SQLiteRuntimeStore
     saver: InMemorySaver
+    telemetry: observability.AppTelemetry | None = None
 
     async def work(self, model: ScriptedChatModel) -> None:
-        runner = runner_for(self.store, model, self.barrier, saver=self.saver)
+        runner = runner_for(
+            self.store,
+            model,
+            self.barrier,
+            saver=self.saver,
+            telemetry=self.telemetry,
+        )
         await self.jobs.run_worker_async(
             queues=["evidence"],
             wait=False,
@@ -90,7 +100,14 @@ async def open_api(
             headers=AUTHORIZATION if headers is None else headers,
         ) as client,
     ):
-        yield Api(client, store, jobs, barrier, InMemorySaver())
+        yield Api(
+            client,
+            store,
+            jobs,
+            barrier,
+            InMemorySaver(),
+            observability._PROCESS_TELEMETRY,
+        )
 
 
 @pytest.fixture
@@ -136,7 +153,7 @@ async def test_governance_exposes_the_policy_mcp_servers_and_loop(api: Api):
 async def test_health_and_readiness(api: Api):
     health = await api.client.get("/api/health", headers={})
     assert health.status_code == 200
-    assert health.json()["observability"]["metrics_port"] == 9470
+    assert set(health.json()["observability"]) == {"enabled", "otlp", "langfuse"}
     assert (await api.client.get("/api/ready")).json() == {"status": "ready"}
     api.store.available = False
     unavailable = await api.client.get("/api/ready")
@@ -144,61 +161,132 @@ async def test_health_and_readiness(api: Api):
     assert unavailable.json()["detail"] == "database unavailable"
 
 
-def test_langfuse_tracing_uses_the_sdk_base_url(monkeypatch):
+def metric_points(reader: InMemoryMetricReader) -> dict[str, list[tuple[dict, Any]]]:
+    """Collect once: a synchronous gauge reports only values recorded since then."""
+    data = reader.get_metrics_data()
+    points: dict[str, list[tuple[dict, Any]]] = {}
+    for resource in data.resource_metrics if data else ():
+        for scope in resource.scope_metrics:
+            for metric in scope.metrics:
+                points.setdefault(metric.name, []).extend(
+                    (dict(point.attributes or {}), getattr(point, "value", None))
+                    for point in metric.data.data_points
+                )
+    return points
+
+
+@pytest.fixture
+def observability_on(monkeypatch):
+    monkeypatch.setattr(observability, "_PROCESS_TELEMETRY", None)
+    monkeypatch.setenv("OBSERVABILITY_ENABLED", "true")
+    for name in (
+        "LANGFUSE_PUBLIC_KEY",
+        "LANGFUSE_SECRET_KEY",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_INSECURE",
+        "OTEL_SERVICE_NAME",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_observability_is_off_unless_enabled(monkeypatch):
+    monkeypatch.delenv("OBSERVABILITY_ENABLED", raising=False)
+    telemetry = observability.start_telemetry("api")
+    assert telemetry.observers == ()
+    assert telemetry.telemetry is None
+    telemetry.metrics.runs.add(1, {"status": "queued"})
+    assert observability.observability_status() == {
+        "enabled": False,
+        "otlp": False,
+        "langfuse": False,
+    }
+
+
+def test_langfuse_keys_must_be_configured_together(observability_on, monkeypatch):
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-only")
+    with pytest.raises(RuntimeError, match="configured together"):
+        observability.start_telemetry("api")
+
+
+def test_langfuse_tracing_uses_the_sdk_base_url(observability_on, monkeypatch):
     configured: dict[str, Any] = {}
 
-    class Prometheus:
-        def __init__(self, **options: Any) -> None: ...
-
-        def start_http_server(self, port: int, address: str) -> None: ...
-
-    class Langfuse:
+    class Langfuse(Observer):
         def __init__(self, **options: Any) -> None:
             configured.update(options)
 
-    monkeypatch.setattr(observability, "_PROCESS_TELEMETRY", None)
-    monkeypatch.setattr(observability, "PrometheusObserver", Prometheus)
+        def on_event(self, event: AgentEvent) -> None:
+            return None
+
     monkeypatch.setattr(observability, "LangfuseObserver", Langfuse)
-    monkeypatch.setenv("OBSERVABILITY_ENABLED", "true")
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
     monkeypatch.setenv("LANGFUSE_BASE_URL", "http://langfuse.test:3000")
 
-    observability.process_telemetry("worker")
+    observability.process_telemetry("worker").shutdown()
 
     assert configured["base_url"] == "http://langfuse.test:3000"
     assert configured["event_metadata"]["component"] == "worker"
 
 
-async def test_api_process_serves_metrics_for_prometheus(
-    settings, memory_jobs, barrier, monkeypatch
+def test_otlp_endpoint_configures_the_exporter(observability_on, monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+    telemetry = observability.process_telemetry("worker")
+    try:
+        assert telemetry.telemetry is not None
+        config = telemetry.telemetry.config
+        assert config.otlp_endpoint == "http://otel-collector:4317"
+        assert config.otlp_insecure is True
+        assert config.service_name == "continuous-evidence-lab"
+        assert config.resource_attributes == {
+            "service.instance.id": f"{socket.gethostname()}/worker"
+        }
+        assert observability.observability_status()["otlp"] is True
+    finally:
+        telemetry.shutdown()
+        telemetry.shutdown()
+
+
+async def test_api_records_agloom_and_lab_metrics(
+    settings, memory_jobs, barrier, monkeypatch, observability_on
 ):
-    served: list[tuple[int, str]] = []
-    stopped: list[bool] = []
-
-    class Prometheus:
-        def __init__(self, **options: Any) -> None: ...
-
-        def start_http_server(self, port: int, address: str) -> None:
-            served.append((port, address))
-
-        def flush(self) -> None: ...
-
-        def shutdown(self) -> None:
-            stopped.append(True)
-
-    monkeypatch.setattr(observability, "_PROCESS_TELEMETRY", None)
-    monkeypatch.setattr(observability, "PrometheusObserver", Prometheus)
-    monkeypatch.setenv("OBSERVABILITY_ENABLED", "true")
-    monkeypatch.setenv("METRICS_HOST", "0.0.0.0")
-    for name in ("METRICS_PORT", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
-        monkeypatch.delenv(name, raising=False)
+    reader = InMemoryMetricReader()
+    telemetry = observability.start_telemetry("api", metric_readers=[reader])
+    monkeypatch.setattr(observability, "_PROCESS_TELEMETRY", telemetry)
 
     async for api in open_api(settings, memory_jobs, barrier):
-        assert served == [(9470, "0.0.0.0")]
+        assert api.telemetry is telemetry
+        run_id = await paused_run(api)
+        decided = await api.client.post(
+            f"/api/runs/{run_id}/decision", json={"decision": "approve"}
+        )
+        assert decided.status_code == 200
+        await api.work(
+            ScriptedChatModel(responder=EvidenceScript(drafts=[synthesis()]))
+        )
         health = (await api.client.get("/api/health", headers={})).json()
-        assert health["observability"]["prometheus"] is True
-    assert stopped == [True]
+        assert health["observability"] == {
+            "enabled": True,
+            "otlp": False,
+            "langfuse": False,
+        }
+        points = metric_points(reader)
+        executions = points["agloom.executions"]
+        runs = points["continuous_evidence_lab.runs"]
+        decisions = points["continuous_evidence_lab.decisions"]
+        [(_, quality)] = points["continuous_evidence_lab.quality"]
+
+    assert (
+        {"agloom.execution.status": "completed", "agloom.topology": "react"},
+        1,
+    ) in executions
+    assert ({"status": "queued"}, 1) in runs
+    assert ({"status": "awaiting_approval"}, 1) in runs
+    assert ({"status": "approved"}, 1) in runs
+    assert decisions == [({"decision": "approve"}, 1)]
+    assert 0 <= quality <= 1
+    assert telemetry._closed.is_set()
 
 
 async def test_every_business_endpoint_requires_a_bearer_token(api: Api):

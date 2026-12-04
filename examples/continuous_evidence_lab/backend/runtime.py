@@ -22,7 +22,7 @@ from .agent import WorkspaceRefreshSource, chat_model
 from .config import Settings
 from .jobs import RUNNER_CONTEXT, create_job_app
 from .mcp import mcp_servers, register_servers
-from .observability import Telemetry, process_telemetry
+from .observability import AppTelemetry, process_telemetry
 from .policy import ApprovalDesk, load_policy
 from .runner import EvidenceRunner, RunServices
 from .store import EvidenceStore, Repository
@@ -115,7 +115,7 @@ class WorkerRuntime:
 
     jobs: App
     runner: EvidenceRunner
-    telemetry: Telemetry
+    telemetry: AppTelemetry
     settings: Settings
 
     async def run(self, **options: Any) -> None:

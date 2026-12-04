@@ -19,22 +19,25 @@ when created.
 | `max_plan_steps` | `8` | 1 to 64 | Steps in one Planner plan |
 | `max_handoffs` | `8` | 1 to 64 | Supervisor delegations or Swarm turns in one run |
 | `max_execution_time` | `120.0` | up to 3600 s | Wall-clock time of recursive work in one invocation, from the start of the first child |
+| `worker_timeout` | `None` (no limit) | up to 3600 s | Wall-clock time of one Supervisor, Swarm, or Blackboard worker; async workers are cancelled at the deadline, sync workers stop at their next model or tool boundary, and the run raises [`WorkerTimeoutError`](../../api/errors.md#agloom.WorkerTimeoutError) |
 | `allowed_nested_topologies` | all eight | non-empty, unique | Topologies that recursive children may select |
 
 ```python
-from agloom import ExecutionLimits, create_agent
+from agloom import AgentConfig, ExecutionLimits, TopologyConfig, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    pattern="planner",
-    limits=ExecutionLimits(
-        max_depth=2,
-        max_children=8,
-        max_workers=4,
-        max_execution_time=120,
-        allowed_nested_topologies=("react", "reflection", "planner"),
-    ),
+    AgentConfig(
+        model=model,
+        tools=tools,
+        topology=TopologyConfig(pattern="planner"),
+        limits=ExecutionLimits(
+            max_depth=2,
+            max_children=8,
+            max_workers=4,
+            max_execution_time=120,
+            allowed_nested_topologies=("react", "reflection", "planner"),
+        ),
+    )
 )
 ```
 

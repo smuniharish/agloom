@@ -11,7 +11,7 @@ with every external component owned by the application:
 * a checkpointer with a tenant-aware thread authorizer;
 * Loop Engineering with the model evaluator, a retry, and budgets;
 * human feedback through feedback-manager;
-* Prometheus metrics and an event callable.
+* OpenTelemetry metrics and traces (`Telemetry`) and an event callable.
 
 Run:
     uv run python examples/24_complete_configuration.py
@@ -21,7 +21,7 @@ import asyncio
 import tempfile
 from pathlib import Path
 
-from _support import real_model, verified_text
+from _support import metric_points, real_model, verified_text
 from agentbarrier import Decision
 from agentbarrier.runtime import (
     ArgumentCondition,
@@ -50,17 +50,23 @@ from feedback_manager import (
 )
 from langchain_core.language_models import BaseChatModel
 from langgraph.checkpoint.memory import InMemorySaver
-from prometheus_client import CollectorRegistry, generate_latest
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from agloom import (
     APPROVAL_INTERRUPT,
+    AgentConfig,
     AgentEvent,
+    CheckpointConfig,
     EventName,
     ExecutionLimits,
     ExecutionPaused,
+    LoopConfig,
     LoopPolicy,
+    ObservabilityConfig,
     PolicyManager,
-    PrometheusObserver,
+    Telemetry,
+    TelemetryConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -124,7 +130,10 @@ def summarizer(model: BaseChatModel) -> IntelligentSummarizationMiddleware:
 async def main() -> None:
     model = real_model()
     events: list[AgentEvent] = []
-    metrics = CollectorRegistry()
+    reader = InMemoryMetricReader()
+    telemetry = Telemetry(
+        TelemetryConfig(service_name="support-agent", metric_readers=(reader,))
+    )
     feedback = FeedbackManager()
     thread = f"{TENANT}:conversation-88"
     config = {"configurable": {"thread_id": thread}}
@@ -132,31 +141,38 @@ async def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")
         agent = create_agent(
-            model=model,
-            tools=[lookup_order, issue_refund],
-            system_prompt="You are Acme's support agent. Be concise and factual.",
-            pattern=["react", "planner", "reflection"],
-            limits=ExecutionLimits(max_plan_steps=4, max_workers=2),
-            middleware=[summarizer(model)],
-            policy=PolicyManager(
-                policy=SUPPORT_POLICY,
-                store=store,
-                consequential={"issue_refund": "request_id"},
-                namespace="support-agent",
-                organization_id=TENANT,
-                requested_by="support-agent",
-            ),
-            checkpointer=InMemorySaver(),
-            checkpoint_authorizer=authorize,
-            loop_policy=LoopPolicy(
-                max_iterations=2,
-                allow_retry=True,
-                max_retries=1,
-                max_tool_calls=12,
-                max_duration=240,
-            ),
-            feedback=feedback,
-            observers=[PrometheusObserver(registry=metrics), events.append],
+            AgentConfig(
+                model=model,
+                tools=[lookup_order, issue_refund],
+                system_prompt="You are Acme's support agent. Be concise and factual.",
+                middleware=[summarizer(model)],
+                topology=TopologyConfig(pattern=["react", "planner", "reflection"]),
+                limits=ExecutionLimits(max_plan_steps=4, max_workers=2),
+                policy=PolicyManager(
+                    policy=SUPPORT_POLICY,
+                    store=store,
+                    consequential={"issue_refund": "request_id"},
+                    namespace="support-agent",
+                    organization_id=TENANT,
+                    requested_by="support-agent",
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=InMemorySaver(), authorizer=authorize
+                ),
+                loop=LoopConfig(
+                    policy=LoopPolicy(
+                        max_iterations=2,
+                        allow_retry=True,
+                        max_retries=1,
+                        max_tool_calls=12,
+                        max_duration=240,
+                    )
+                ),
+                feedback=feedback,
+                observability=ObservabilityConfig(
+                    observers=[telemetry.observer(), events.append]
+                ),
+            )
         )
 
         note = await feedback.submit(
@@ -189,13 +205,14 @@ async def main() -> None:
 
     acknowledged = await feedback.get(FeedbackIdRequest(feedback_id=note.feedback_id))
     names = [event.name for event in events]
-    exposition = generate_latest(metrics).decode()
+    outcomes = metric_points(reader, "agloom.policy.actions")
+    telemetry.shutdown()
     assert REFUNDS == ["RF-1001"], REFUNDS
     assert EventName.APPROVAL_REQUIRED in names, names
     assert EventName.ACTION_EXECUTED in names, names
     assert acknowledged is not None
     assert acknowledged.status == FeedbackStatus.ACKNOWLEDGED
-    assert 'tool="issue_refund"' in exposition
+    assert {"agloom.policy.outcome": "executed"} in outcomes, outcomes
     print("Refund executed exactly once:", REFUNDS)
 
 

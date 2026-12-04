@@ -32,5 +32,5 @@ RUN uv sync --project examples/engineering_change_investigator --frozen --no-dev
 COPY examples/engineering_change_investigator examples/engineering_change_investigator
 
 WORKDIR /workspace/examples/engineering_change_investigator
-EXPOSE 8000 9468
+EXPOSE 8000
 CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]

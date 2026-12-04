@@ -31,8 +31,11 @@ from langgraph.checkpoint.memory import InMemorySaver
 from agloom import (
     APPROVAL_INTERRUPT,
     Agent,
+    AgentConfig,
+    CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 
@@ -73,23 +76,30 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")
         agent = create_agent(
-            model=real_model(),
-            tools=[refund],
-            pattern="react",
-            policy=PolicyManager(
-                policy=REFUND_POLICY,
-                store=store,
-                consequential={"refund": "request_id"},
-                namespace="payments",
-                organization_id="acme",
-                requested_by="support-agent",
-            ),
-            checkpointer=InMemorySaver(),
-            checkpoint_authorizer=lambda thread_id: thread_id.startswith("refund-"),
+            AgentConfig(
+                model=real_model(),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=PolicyManager(
+                    policy=REFUND_POLICY,
+                    store=store,
+                    consequential={"refund": "request_id"},
+                    namespace="payments",
+                    organization_id="acme",
+                    requested_by="support-agent",
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=InMemorySaver(),
+                    authorizer=lambda thread_id: thread_id.startswith("refund-"),
+                ),
+            )
         )
 
         approval = request_refund(
-            agent, "refund-R-1", "Refund $250 for order A-1001, request id R-1."
+            agent,
+            "refund-R-1",
+            "Refund $250 for order A-1001, request id R-1. "
+            "Confirm the refund with its request id.",
         )
         print(f"Awaiting approval: {approval['tool']} {approval['arguments']}")
         store.decide(approval["action_id"], Decision.APPROVE, decided_by="alice")

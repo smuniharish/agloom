@@ -17,7 +17,14 @@ import uuid
 from _support import real_model, verified_text
 from langgraph.checkpoint.postgres import PostgresSaver
 
-from agloom import Agent, ExecutionPaused, create_agent
+from agloom import (
+    Agent,
+    AgentConfig,
+    CheckpointConfig,
+    ExecutionPaused,
+    TopologyConfig,
+    create_agent,
+)
 
 escalations: list[str] = []
 
@@ -30,12 +37,16 @@ def escalate_ticket(ticket_id: str, team: str) -> str:
 
 def support_agent(saver: PostgresSaver) -> Agent:
     return create_agent(
-        model=real_model(),
-        tools=[escalate_ticket],
-        pattern="react",
-        interrupt_before=["tools"],
-        checkpointer=saver,
-        checkpoint_authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+        AgentConfig(
+            model=real_model(),
+            tools=[escalate_ticket],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                interrupt_before=["tools"],
+                checkpointer=saver,
+                authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+            ),
+        )
     )
 
 

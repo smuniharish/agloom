@@ -16,7 +16,7 @@ from typing import Literal
 from _support import real_model
 from pydantic import BaseModel, Field
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 
 class Incident(BaseModel):
@@ -29,7 +29,9 @@ class Incident(BaseModel):
 
 
 def main() -> None:
-    agent = create_agent(model=real_model(), pattern="react")
+    agent = create_agent(
+        AgentConfig(model=real_model(), topology=TopologyConfig(pattern="react"))
+    )
     triage = agent.with_structured_output(Incident)
 
     report = triage.invoke(

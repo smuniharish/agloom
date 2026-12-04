@@ -85,7 +85,7 @@ from behaviorweave import BehaviorEngine, InterventionType
 from behaviorweave import PolicyRule as BehaviorRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 
-from agloom import LoopPolicy, behavior_signals, create_agent
+from agloom import AgentConfig, LoopConfig, LoopPolicy, behavior_signals, create_agent
 
 engine = BehaviorEngine(
     policies=[
@@ -99,12 +99,16 @@ engine = BehaviorEngine(
     ]
 )
 agent = create_agent(
-    model=model,
-    tools=[order_status],
-    middleware=[
-        BehaviorWeaveMiddleware(engine, on_decision=behavior_signals, scope="session-42")
-    ],
-    loop_policy=LoopPolicy(max_iterations=3),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        middleware=[
+            BehaviorWeaveMiddleware(
+                engine, on_decision=behavior_signals, scope="session-42"
+            )
+        ],
+        loop=LoopConfig(policy=LoopPolicy(max_iterations=3)),
+    )
 )
 ```
 
@@ -156,7 +160,7 @@ summarizer = IntelligentSummarizationMiddleware(
         )
     )
 )
-agent = create_agent(model=model, tools=tools, middleware=[summarizer])
+agent = create_agent(AgentConfig(model=model, tools=tools, middleware=[summarizer]))
 ```
 
 ??? example "examples/14_context.py"
@@ -177,13 +181,15 @@ from langchain.agents.middleware import (
 )
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    middleware=[
-        PIIMiddleware("email", strategy="redact"),
-        ToolRetryMiddleware(max_retries=2),
-        ModelCallLimitMiddleware(run_limit=25),
-    ],
+    AgentConfig(
+        model=model,
+        tools=tools,
+        middleware=[
+            PIIMiddleware("email", strategy="redact"),
+            ToolRetryMiddleware(max_retries=2),
+            ModelCallLimitMiddleware(run_limit=25),
+        ],
+    )
 )
 ```
 

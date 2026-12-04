@@ -300,8 +300,17 @@ def test_analyst_wiring(store: IncidentStore, monkeypatch: pytest.MonkeyPatch) -
             captured["structured"] = (schema, options)
             return object()
 
-    def capture(**kwargs: Any) -> StubAgent:
-        captured.update(kwargs)
+    def capture(config: Any) -> StubAgent:
+        captured.update(
+            model=config.model,
+            tools=config.tools,
+            system_prompt=config.system_prompt,
+            pattern=config.topology.pattern,
+            stages=config.topology.stages,
+            limits=config.limits,
+            policy=config.policy,
+            observers=config.observability.observers,
+        )
         return StubAgent()
 
     monkeypatch.setenv("EXPLABS_API_KEY", "test-key-not-saved")
@@ -319,7 +328,7 @@ def test_analyst_wiring(store: IncidentStore, monkeypatch: pytest.MonkeyPatch) -
         str(captured["model"].openai_api_base).rstrip("/")
         == "https://example.invalid/v1"
     )
-    assert captured["pattern"] == "pipeline"
+    assert captured["pattern"] == ("pipeline",)
     assert [stage.name for stage in captured["stages"]] == [
         "hypothesize",
         "verify",

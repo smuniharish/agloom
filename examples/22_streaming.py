@@ -14,11 +14,13 @@ Run:
 from _support import real_model
 from langchain_core.messages import AIMessageChunk
 
-from agloom import EventName, create_agent
+from agloom import AgentConfig, EventName, TopologyConfig, create_agent
 
 
 def main() -> None:
-    agent = create_agent(model=real_model(), pattern="react")
+    agent = create_agent(
+        AgentConfig(model=real_model(), topology=TopologyConfig(pattern="react"))
+    )
 
     tokens: list[str] = []
     events: list[str] = []

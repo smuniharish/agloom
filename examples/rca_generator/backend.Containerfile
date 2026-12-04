@@ -18,5 +18,5 @@ COPY examples/rca_generator/backend /workspace/examples/rca_generator/backend
 WORKDIR /workspace/examples/rca_generator
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 USER app
-EXPOSE 8000 9466
+EXPOSE 8000
 CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]

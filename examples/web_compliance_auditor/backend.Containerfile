@@ -32,5 +32,5 @@ RUN uv sync --project examples/web_compliance_auditor --frozen --no-dev
 COPY examples/web_compliance_auditor examples/web_compliance_auditor
 
 WORKDIR /workspace/examples/web_compliance_auditor
-EXPOSE 8003 9467
+EXPOSE 8003
 CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8003"]

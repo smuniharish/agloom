@@ -5,11 +5,11 @@
 - **Automatic** (no `pattern`): one structured `TaskAnalysis` call describes
   the task. The strategy answers simple tasks directly (DIRECT) and otherwise
   picks the first topology whose needs the analysis matches.
-- **Allow-list** (`pattern=["planner", "supervisor"]`): analysis runs, and one
+- **Allow-list** (`TopologyConfig(pattern=["planner", "supervisor"])`): analysis runs, and one
   of the listed topologies always runs; DIRECT is not used.
-- **Explicit** (`pattern="planner"`): no analysis call; that topology always
+- **Explicit** (`TopologyConfig(pattern="planner")`): no analysis call; that topology always
   runs. `TopologySelected` still reports it.
-- **Hybrid** (`pattern="hybrid", composition=[...]`): the children run in
+- **Hybrid** (`TopologyConfig(pattern="hybrid", composition=[...])`): the children run in
   order, each receiving the previous result.
 
 When analysis lists requested actions that no tool can perform, the run still

@@ -11,7 +11,7 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 products: list[tuple[int, int]] = []
 
@@ -23,7 +23,13 @@ def multiply(left: int, right: int) -> int:
 
 
 def main() -> None:
-    agent = create_agent(model=real_model(), tools=[multiply], pattern="react")
+    agent = create_agent(
+        AgentConfig(
+            model=real_model(),
+            tools=[multiply],
+            topology=TopologyConfig(pattern="react"),
+        )
+    )
 
     answer = agent.invoke("Use the multiply tool to calculate 17 times 23.")
 

@@ -44,11 +44,17 @@ from refresh_engine import (
 
 from agloom import (
     Agent,
+    AgentConfig,
     AgentEvent,
+    CapabilityConfig,
+    CheckpointConfig,
     ExecutionLimits,
+    LoopConfig,
     LoopPolicy,
+    ObservabilityConfig,
     Observer,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 
@@ -321,28 +327,31 @@ def make_agent(
         return requested == thread_id and current_principal().tenant_id == tenant_id
 
     return create_agent(
-        model=model,
-        tools=evidence_tools(observer, publish),
-        system_prompt=SYSTEM_PROMPT,
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        mcp=mcp,
-        middleware=[
-            PublicationGate(observer),
-            summarizer(model),
-        ],
-        policy=policy,
-        checkpointer=checkpointer,
-        checkpoint_authorizer=authorize if checkpointer is not None else None,
-        loop_policy=loop_policy(mode),
-        loop_observer=observer,
-        refresh=RefreshEngine(
-            RefreshEngineConfig(
-                source=refresh_source or WorkspaceRefreshSource(),
-                operation=refresh_operation(store, observer, policy),
-            )
-        ),
-        observers=observers,
+        AgentConfig(
+            model=model,
+            tools=evidence_tools(observer, publish),
+            system_prompt=SYSTEM_PROMPT,
+            middleware=[
+                PublicationGate(observer),
+                summarizer(model),
+            ],
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            capabilities=CapabilityConfig(mcp=mcp),
+            policy=policy,
+            checkpoint=CheckpointConfig(
+                checkpointer=checkpointer,
+                authorizer=authorize if checkpointer is not None else None,
+            ),
+            loop=LoopConfig(policy=loop_policy(mode), observer=observer),
+            refresh=RefreshEngine(
+                RefreshEngineConfig(
+                    source=refresh_source or WorkspaceRefreshSource(),
+                    operation=refresh_operation(store, observer, policy),
+                )
+            ),
+            observability=ObservabilityConfig(observers=observers),
+        )
     )
 
 

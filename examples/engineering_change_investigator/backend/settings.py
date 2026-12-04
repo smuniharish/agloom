@@ -40,9 +40,7 @@ class Settings:
     browser_channel: str | None
     browser_sandbox: bool
     browser_output_dir: Path
-    metrics_enabled: bool
-    metrics_host: str
-    metrics_port: int
+    observability_enabled: bool
     investigation_timeout: float
     approval_ttl_seconds: float
 
@@ -83,9 +81,7 @@ class Settings:
                     str(Path(tempfile.gettempdir()) / APPLICATION_ID / "browser"),
                 )
             ),
-            metrics_enabled=_flag(env, "METRICS_ENABLED", default=False),
-            metrics_host=env.get("METRICS_HOST", "127.0.0.1"),
-            metrics_port=_number(env, "METRICS_PORT", 9468, int),
+            observability_enabled=_flag(env, "METRICS_ENABLED", default=False),
             investigation_timeout=_number(env, "INVESTIGATION_TIMEOUT_SECONDS", 240.0),
             approval_ttl_seconds=_number(env, "APPROVAL_TTL_SECONDS", 86_400.0),
         )

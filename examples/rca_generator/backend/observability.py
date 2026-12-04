@@ -1,40 +1,69 @@
 """Environment-driven telemetry for the RCA generator.
 
 Telemetry is off unless `AGLOOM_OBSERVABILITY_ENABLED` is true. When it is on,
-every Agloom event is logged with structlog and exported as Prometheus metrics
-on `AGLOOM_METRICS_HOST:AGLOOM_METRICS_PORT`. When both `LANGFUSE_PUBLIC_KEY`
-and `LANGFUSE_SECRET_KEY` are set, runs are also traced in Langfuse; the
-Langfuse SDK reads its keys and `LANGFUSE_BASE_URL` from the environment, so
-no credential passes through this module.
+every Agloom event is logged with structlog and recorded as OpenTelemetry spans
+and metrics. When `OTEL_EXPORTER_OTLP_ENDPOINT` is set (for example the shared
+Collector at `http://otel-collector:4317`), they are exported over OTLP gRPC;
+`OTEL_EXPORTER_OTLP_INSECURE=true` selects plaintext gRPC and
+`OTEL_SERVICE_NAME` overrides the default service name. When both
+`LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are set, runs are also traced
+in Langfuse; the Langfuse SDK reads its keys and `LANGFUSE_BASE_URL` from the
+environment, so no credential passes through this module.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Mapping
+import socket
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
-from prometheus_client import CollectorRegistry
+from agloom import (
+    LangfuseObserver,
+    LoggingObserver,
+    Observer,
+    Telemetry,
+    TelemetryConfig,
+)
 
-from agloom import LangfuseObserver, LoggingObserver, Observer, PrometheusObserver
+if TYPE_CHECKING:
+    from opentelemetry.sdk.metrics.export import MetricReader
+
+SERVICE_NAME = "rca-generator"
 
 _ENABLED = frozenset({"1", "true", "yes", "on"})
 
 
 @dataclass(frozen=True)
-class Telemetry:
+class AppTelemetry:
     """The observers passed to the agent; empty when telemetry is disabled."""
 
     observers: tuple[Observer, ...] = ()
+    telemetry: Telemetry | None = None
 
     def shutdown(self) -> None:
-        """Flush and release every observer, in reverse order of creation."""
+        """Release every observer in reverse order, then the OTel providers."""
         for observer in reversed(self.observers):
             observer.shutdown()
+        self.shutdown_providers()
+
+    def shutdown_providers(self) -> None:
+        """Flush and release the OTel providers once the agent closed its observers."""
+        if self.telemetry is not None:
+            self.telemetry.shutdown()
+
+
+def _flag(name: str) -> bool:
+    return os.getenv(name, "").strip().casefold() in _ENABLED
 
 
 def observability_enabled() -> bool:
-    return os.getenv("AGLOOM_OBSERVABILITY_ENABLED", "").strip().casefold() in _ENABLED
+    return _flag("AGLOOM_OBSERVABILITY_ENABLED")
+
+
+def otlp_endpoint() -> str | None:
+    return os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
 
 
 def langfuse_configured() -> bool:
@@ -46,37 +75,41 @@ def langfuse_configured() -> bool:
     return public_key
 
 
-def metrics_port(default: int) -> int:
-    return int(os.getenv("AGLOOM_METRICS_PORT", str(default)))
+def telemetry_config(
+    *, component: str = "api", metric_readers: Sequence[MetricReader] = ()
+) -> TelemetryConfig:
+    """Build the OpenTelemetry configuration from the environment."""
+    return TelemetryConfig(
+        service_name=os.getenv("OTEL_SERVICE_NAME", "").strip() or SERVICE_NAME,
+        resource_attributes={
+            "service.instance.id": f"{socket.gethostname()}/{component}"
+        },
+        otlp_endpoint=otlp_endpoint(),
+        otlp_insecure=_flag("OTEL_EXPORTER_OTLP_INSECURE"),
+        metric_readers=tuple(metric_readers),
+    )
 
 
 def start_telemetry(
-    namespace: str, *, default_metrics_port: int, metadata: Mapping[str, str]
-) -> Telemetry:
-    """Create the configured observers and start the Prometheus endpoint."""
+    *, metadata: Mapping[str, str], metric_readers: Sequence[MetricReader] = ()
+) -> AppTelemetry:
+    """Create the configured observers and OpenTelemetry providers."""
     if not observability_enabled():
-        return Telemetry()
+        return AppTelemetry()
     langfuse = langfuse_configured()
-    prometheus = PrometheusObserver(
-        registry=CollectorRegistry(), namespace=f"agloom_{namespace}"
-    )
-    prometheus.start_http_server(
-        metrics_port(default_metrics_port),
-        address=os.getenv("AGLOOM_METRICS_HOST", "127.0.0.1"),
-    )
-    observers: list[Observer] = [LoggingObserver(), prometheus]
+    telemetry = Telemetry(telemetry_config(metric_readers=metric_readers))
+    observers: list[Observer] = [LoggingObserver(), telemetry.observer()]
     if langfuse:
         observers.append(LangfuseObserver(event_metadata=metadata))
-    return Telemetry(tuple(observers))
+    return AppTelemetry(tuple(observers), telemetry)
 
 
-def observability_status(default_metrics_port: int) -> dict[str, object]:
+def observability_status() -> dict[str, object]:
     """Describe the telemetry configuration without exposing credentials."""
     enabled = observability_enabled()
     return {
         "enabled": enabled,
-        "prometheus": enabled,
-        "metrics_port": metrics_port(default_metrics_port),
+        "otlp": enabled and otlp_endpoint() is not None,
         "langfuse": enabled
         and bool(os.getenv("LANGFUSE_PUBLIC_KEY"))
         and bool(os.getenv("LANGFUSE_SECRET_KEY")),

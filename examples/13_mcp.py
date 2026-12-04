@@ -21,7 +21,7 @@ from pathlib import Path
 from _support import real_model, verified_text
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
-from agloom import create_agent
+from agloom import AgentConfig, CapabilityConfig, TopologyConfig, create_agent
 
 OPS_SERVER = {
     "mcpServers": {
@@ -43,7 +43,13 @@ async def main() -> None:
                 refresh=RefreshPolicy(on_register=True),
             )
         )
-        agent = create_agent(model=real_model(), mcp=runtime, pattern="react")
+        agent = create_agent(
+            AgentConfig(
+                model=real_model(),
+                topology=TopologyConfig(pattern="react"),
+                capabilities=CapabilityConfig(mcp=runtime),
+            )
+        )
 
         selection = await agent.aroute_capabilities("Check the billing service.")
         assert "ops__service_status" in selection.tool_names, selection.names

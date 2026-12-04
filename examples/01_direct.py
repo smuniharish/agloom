@@ -13,7 +13,7 @@ Run:
 from _support import real_model, verified_text
 from langchain_core.tools import tool
 
-from agloom import AgentEvent, EventName, create_agent
+from agloom import AgentConfig, AgentEvent, EventName, ObservabilityConfig, create_agent
 
 lookups: list[str] = []
 
@@ -28,7 +28,11 @@ def exchange_rate(currency: str) -> str:
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(), tools=[exchange_rate], observers=[events.append]
+        AgentConfig(
+            model=real_model(),
+            tools=[exchange_rate],
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
 
     answer = agent.invoke("What is 6 multiplied by 7? Answer in one short sentence.")

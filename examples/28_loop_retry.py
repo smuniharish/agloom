@@ -12,10 +12,13 @@ Run:
 from _support import real_model, verified_text
 
 from agloom import (
+    AgentConfig,
     LoopAction,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
     ModelLoopEvaluator,
+    TopologyConfig,
     create_agent,
 )
 
@@ -33,13 +36,17 @@ def exchange_rate(base: str, quote: str) -> str:
 def main() -> None:
     model = real_model()
     agent = create_agent(
-        model=model,
-        tools=[exchange_rate],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=3, allow_retry=True, max_retries=2),
-        loop_evaluator=ModelLoopEvaluator(
-            model, criteria="Complete when the answer states the EUR/USD rate."
-        ),
+        AgentConfig(
+            model=model,
+            tools=[exchange_rate],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3, allow_retry=True, max_retries=2),
+                evaluator=ModelLoopEvaluator(
+                    model, criteria="Complete when the answer states the EUR/USD rate."
+                ),
+            ),
+        )
     )
 
     result = agent.invoke_loop("What is the current EUR to USD exchange rate?")

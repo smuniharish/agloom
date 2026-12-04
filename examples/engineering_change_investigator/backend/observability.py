@@ -1,88 +1,110 @@
-"""Application telemetry: structured logs, Prometheus metrics, and Langfuse traces.
+"""Application telemetry: structured logs, OpenTelemetry, and Langfuse traces.
 
-Agloom ships the observers; this module decides which ones the application
-uses. Metric names keep the `agloom_engineering_change_investigator_` prefix
-that the shared Grafana dashboard queries.
+Agloom ships the observers and the OpenTelemetry providers; this module decides
+which ones the application uses. Spans and metrics are exported over OTLP to an
+OpenTelemetry Collector, which serves them to Prometheus.
 """
 
 from __future__ import annotations
 
 import os
-from collections.abc import Callable, Mapping
+import socket
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 
-from prometheus_client import CollectorRegistry
+from opentelemetry.sdk.metrics.export import MetricReader
 
 from agloom import (
     AgentEvent,
     LangfuseObserver,
     LoggingObserver,
     Observer,
-    PrometheusObserver,
+    Telemetry,
+    TelemetryConfig,
 )
 
 from .settings import APPLICATION_ID, TENANT_ID, Settings
 
-METRICS_NAMESPACE = "agloom_engineering_change_investigator"
+SERVICE_NAME = "engineering-change-investigator"
+COMPONENT = "api"
+
+_TRUE = frozenset({"1", "true", "yes", "on"})
+_FALSE = frozenset({"0", "false", "no", "off"})
 
 EventObserver = Observer | Callable[[AgentEvent], object]
 
 
-@dataclass
-class Telemetry:
-    """The observers of one application instance and their metrics endpoint."""
+@dataclass(frozen=True)
+class AppTelemetry:
+    """The observers and OpenTelemetry providers of one application instance."""
 
     observers: tuple[EventObserver, ...]
-    registry: CollectorRegistry
-    prometheus: PrometheusObserver
+    telemetry: Telemetry | None
     langfuse: LangfuseObserver | None
-    metrics_enabled: bool
-    metrics_host: str
-    metrics_port: int
-
-    def start(self) -> None:
-        """Serve the metrics registry when metrics are enabled."""
-        if self.metrics_enabled:
-            self.prometheus.start_http_server(
-                self.metrics_port, address=self.metrics_host
-            )
 
     def status(self) -> dict[str, object]:
         """Return the non-sensitive telemetry configuration."""
         return {
-            "logging": True,
-            "prometheus": self.metrics_enabled,
-            "metrics_port": self.prometheus.server_port,
+            "enabled": self.telemetry is not None,
+            "otlp": self.telemetry is not None
+            and self.telemetry.config.otlp_endpoint is not None,
             "langfuse": self.langfuse is not None,
         }
 
+    def close_providers(self) -> None:
+        """Flush and shut down the OpenTelemetry providers; later calls do nothing."""
+        if self.telemetry is not None:
+            self.telemetry.shutdown()
+
     def shutdown(self) -> None:
-        """Flush and stop every observer."""
+        """Shut the observers down in reverse order, then the providers."""
         for observer in reversed(self.observers):
             if isinstance(observer, Observer):
                 observer.shutdown()
+        self.close_providers()
 
 
-def build_telemetry(
-    settings: Settings, environ: Mapping[str, str] | None = None
-) -> Telemetry:
+def start_telemetry(
+    settings: Settings,
+    environ: Mapping[str, str] | None = None,
+    *,
+    metric_readers: Sequence[MetricReader] = (),
+) -> AppTelemetry:
     """Create the observers configured by `settings` and the environment.
 
-    Langfuse tracing is enabled when `LANGFUSE_PUBLIC_KEY` and
-    `LANGFUSE_SECRET_KEY` are both set; `LANGFUSE_BASE_URL` selects the server.
+    Nothing is observed unless `settings.observability_enabled`. When enabled,
+    `OTEL_EXPORTER_OTLP_ENDPOINT` selects the Collector that receives spans and
+    metrics (nothing is exported without it), `OTEL_EXPORTER_OTLP_INSECURE`
+    selects plaintext gRPC (by default, for `http://` endpoints), and
+    `OTEL_SERVICE_NAME` overrides the service name. Langfuse tracing is added
+    when `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` are both set;
+    `LANGFUSE_BASE_URL` selects the server.
 
     Raises:
-        ValueError: If only one Langfuse key is configured.
+        ValueError: If only one Langfuse key is configured or
+            `OTEL_EXPORTER_OTLP_INSECURE` is not a boolean.
     """
     env = os.environ if environ is None else environ
-    registry = CollectorRegistry()
-    prometheus = PrometheusObserver(registry=registry, namespace=METRICS_NAMESPACE)
     public_key = env.get("LANGFUSE_PUBLIC_KEY") or None
     secret_key = env.get("LANGFUSE_SECRET_KEY") or None
     if (public_key is None) != (secret_key is None):
         raise ValueError(
             "LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY must be configured together"
         )
+    if not settings.observability_enabled:
+        return AppTelemetry(observers=(), telemetry=None, langfuse=None)
+    endpoint = env.get("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
+    telemetry = Telemetry(
+        TelemetryConfig(
+            service_name=env.get("OTEL_SERVICE_NAME", "").strip() or SERVICE_NAME,
+            resource_attributes={
+                "service.instance.id": f"{socket.gethostname()}/{COMPONENT}"
+            },
+            otlp_endpoint=endpoint,
+            otlp_insecure=_insecure(env, endpoint),
+            metric_readers=tuple(metric_readers),
+        )
+    )
     langfuse = (
         LangfuseObserver(
             public_key=public_key,
@@ -95,15 +117,18 @@ def build_telemetry(
     )
     observers: tuple[EventObserver, ...] = (
         LoggingObserver(),
-        prometheus,
+        telemetry.observer(),
         *((langfuse,) if langfuse is not None else ()),
     )
-    return Telemetry(
-        observers=observers,
-        registry=registry,
-        prometheus=prometheus,
-        langfuse=langfuse,
-        metrics_enabled=settings.metrics_enabled,
-        metrics_host=settings.metrics_host,
-        metrics_port=settings.metrics_port,
-    )
+    return AppTelemetry(observers=observers, telemetry=telemetry, langfuse=langfuse)
+
+
+def _insecure(env: Mapping[str, str], endpoint: str | None) -> bool:
+    raw = env.get("OTEL_EXPORTER_OTLP_INSECURE", "").strip().casefold()
+    if not raw:
+        return endpoint is not None and endpoint.startswith("http://")
+    if raw in _TRUE:
+        return True
+    if raw in _FALSE:
+        return False
+    raise ValueError("OTEL_EXPORTER_OTLP_INSECURE must be a boolean")

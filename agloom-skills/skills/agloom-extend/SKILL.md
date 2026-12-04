@@ -10,7 +10,7 @@ description: >-
   the ArchitectureCompiler. Also use it to test or debug such an extension:
   an observer that breaks or slows runs, a loop that never completes, or a
   filter that hides the wrong tools. Do not use it to build an application
-  with create_agent, write policy rules, or configure the bundled Prometheus
+  with create_agent, write policy rules, or configure the bundled OpenTelemetry
   and Langfuse observers; the agloom skill covers those.
 license: Apache-2.0
 compatibility: >-
@@ -25,17 +25,17 @@ metadata:
 # Extending Agloom
 
 Agloom's extension points are small abstract base classes and protocols,
-passed to `create_agent()`. None of them needs a live model to test:
+passed to `create_agent()` through `AgentConfig`. None of them needs a live model to test:
 
 | Extension | Contract | Pass it as |
 |---|---|---|
-| Telemetry sink | `Observer` (`on_event`, optional `callback_handlers`, `flush`, `shutdown`) | `observers=[...]` |
-| Objective check | `LoopEvaluator` (`evaluate`), optionally `AsyncLoopEvaluator` (`aevaluate`) | `loop_evaluator=` |
-| Signal extraction | `LoopObserver` (`observe`) | `loop_observer=` |
-| Next action | `LoopController` (`decide`) | `loop_controller=` |
-| Tool visibility | `CapabilityFilter` (`allows`) inside `DefaultCapabilityRouter`, or a whole `CapabilityRouter` | `capability_router=` |
-| Execution choice | `Strategy` (`decide`) | `strategy=` |
-| Topology graph | `Topology` (`name`, `build`) inside `ArchitectureCompiler(topologies=...)` | `compiler=` |
+| Telemetry sink | `Observer` (`on_event`, optional `callback_handlers`, `flush`, `shutdown`) | `ObservabilityConfig(observers=[...])` |
+| Objective check | `LoopEvaluator` (`evaluate`), optionally `AsyncLoopEvaluator` (`aevaluate`) | `LoopConfig(evaluator=...)` |
+| Signal extraction | `LoopObserver` (`observe`) | `LoopConfig(observer=...)` |
+| Next action | `LoopController` (`decide`) | `LoopConfig(controller=...)` |
+| Tool visibility | `CapabilityFilter` (`allows`) inside `DefaultCapabilityRouter`, or a whole `CapabilityRouter` | `CapabilityConfig(router=...)` |
+| Execution choice | `Strategy` (`decide`) | `TopologyConfig(strategy=...)` |
+| Topology graph | `Topology` (`name`, `build`) inside `ArchitectureCompiler(topologies=...)` | `TopologyConfig(compiler=...)` |
 
 Pick the workflow that matches the task. Prefer the narrowest extension: a
 filter over a router, an evaluator over a controller.
@@ -49,8 +49,9 @@ filter over a router, an evaluator over a controller.
    the project's tests and run them until they pass.
 3. Run `python scripts/check_extension.py module:factory` from the project
    root. Fix the first broken promise and repeat until all hold.
-4. Pass it with `observers=[MyObserver(...)]` and call `agent.flush()` and
-   `agent.shutdown()` from the application's shutdown hook.
+4. Pass it with `ObservabilityConfig(observers=[MyObserver(...)])` and call `agent.close()`,
+   which flushes and shuts the observers down, from the application's shutdown
+   hook.
 
 Read [references/observers.md](references/observers.md) for the event
 catalog, payloads, and LangChain callback handlers.
@@ -64,8 +65,8 @@ catalog, payloads, and LangChain callback handlers.
 2. Copy `assets/test_loop_evaluator.py` and run it until it passes.
 3. Run `python scripts/check_extension.py module:factory`; it also drives a
    real loop to termination with a scripted model.
-4. Pass it with `loop_evaluator=` and a `LoopPolicy(max_iterations=...)`.
-   Replace `loop_observer=` or `loop_controller=` only when the evaluator
+4. Pass it with `LoopConfig(evaluator=..., policy=LoopPolicy(max_iterations=...))`.
+   Replace the loop `observer` or `controller` only when the evaluator
    cannot express the need.
 
 Read [references/loop-components.md](references/loop-components.md) for the
@@ -74,7 +75,7 @@ observation and evaluation fields, and the controller contract.
 ## Workflow: capability routing, strategy, or topology
 
 1. For tool visibility, subclass `CapabilityFilter` and pass
-   `capability_router=DefaultCapabilityRouter(capability_filter=MyFilter())`.
+   `CapabilityConfig(router=DefaultCapabilityRouter(capability_filter=MyFilter()))`.
    Check it with `scripts/check_extension.py`. Read
    [references/capability-routing.md](references/capability-routing.md).
 2. For execution choice or a replacement topology builder, read
@@ -95,13 +96,13 @@ observation and evaluation fields, and the controller contract.
 - Agloom logs and skips an observer that raises, so a broken observer fails
   silently. Test it; don't rely on errors surfacing.
 - Event payloads never contain prompts, tool arguments, or credentials. Do not
-  add them through `event_metadata=` either.
+  add them through `LangfuseObserver(event_metadata=...)` either.
 - `DefaultLoopEvaluator` completes only on explicit signals:
   `objective_complete`, `validation_passed`, or `objective_progress == 1.0`.
   An evaluator that never sets one runs until the budget ends.
 - Evaluators must be deterministic for the same inputs: a resumed loop
   re-evaluates recorded observations.
-- With a custom `loop_observer` and no evaluator, Agloom uses
+- With a custom `LoopConfig(observer=...)` and no evaluator, Agloom uses
   `DefaultLoopEvaluator`, not the model evaluator.
 - A `CapabilityFilter` controls visibility only. Execution is still governed
   by the `PolicyManager`; never use a filter as a security boundary alone.

@@ -24,7 +24,13 @@ from agentbarrier.runtime import (
     SQLiteRuntimeStore,
 )
 
-from agloom import PolicyManager, PolicyViolationError, create_agent
+from agloom import (
+    AgentConfig,
+    PolicyManager,
+    PolicyViolationError,
+    TopologyConfig,
+    create_agent,
+)
 
 CUSTOMERS = {"C-100": "Berlin", "C-200": "Munich", "C-300": "Berlin"}
 exports: list[str] = []
@@ -69,10 +75,12 @@ def main() -> None:
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         store = SQLiteRuntimeStore(Path(folder) / "agentbarrier.db")
         agent = create_agent(
-            model=real_model(),
-            tools=[search_customers, export_customers, delete_customer],
-            pattern="react",
-            policy=PolicyManager(policy=CRM_POLICY, store=store),
+            AgentConfig(
+                model=real_model(),
+                tools=[search_customers, export_customers, delete_customer],
+                topology=TopologyConfig(pattern="react"),
+                policy=PolicyManager(policy=CRM_POLICY, store=store),
+            )
         )
         assert "delete_customer" not in agent.capabilities.names, "hidden"
 

@@ -5,7 +5,7 @@ from agloom.observability.events import AgentEvent, EventName
 from agloom.observability.langfuse import LangfuseObserver
 from agloom.observability.logging import LoggingObserver
 from agloom.observability.opentelemetry import OpenTelemetryObserver
-from agloom.observability.prometheus import PrometheusObserver
+from agloom.observability.telemetry import Telemetry, TelemetryConfig
 
 __all__ = [
     "AgentEvent",
@@ -14,5 +14,6 @@ __all__ = [
     "LoggingObserver",
     "Observer",
     "OpenTelemetryObserver",
-    "PrometheusObserver",
+    "Telemetry",
+    "TelemetryConfig",
 ]

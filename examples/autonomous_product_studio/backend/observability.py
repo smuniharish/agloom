@@ -1,27 +1,39 @@
 """Environment-driven observability for the Product Studio API and worker.
 
-Agloom ships the observers; this module decides which ones the application
-runs. Prometheus metrics use the `agloom_autonomous_product_studio` prefix and
-include the procrastinate job queue, so the shared Grafana dashboard can chart
-runs, policy outcomes, loop decisions, and queue health.
+Agloom ships the observers and the OpenTelemetry providers; this module decides
+which ones the application runs. Spans and metrics are exported over OTLP to the
+shared OpenTelemetry Collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set. Next to
+Agloom's `agloom.*` instruments, the procrastinate job queue is reported as
+`autonomous_product_studio.jobs{status}` and
+`autonomous_product_studio.queue.oldest_job_age`, so the shared Grafana
+dashboard can chart runs, policy outcomes, loop decisions, and queue health.
 """
 
 from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Iterable, Iterator
-from typing import Any
+import socket
+import threading
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 
 import psycopg
-from agloom import LangfuseObserver, LoggingObserver, Observer, PrometheusObserver
-from prometheus_client import REGISTRY
-from prometheus_client.core import GaugeMetricFamily
-from prometheus_client.registry import Collector
+from agloom import (
+    LangfuseObserver,
+    LoggingObserver,
+    Observer,
+    Telemetry,
+    TelemetryConfig,
+)
+from opentelemetry.metrics import CallbackOptions, Meter, Observation
+from opentelemetry.sdk.metrics.export import MetricReader
 
 APPLICATION_ID = "autonomous-product-studio"
-METRICS_NAMESPACE = "agloom_autonomous_product_studio"
-DEFAULT_METRICS_PORT = 9469
+SERVICE_NAME = APPLICATION_ID
+METER_NAME = "autonomous_product_studio"
+JOBS_METRIC = f"{METER_NAME}.jobs"
+OLDEST_JOB_AGE_METRIC = f"{METER_NAME}.queue.oldest_job_age"
 _TRUE_VALUES = {"1", "true", "yes", "on"}
 _LOGGER = logging.getLogger(__name__)
 
@@ -30,8 +42,8 @@ def observability_enabled() -> bool:
     return os.getenv("AGLOOM_OBSERVABILITY_ENABLED", "").casefold() in _TRUE_VALUES
 
 
-def metrics_port() -> int:
-    return int(os.getenv("AGLOOM_METRICS_PORT", str(DEFAULT_METRICS_PORT)))
+def otlp_endpoint() -> str | None:
+    return os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
 
 
 def langfuse_configured() -> bool:
@@ -47,22 +59,74 @@ def langfuse_configured() -> bool:
     )
 
 
-def build_observers(*, database_url: str | None = None) -> tuple[Observer, ...]:
-    """Create the configured observers and start the metrics endpoint.
+def telemetry_config(
+    component: str, *, metric_readers: Sequence[MetricReader] = ()
+) -> TelemetryConfig:
+    """The OpenTelemetry configuration of one process (`api` or `worker`)."""
+    return TelemetryConfig(
+        service_name=os.getenv("OTEL_SERVICE_NAME", "").strip() or SERVICE_NAME,
+        resource_attributes={
+            "service.instance.id": f"{socket.gethostname()}/{component}"
+        },
+        otlp_endpoint=otlp_endpoint(),
+        otlp_insecure=os.getenv("OTEL_EXPORTER_OTLP_INSECURE", "").casefold()
+        in _TRUE_VALUES,
+        metric_readers=tuple(metric_readers),
+    )
 
-    Returns no observers unless `AGLOOM_OBSERVABILITY_ENABLED` is true. Langfuse
-    is added only when both Langfuse keys are configured.
+
+@dataclass(frozen=True)
+class AppTelemetry:
+    """The observers and OpenTelemetry providers owned by one process."""
+
+    observers: tuple[Observer, ...] = ()
+    telemetry: Telemetry | None = None
+    _closed: threading.Event = field(
+        default_factory=threading.Event, init=False, repr=False, compare=False
+    )
+
+    def shutdown(self) -> None:
+        """Flush and stop observers in reverse order, then the providers.
+
+        One failing observer never blocks the others; later calls do nothing.
+        """
+        if self._closed.is_set():
+            return
+        self._closed.set()
+        for observer in reversed(self.observers):
+            try:
+                observer.flush()
+                observer.shutdown()
+            except Exception:
+                _LOGGER.exception(
+                    "observer %s failed to shut down", type(observer).__name__
+                )
+        if self.telemetry is not None:
+            self.telemetry.shutdown()
+
+
+def start_telemetry(
+    component: str = "api",
+    *,
+    database_url: str | None = None,
+    metric_readers: Sequence[MetricReader] = (),
+) -> AppTelemetry:
+    """Create the configured observers and OpenTelemetry providers.
+
+    Returns no observers unless `AGLOOM_OBSERVABILITY_ENABLED` is true. Queue
+    gauges are registered when `database_url` is given; Langfuse is added only
+    when both Langfuse keys are configured.
     """
     if not observability_enabled():
-        return ()
-    prometheus = PrometheusObserver(namespace=METRICS_NAMESPACE)
+        return AppTelemetry()
+    use_langfuse = langfuse_configured()
+    telemetry = Telemetry(telemetry_config(component, metric_readers=metric_readers))
     if database_url:
-        register_queue_metrics(database_url)
-    prometheus.start_http_server(
-        metrics_port(), address=os.getenv("AGLOOM_METRICS_HOST", "127.0.0.1")
-    )
-    observers: list[Observer] = [LoggingObserver(), prometheus]
-    if langfuse_configured():
+        JobQueueMetrics(database_url).register(
+            telemetry.meter_provider.get_meter(METER_NAME)
+        )
+    observers: list[Observer] = [LoggingObserver(), telemetry.observer()]
+    if use_langfuse:
         observers.append(
             LangfuseObserver(
                 public_key=os.environ["LANGFUSE_PUBLIC_KEY"],
@@ -71,19 +135,7 @@ def build_observers(*, database_url: str | None = None) -> tuple[Observer, ...]:
                 event_metadata={"application_id": APPLICATION_ID},
             )
         )
-    return tuple(observers)
-
-
-def shutdown_observers(observers: Iterable[Observer]) -> None:
-    """Flush and stop observers; one failing observer never blocks the others."""
-    for observer in observers:
-        try:
-            observer.flush()
-            observer.shutdown()
-        except Exception:
-            _LOGGER.exception(
-                "observer %s failed to shut down", type(observer).__name__
-            )
+    return AppTelemetry(observers=tuple(observers), telemetry=telemetry)
 
 
 def observability_status() -> dict[str, object]:
@@ -91,34 +143,47 @@ def observability_status() -> dict[str, object]:
     enabled = observability_enabled()
     return {
         "enabled": enabled,
-        "prometheus": enabled,
-        "metrics_port": metrics_port(),
+        "otlp": enabled and otlp_endpoint() is not None,
         "langfuse": enabled and langfuse_configured(),
     }
 
 
-class JobQueueCollector(Collector):
-    """Reports procrastinate queue depth and age at scrape time."""
+class JobQueueMetrics:
+    """Reports procrastinate queue depth and age whenever metrics are collected."""
 
     def __init__(self, database_url: str) -> None:
         self._database_url = database_url
 
-    def collect(self) -> Iterator[Any]:
-        jobs = GaugeMetricFamily(
-            f"{METRICS_NAMESPACE}_jobs",
-            "Procrastinate jobs by status.",
-            labels=["status"],
+    def register(self, meter: Meter) -> None:
+        meter.create_observable_gauge(
+            JOBS_METRIC,
+            callbacks=[self.jobs],
+            unit="{job}",
+            description="Procrastinate jobs by status.",
         )
-        oldest = GaugeMetricFamily(
-            f"{METRICS_NAMESPACE}_oldest_queued_job_seconds",
-            "Age of the oldest job waiting in the queue.",
+        meter.create_observable_gauge(
+            OLDEST_JOB_AGE_METRIC,
+            callbacks=[self.oldest_queued_job_age],
+            unit="s",
+            description="Age of the oldest job waiting in the queue.",
         )
+
+    def jobs(self, options: CallbackOptions | None = None) -> list[Observation]:
         try:
             with psycopg.connect(self._database_url, connect_timeout=2) as db:
-                for status, count in db.execute(
+                rows = db.execute(
                     "SELECT status::text, count(*) FROM procrastinate_jobs GROUP BY status"
-                ).fetchall():
-                    jobs.add_metric([status], float(count))
+                ).fetchall()
+        except psycopg.Error:
+            _LOGGER.warning("job queue metrics are unavailable")
+            return []
+        return [Observation(float(count), {"status": status}) for status, count in rows]
+
+    def oldest_queued_job_age(
+        self, options: CallbackOptions | None = None
+    ) -> list[Observation]:
+        try:
+            with psycopg.connect(self._database_url, connect_timeout=2) as db:
                 age = db.execute(
                     """SELECT COALESCE(EXTRACT(EPOCH FROM
                               now() - min(COALESCE(j.scheduled_at, e.at))), 0)
@@ -130,17 +195,5 @@ class JobQueueCollector(Collector):
                 ).fetchone()
         except psycopg.Error:
             _LOGGER.warning("job queue metrics are unavailable")
-            return
-        oldest.add_metric([], float(age[0]) if age else 0.0)
-        yield jobs
-        yield oldest
-
-
-_QUEUE_COLLECTOR: JobQueueCollector | None = None
-
-
-def register_queue_metrics(database_url: str) -> None:
-    global _QUEUE_COLLECTOR
-    if _QUEUE_COLLECTOR is None:
-        _QUEUE_COLLECTOR = JobQueueCollector(database_url)
-        REGISTRY.register(_QUEUE_COLLECTOR)
+            return []
+        return [Observation(float(age[0]) if age else 0.0)]

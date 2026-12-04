@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 import time
 from collections.abc import Callable
@@ -13,23 +14,29 @@ from hypothesis import strategies as st
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import tool
 from langgraph.types import interrupt
+from pydantic import ValidationError
 
 from agloom import (
     BREAKPOINT_INTERRUPT,
+    AgentConfig,
     ArchitectureCompiler,
     ArchitectureSpec,
     CancellationError,
+    CheckpointConfig,
     CompilationError,
     ConfigurationError,
     EventName,
     ExecutionError,
     ExecutionLimits,
     ExecutionPaused,
+    ObservabilityConfig,
     PipelineStage,
     TopologyArtifact,
     TopologyBuildContext,
+    TopologyConfig,
     TopologyName,
     WorkerSpec,
+    WorkerTimeoutError,
     create_agent,
 )
 from agloom.topology._shared import (
@@ -115,7 +122,11 @@ class TestReact:
                 (anything, tool_call("add", {"a": 2, "b": 3})),
             )
         )
-        agent = create_agent(model=scripted, tools=[add], pattern="react")
+        agent = create_agent(
+            AgentConfig(
+                model=scripted, tools=[add], topology=TopologyConfig(pattern="react")
+            )
+        )
         assert agent.invoke("Add 2 and 3").text == "The sum is 5."
         assert scripted.calls[0].tools == ("add",)
         replayed = scripted.calls[1].messages
@@ -133,17 +144,21 @@ class TestReact:
             return "recorded"
 
         agent = create_agent(
-            model=model(
-                script(
-                    (lambda call: call.last.type == "tool", "Recorded."),
-                    (anything, tool_call("record", {"value": 7})),
-                )
-            ),
-            tools=[record],
-            pattern="react",
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
-            interrupt_before=["tools"],
+            AgentConfig(
+                model=model(
+                    script(
+                        (lambda call: call.last.type == "tool", "Recorded."),
+                        (anything, tool_call("record", {"value": 7})),
+                    )
+                ),
+                tools=[record],
+                topology=TopologyConfig(pattern="react"),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver,
+                    authorizer=allow_threads,
+                    interrupt_before=["tools"],
+                ),
+            )
         )
         config = {"configurable": {"thread_id": "react-breakpoint"}}
         with pytest.raises(ExecutionPaused) as paused:
@@ -171,11 +186,15 @@ class TestReact:
             )
         )
         agent = create_agent(
-            model=scripted,
-            pattern="planner",
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
-            interrupt_after=["plan"],
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="planner"),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver,
+                    authorizer=allow_threads,
+                    interrupt_after=["plan"],
+                ),
+            )
         )
         config = {"configurable": {"thread_id": "planner-breakpoint"}}
         paused = agent.invoke_loop("Plan it", config)
@@ -187,12 +206,17 @@ class TestReact:
 
 
 class TestSupervisor:
-    def agent(self, scripted: ScriptedChatModel, **options: Any) -> Any:
+    def agent(
+        self, scripted: ScriptedChatModel, limits: ExecutionLimits | None = None
+    ) -> Any:
         return create_agent(
-            model=scripted,
-            pattern="supervisor",
-            workers=[RESEARCHER, WRITER],
-            **options,
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                limits=limits or ExecutionLimits(),
+            )
         )
 
     def test_delegates_then_finishes_with_answer(
@@ -258,11 +282,15 @@ class TestSupervisor:
         assert sum(c.wants("SupervisorRoute") for c in scripted.calls) == 1
 
     def test_reserved_names(self, model: Callable[..., ScriptedChatModel]) -> None:
-        with pytest.raises(ConfigurationError, match="reserved worker names"):
+        with pytest.raises(ValidationError, match="reserved worker names"):
             create_agent(
-                model=model(),
-                pattern="supervisor",
-                workers=[WorkerSpec(name="FINISH", description="x")],
+                AgentConfig(
+                    model=model(),
+                    topology=TopologyConfig(
+                        pattern="supervisor",
+                        workers=[WorkerSpec(name="FINISH", description="x")],
+                    ),
+                )
             )
 
 
@@ -298,10 +326,13 @@ class TestWorkerLifecycle:
     ) -> None:
         events = EventLog()
         agent = create_agent(
-            model=model(self.supervisor(lambda call: "The answer is 42.")),
-            pattern="supervisor",
-            workers=[RESEARCHER, WRITER],
-            observers=[events],
+            AgentConfig(
+                model=model(self.supervisor(lambda call: "The answer is 42.")),
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         assert agent.invoke("What is the answer?").text == "42."
         assert self.worker_events(events) == [
@@ -318,15 +349,18 @@ class TestWorkerLifecycle:
     ) -> None:
         events = EventLog()
         agent = create_agent(
-            model=model(
-                script(
-                    (system_has("Combine the board"), "Combined."),
-                    (anything, "A finding."),
-                )
-            ),
-            pattern="blackboard",
-            workers=[RESEARCHER, WRITER],
-            observers=[events],
+            AgentConfig(
+                model=model(
+                    script(
+                        (system_has("Combine the board"), "Combined."),
+                        (anything, "A finding."),
+                    )
+                ),
+                topology=TopologyConfig(
+                    pattern="blackboard", workers=[RESEARCHER, WRITER]
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         assert agent.invoke("Study it").text == "Combined."
         completed = sorted(
@@ -344,10 +378,13 @@ class TestWorkerLifecycle:
 
         events = EventLog()
         agent = create_agent(
-            model=model(self.supervisor(broken)),
-            pattern="supervisor",
-            workers=[RESEARCHER, WRITER],
-            observers=[events],
+            AgentConfig(
+                model=model(self.supervisor(broken)),
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         with pytest.raises(ExecutionError, match="RuntimeError"):
             agent.invoke("What is the answer?")
@@ -368,11 +405,14 @@ class TestWorkerLifecycle:
         events = EventLog()
         agents.append(
             create_agent(
-                model=model(self.supervisor(stop_then_use_a_tool)),
-                tools=[add],
-                pattern="supervisor",
-                workers=[RESEARCHER, WRITER],
-                observers=[events],
+                AgentConfig(
+                    model=model(self.supervisor(stop_then_use_a_tool)),
+                    tools=[add],
+                    topology=TopologyConfig(
+                        pattern="supervisor", workers=[RESEARCHER, WRITER]
+                    ),
+                    observability=ObservabilityConfig(observers=[events]),
+                )
             )
         )
         with pytest.raises(CancellationError):
@@ -398,24 +438,186 @@ class TestWorkerLifecycle:
 
         events = EventLog()
         agent = create_agent(
-            model=model(self.supervisor(researcher)),
-            tools=[ask],
-            pattern="supervisor",
-            workers=[RESEARCHER, WRITER],
-            observers=[events],
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(self.supervisor(researcher)),
+                tools=[ask],
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         config = {"configurable": {"thread_id": "worker-pause"}}
         with pytest.raises(ExecutionPaused):
             agent.invoke("What is the answer?", config)
-        assert self.worker_events(events) == [(EventName.WORKER_STARTED, "researcher")]
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_PAUSED, "researcher"),
+        ]
         assert agent.resume(config, "42").text == "42."
         assert self.worker_events(events) == [
             (EventName.WORKER_STARTED, "researcher"),
-            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_PAUSED, "researcher"),
+            (EventName.WORKER_RESUMED, "researcher"),
             (EventName.WORKER_COMPLETED, "researcher"),
         ]
+
+    def test_only_the_latest_paused_threads_are_remembered(
+        self,
+        model: Callable[..., ScriptedChatModel],
+        saver: Any,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        monkeypatch.setattr("agloom.agent.agent._PAUSED_THREADS", 1)
+
+        @tool
+        def ask(question: str) -> str:
+            """Ask a human."""
+            return str(interrupt(question))
+
+        def researcher(call: Call) -> Any:
+            if call.last.type == "tool":
+                return f"Human said {call.last.text}."
+            return tool_call("ask", {"question": "Which answer?"})
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=model(self.supervisor(researcher)),
+                tools=[ask],
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        first = {"configurable": {"thread_id": "first"}}
+        second = {"configurable": {"thread_id": "second"}}
+        for config in (first, second):
+            with pytest.raises(ExecutionPaused):
+                agent.invoke("What is the answer?", config)
+        events.clear()
+        assert agent.resume(first, "42").text == "42."
+        assert self.worker_events(events)[0] == (
+            EventName.WORKER_STARTED,
+            "researcher",
+        )
+
+    def calls_tool(self, name: str) -> Callable[[Call], Any]:
+        return lambda call: tool_call(name, {})
+
+    async def test_cancelled_async_workers_report_cancellation(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        started = asyncio.Event()
+
+        @tool
+        async def wait() -> str:
+            """Wait for a long time."""
+            started.set()
+            await asyncio.sleep(30)
+            return "done"
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=model(self.supervisor(self.calls_tool("wait"))),
+                tools=[wait],
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        task = asyncio.create_task(agent.ainvoke("What is the answer?"))
+        await asyncio.wait_for(started.wait(), 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_CANCELLED, "researcher"),
+        ]
+        assert EventName.EXECUTION_CANCELLED in events.names
+
+    async def test_async_workers_are_cancelled_at_their_timeout(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        @tool
+        async def wait() -> str:
+            """Wait for a long time."""
+            await asyncio.sleep(30)
+            return "done"
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=model(self.supervisor(self.calls_tool("wait"))),
+                tools=[wait],
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                limits=ExecutionLimits(worker_timeout=0.2),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        started = time.monotonic()
+        with pytest.raises(WorkerTimeoutError, match="researcher"):
+            await agent.ainvoke("What is the answer?")
+        assert time.monotonic() - started < 10
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_TIMED_OUT, "researcher"),
+        ]
+        assert EventName.EXECUTION_FAILED in events.names
+
+    def test_sync_workers_stop_at_the_next_boundary_after_their_timeout(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        @tool
+        def slow() -> str:
+            """Work slowly."""
+            time.sleep(0.3)
+            return "partial"
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=model(self.supervisor(self.calls_tool("slow"))),
+                tools=[slow],
+                topology=TopologyConfig(
+                    pattern="supervisor", workers=[RESEARCHER, WRITER]
+                ),
+                limits=ExecutionLimits(worker_timeout=0.1),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        with pytest.raises(WorkerTimeoutError):
+            agent.invoke("What is the answer?")
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_TIMED_OUT, "researcher"),
+        ]
+        terminal = [
+            name
+            for name, _ in self.worker_events(events)
+            if name != EventName.WORKER_STARTED
+        ]
+        assert len(terminal) == 1
+
+    def test_worker_timeout_is_validated(self) -> None:
+        with pytest.raises(ValueError, match="greater than 0"):
+            ExecutionLimits(worker_timeout=0)
+        with pytest.raises(ValueError, match="finite"):
+            ExecutionLimits(worker_timeout=float("inf"))
+        with pytest.raises(ValueError, match="extra"):
+            ExecutionLimits.model_validate({"worker_timeout_s": 1})
 
 
 class TestSwarm:
@@ -443,7 +645,10 @@ class TestSwarm:
             )
         )
         agent = create_agent(
-            model=scripted, pattern="swarm", workers=[RESEARCHER, WRITER]
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="swarm", workers=[RESEARCHER, WRITER]),
+            )
         )
         assert agent.invoke("Write a report").text == "Swarm answer."
 
@@ -465,10 +670,11 @@ class TestSwarm:
             )
         )
         agent = create_agent(
-            model=scripted,
-            pattern="swarm",
-            workers=[RESEARCHER],
-            limits=ExecutionLimits(max_handoffs=2),
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="swarm", workers=[RESEARCHER]),
+                limits=ExecutionLimits(max_handoffs=2),
+            )
         )
         assert agent.invoke("Loop").text == "Combined: True"
 
@@ -498,7 +704,13 @@ class TestPlanner:
                 (system_has("Combine the step results"), lambda call: call.prompt),
             )
         )
-        answer = create_agent(model=scripted, pattern="planner").invoke("Plan it").text
+        answer = (
+            create_agent(
+                AgentConfig(model=scripted, topology=TopologyConfig(pattern="planner"))
+            )
+            .invoke("Plan it")
+            .text
+        )
         assert "[a] Find A\nresult-a" in answer
         assert "[c] Combine A and B\nresult-c" in answer
         combine = next(c for c in scripted.calls if "Combine A and B" in c.prompt)
@@ -519,9 +731,11 @@ class TestPlanner:
             )
         )
         agent = create_agent(
-            model=scripted,
-            pattern="planner",
-            limits=ExecutionLimits(max_workers=max_workers),
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="planner"),
+                limits=ExecutionLimits(max_workers=max_workers),
+            )
         )
         answer = agent.invoke("Find a, b, and c", {"max_concurrency": 1}).text
         assert all(f"[{name}] Find {name}\nfound" in answer for name in "abc")
@@ -535,8 +749,10 @@ class TestPlanner:
             ]
         }
         agent = create_agent(
-            model=model(script((wants("Plan"), tool_call("Plan", cyclic)))),
-            pattern="planner",
+            AgentConfig(
+                model=model(script((wants("Plan"), tool_call("Plan", cyclic)))),
+                topology=TopologyConfig(pattern="planner"),
+            )
         )
         with pytest.raises(ExecutionError):
             agent.invoke("Plan")
@@ -605,7 +821,12 @@ class TestReflection:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         scripted = model(self.responder([True]))
-        agent = create_agent(model=scripted, pattern="reflection", max_reflections=3)
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="reflection", max_reflections=3),
+            )
+        )
         assert agent.invoke("Answer").text == "Draft."
         assert len(scripted.calls) == 2
 
@@ -613,7 +834,12 @@ class TestReflection:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         scripted = model(self.responder([False, True]))
-        agent = create_agent(model=scripted, pattern="reflection", max_reflections=3)
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="reflection", max_reflections=3),
+            )
+        )
         assert agent.invoke("Answer").text == "Revised."
         revise = next(c for c in scripted.calls if "Revise the answer" in c.system)
         assert "- Be precise." in revise.prompt
@@ -622,7 +848,12 @@ class TestReflection:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         scripted = model(self.responder([False]))
-        agent = create_agent(model=scripted, pattern="reflection", max_reflections=1)
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="reflection", max_reflections=1),
+            )
+        )
         assert agent.invoke("Answer").text == "Revised."
         assert sum(c.wants("Review") for c in scripted.calls) == 1
 
@@ -639,7 +870,12 @@ class TestBlackboardPipelineHybrid:
             )
         )
         agent = create_agent(
-            model=scripted, pattern="blackboard", workers=[RESEARCHER, WRITER]
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(
+                    pattern="blackboard", workers=[RESEARCHER, WRITER]
+                ),
+            )
         )
         board = agent.invoke("Report").text
         assert board.index("[researcher] Facts.") < board.index("[writer] Prose.")
@@ -657,10 +893,13 @@ class TestBlackboardPipelineHybrid:
             )
         )
         agent = create_agent(
-            model=scripted,
-            pattern="blackboard",
-            workers=[RESEARCHER, WRITER, editor],
-            limits=ExecutionLimits(max_workers=max_workers),
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(
+                    pattern="blackboard", workers=[RESEARCHER, WRITER, editor]
+                ),
+                limits=ExecutionLimits(max_workers=max_workers),
+            )
         )
         board = agent.invoke("Report").text
         assert all(f"[{name}] noted" in board for name in ("researcher", "writer"))
@@ -683,14 +922,21 @@ class TestBlackboardPipelineHybrid:
             PipelineStage(name="outline", instruction="Outline."),
             PipelineStage(name="expand", instruction="Expand.", transform=str.upper),
         ]
-        agent = create_agent(model=scripted, pattern="pipeline", stages=stages)
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="pipeline", stages=stages),
+            )
+        )
         assert agent.invoke("Write").text == "EXPANDED 1"
 
     def test_pipeline_default_stages(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         scripted = model(script((anything, "stage output")))
-        agent = create_agent(model=scripted, pattern="pipeline")
+        agent = create_agent(
+            AgentConfig(model=scripted, topology=TopologyConfig(pattern="pipeline"))
+        )
         assert agent.invoke("Do").text == "stage output"
         assert len(scripted.calls) == 3
 
@@ -708,7 +954,12 @@ class TestBlackboardPipelineHybrid:
             )
         )
         agent = create_agent(
-            model=scripted, pattern="hybrid", composition=["react", "pipeline"]
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(
+                    pattern="hybrid", composition=["react", "pipeline"]
+                ),
+            )
         )
         assert agent.invoke("Do").text == "pipeline step"
         analyze = next(c for c in scripted.calls if "Analyze the request" in c.system)
@@ -861,7 +1112,9 @@ class TestAsyncAndRepairPaths:
                 (system_has("Combine the step results"), "repaired"),
             )
         )
-        agent = create_agent(model=scripted, pattern="planner")
+        agent = create_agent(
+            AgentConfig(model=scripted, topology=TopologyConfig(pattern="planner"))
+        )
         assert (await agent.ainvoke("Plan it")).text == "repaired"
         corrections = [
             c for c in scripted.calls if c.wants("Plan") and "rejected" in c.prompt
@@ -887,7 +1140,11 @@ class TestAsyncAndRepairPaths:
             )
         )
         assert (
-            create_agent(model=scripted, pattern="planner").invoke("Go").text
+            create_agent(
+                AgentConfig(model=scripted, topology=TopologyConfig(pattern="planner"))
+            )
+            .invoke("Go")
+            .text
             == "planned"
         )
 
@@ -916,7 +1173,12 @@ class TestAsyncAndRepairPaths:
         analyst = WorkerSpec(
             name="analyst", description="Analyzes.", instructions="Cite sources."
         )
-        agent = create_agent(model=scripted, pattern="supervisor", workers=[analyst])
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="supervisor", workers=[analyst]),
+            )
+        )
         assert (await agent.ainvoke("Analyze")).text == "Done."
 
     async def test_writers_and_graphs_outside_agent_runs(

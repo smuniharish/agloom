@@ -8,9 +8,9 @@ it, and closes it when it shuts down. Agloom never closes it.
 | Package | What it adds | How it plugs in |
 | --- | --- | --- |
 | [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([A2A](../guide/concepts/a2a.md)) |
-| [agxai](https://pypi.org/project/agxai/) | Evidence, decisions, and explanations | `explainability=` |
+| [agxai](https://pypi.org/project/agxai/) | Evidence, decisions, and explanations | `ObservabilityConfig(explainability=...)` |
 | [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies and exactly-once actions | `policy=` ([Policies](../guide/concepts/policies.md)) |
-| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `mcp=` ([Capabilities](../guide/concepts/capabilities.md)) |
+| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([Capabilities](../guide/concepts/capabilities.md)) |
 | [feedback-manager](https://pypi.org/project/feedback-manager/) | Human and evaluator feedback for loops | `feedback=` |
 | [refresh-engine](https://pypi.org/project/refresh-engine/) | Reloading stale sources between iterations | `refresh=` |
 | [contextsage](https://pypi.org/project/contextsage/) | Information-aware summarization | `context_middleware` |
@@ -75,18 +75,20 @@ tool policy:
 ```python
 from a2a.client import ClientCallContext, create_client
 
-from agloom import a2a_send_message_tool, create_agent
+from agloom import AgentConfig, a2a_send_message_tool, create_agent
 
 async with await create_client(agent_card_or_url) as client:
     agent = create_agent(
-        model=model,
-        tools=[
-            a2a_send_message_tool(
-                client,
-                client_context=ClientCallContext(timeout=30),
-            )
-        ],
-        policy=policy,
+        AgentConfig(
+            model=model,
+            tools=[
+                a2a_send_message_tool(
+                    client,
+                    client_context=ClientCallContext(timeout=30),
+                )
+            ],
+            policy=policy,
+        )
     )
     answer = await agent.ainvoke("Ask the remote agent to inspect the alert")
 ```
@@ -111,13 +113,13 @@ Results are cached per message.
 ```python
 from skill_manager import SkillManager
 
-from agloom import SkillsMiddleware, create_agent
+from agloom import AgentConfig, SkillsMiddleware, create_agent
 
 async with SkillManager() as skills:
     agent = create_agent(
-        model=model,
-        tools=tools,
-        middleware=[SkillsMiddleware(skills, top_k=3)],
+        AgentConfig(
+            model=model, tools=tools, middleware=[SkillsMiddleware(skills, top_k=3)]
+        )
     )
     answer = await agent.ainvoke("Write release notes for 2.1")
 ```
@@ -132,12 +134,14 @@ call is made.
 ```python
 from sufficiency_engine import SufficiencyEngine
 
-from agloom import SufficiencyMiddleware, create_agent
+from agloom import AgentConfig, SufficiencyMiddleware, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    middleware=[SufficiencyMiddleware(SufficiencyEngine(model_call=assess))],
+    AgentConfig(
+        model=model,
+        tools=tools,
+        middleware=[SufficiencyMiddleware(SufficiencyEngine(model_call=assess))],
+    )
 )
 answer = await agent.ainvoke("Deploy the billing service.")
 # "I need more information before I can do this:\n- Which platform ...?"
@@ -154,19 +158,21 @@ the model can act on.
 ```python
 from resourcera import ResourceManager, WorkloadRequirements
 
-from agloom import ResourceAdmissionMiddleware, create_agent
+from agloom import AgentConfig, ResourceAdmissionMiddleware, create_agent
 
 async with ResourceManager() as resources:
     agent = create_agent(
-        model=model,
-        tools=tools,
-        middleware=[
-            ResourceAdmissionMiddleware(
-                resources,
-                tools=WorkloadRequirements(memory="512MiB"),
-                wait_timeout=30,
-            )
-        ],
+        AgentConfig(
+            model=model,
+            tools=tools,
+            middleware=[
+                ResourceAdmissionMiddleware(
+                    resources,
+                    tools=WorkloadRequirements(memory="512MiB"),
+                    wait_timeout=30,
+                )
+            ],
+        )
     )
 ```
 
@@ -180,12 +186,14 @@ for example `[Parsed 4 events: error x2, timeout x1, info x1]`.
 ```python
 from parsefabric.builtins import ApplicationLogParser
 
-from agloom import ToolOutputParsingMiddleware, create_agent
+from agloom import AgentConfig, ToolOutputParsingMiddleware, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=[read_log],
-    middleware=[ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})],
+    AgentConfig(
+        model=model,
+        tools=[read_log],
+        middleware=[ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})],
+    )
 )
 ```
 
@@ -199,13 +207,22 @@ allowed capability is offered, up to `max_results`.
 ```python
 from retrievalloom import EngineSetup, RetrievalEngine
 
-from agloom import RetrievalLoomCapabilityRouter, create_agent
+from agloom import (
+    AgentConfig,
+    CapabilityConfig,
+    RetrievalLoomCapabilityRouter,
+    create_agent,
+)
 
 async with RetrievalEngine(EngineSetup()) as retrieval:
     agent = create_agent(
-        model=model,
-        tools=many_tools,
-        capability_router=RetrievalLoomCapabilityRouter(retrieval, max_results=8),
+        AgentConfig(
+            model=model,
+            tools=many_tools,
+            capabilities=CapabilityConfig(
+                router=RetrievalLoomCapabilityRouter(retrieval, max_results=8)
+            ),
+        )
     )
 ```
 
@@ -220,11 +237,13 @@ the Policy Manager like any other tool.
 ```python
 from isolattice import Sandbox
 
-from agloom import create_agent, sandbox_tool
+from agloom import AgentConfig, create_agent, sandbox_tool
 
 agent = create_agent(
-    model=model,
-    tools=[sandbox_tool(Sandbox(backend=backend), policy=sandbox_policy)],
+    AgentConfig(
+        model=model,
+        tools=[sandbox_tool(Sandbox(backend=backend), policy=sandbox_policy)],
+    )
 )
 ```
 
@@ -240,14 +259,18 @@ from a model and token budgets, and `behavior_middleware` builds a
 ```python
 from behaviorweave import BehaviorEngine
 
-from agloom import behavior_middleware, context_middleware, create_agent
+from agloom import AgentConfig, behavior_middleware, context_middleware, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    middleware=[
-        context_middleware(model, trigger=("tokens", 60_000), keep=("messages", 20)),
-        behavior_middleware(BehaviorEngine(policies=rules), scope="session-42"),
-    ],
+    AgentConfig(
+        model=model,
+        tools=tools,
+        middleware=[
+            context_middleware(
+                model, trigger=("tokens", 60_000), keep=("messages", 20)
+            ),
+            behavior_middleware(BehaviorEngine(policies=rules), scope="session-42"),
+        ],
+    )
 )
 ```

@@ -14,10 +14,13 @@ Run:
 from _support import real_model
 
 from agloom import (
+    AgentConfig,
     DefaultLoopEvaluator,
     LoopBudgetExceededError,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
+    TopologyConfig,
     create_agent,
 )
 
@@ -34,10 +37,12 @@ def main() -> None:
     model = real_model()
 
     tool_budget = create_agent(
-        model=model,
-        tools=[stock_level],
-        pattern="react",
-        loop_policy=LoopPolicy(max_tool_calls=2),
+        AgentConfig(
+            model=model,
+            tools=[stock_level],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(policy=LoopPolicy(max_tool_calls=2)),
+        )
     ).invoke_loop(
         "Check the stock of SKU-1, SKU-2, SKU-3, and SKU-4, one tool call per SKU."
     )
@@ -47,9 +52,12 @@ def main() -> None:
     print(f"Tool-call budget: stopped after {len(lookups)} calls ({tool_budget.error})")
 
     iteration_budget = create_agent(
-        model=model,
-        loop_policy=LoopPolicy(max_iterations=2),
-        loop_evaluator=DefaultLoopEvaluator(),
+        AgentConfig(
+            model=model,
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=2), evaluator=DefaultLoopEvaluator()
+            ),
+        )
     ).invoke_loop("Suggest a name for an internal code-review bot.")
     state = iteration_budget.state
     assert state.termination_reason is LoopTerminationReason.ITERATION_LIMIT
@@ -57,9 +65,13 @@ def main() -> None:
     print(f"Iteration budget: stopped after {state.iteration} iterations")
 
     time_budget = create_agent(
-        model=model,
-        loop_policy=LoopPolicy(max_iterations=5, max_duration=1.0),
-        loop_evaluator=DefaultLoopEvaluator(),
+        AgentConfig(
+            model=model,
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=5, max_duration=1.0),
+                evaluator=DefaultLoopEvaluator(),
+            ),
+        )
     ).invoke_loop("Write a haiku about deadlines.")
     state = time_budget.state
     assert state.termination_reason is LoopTerminationReason.TIMEOUT

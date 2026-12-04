@@ -2,10 +2,14 @@
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| `ConfigurationError: this agent uses asynchronous integrations` | `mcp=`, `feedback=`, or `refresh=` with a sync call | Use `ainvoke`, `ainvoke_loop`, `astream`, or `aresume`. |
-| `ConfigurationError` about a checkpoint authorizer | A checkpointer without `checkpoint_authorizer` | Pass a function that confirms the caller owns the `thread_id`. |
-| `ConfigurationError` about breakpoints | `interrupt_before`/`interrupt_after` without exactly one explicit `pattern` | Pin one topology and use its node names (see topologies.md). |
-| `ConfigurationError` requiring structured output | Automatic selection or `ModelLoopEvaluator` with a model that lacks structured output | Use a model with tool calling, or pin `pattern="react"` and use `DefaultLoopEvaluator`. |
+| `TypeError: create_agent() got an unexpected keyword argument` | 2.x keyword arguments passed to `create_agent` | Pass one `AgentConfig`; see api.md for where each setting lives. |
+| `ValidationError: Extra inputs are not permitted` | A setting passed to the wrong config model, such as `AgentConfig(pattern=...)` | Move it to its section: `TopologyConfig`, `CapabilityConfig`, `CheckpointConfig`, `LoopConfig`, or `ObservabilityConfig`. |
+| `ValidationError: a checkpointer requires an authorizer that validates thread IDs` | `CheckpointConfig(checkpointer=...)` without `authorizer=` | Pass a function that confirms the caller owns the `thread_id`. |
+| `ValidationError: interrupt_before and interrupt_after ...` | Breakpoints without a checkpointer, or without exactly one explicit `TopologyConfig(pattern=...)` | Add a checkpointer, pin one topology, and use its node names (see topologies.md). |
+| `ValidationError: LoopPolicy(allow_refresh=True) requires a refresh engine` | Refresh permitted without `AgentConfig(refresh=...)` | Pass a `RefreshEngine` or disable refresh. |
+| `ValidationError: LoopPolicy(allow_topology_change=True) requires automatic selection ...` | Topology change with one pinned topology | Use automatic selection or an allow-list. |
+| `ConfigurationError: this agent uses asynchronous integrations` | `CapabilityConfig(mcp=...)`, `feedback=`, or `refresh=` with a sync call | Use `ainvoke`, `ainvoke_loop`, `astream`, or `aresume`. |
+| `ConfigurationError: automatic execution selection requires a chat model that supports structured output` or `ModelLoopEvaluator requires a chat model with structured output` | Automatic selection or `ModelLoopEvaluator` with a model that lacks structured output | Use a model with tool calling, or pin `TopologyConfig(pattern="react")` and pass `LoopConfig(evaluator=DefaultLoopEvaluator())`. |
 | `ExecutionPaused` | An approval, an unknown action outcome, a tool-call review, a loop waiting for a person, or a breakpoint | Inspect `.interrupts[0].value` (its `type` for Agloom pauses), act (decide, reconcile, review, or give feedback), then `agent.resume(config, value)`. |
 | `ApprovalRequired` (agentbarrier) | An approval rule matched, and the agent has no checkpointer | Add a checkpointer so approvals pause and resume. |
 | `PolicyViolationError` | The policy denied a tool call | Add an allowing rule, or use `on_denied="inform_model"` so the model can adjust. |
@@ -28,12 +32,13 @@
 
 ## Debugging steps
 
-1. Add `observers=[LoggingObserver()]`, or a callable that prints each
+1. Add `ObservabilityConfig(observers=[LoggingObserver()])`, or a callable that prints each
    `AgentEvent`, to see routing, selection, policy outcomes, and loop
    decisions.
 2. Stream with `stream_mode="custom"` to watch Agloom events live, or
    `"messages"` for model tokens.
-3. Reproduce with a scripted LangChain chat model and an explicit `pattern` to
+3. Reproduce with a scripted LangChain chat model and an explicit
+   `TopologyConfig(pattern=...)` to
    rule out selection.
 4. With a checkpointer, `agent.get_state(config)` shows the thread's loop
    state.

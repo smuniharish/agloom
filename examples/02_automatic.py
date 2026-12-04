@@ -13,7 +13,7 @@ Run:
 from _support import real_model, verified_text
 from langchain_core.tools import tool
 
-from agloom import AgentEvent, EventName, create_agent
+from agloom import AgentConfig, AgentEvent, EventName, ObservabilityConfig, create_agent
 
 measurements: list[tuple[float, float]] = []
 
@@ -33,7 +33,11 @@ def selection(events: list[AgentEvent]) -> AgentEvent:
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(), tools=[average_speed], observers=[events.append]
+        AgentConfig(
+            model=real_model(),
+            tools=[average_speed],
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
 
     answer = agent.invoke(

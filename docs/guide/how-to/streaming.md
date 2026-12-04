@@ -82,7 +82,7 @@ async for token, metadata in agent.astream(
     ...
 ```
 
-Agents configured with `mcp=`, `refresh=`, or `feedback=` stream with
+Agents configured with `CapabilityConfig(mcp=...)`, `refresh=`, or `feedback=` stream with
 `astream` only.
 
 ## Inside LCEL compositions

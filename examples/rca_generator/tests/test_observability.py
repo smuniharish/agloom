@@ -1,14 +1,14 @@
 from __future__ import annotations
 
 import json
+import socket
 from collections.abc import Callable, Sequence
 from typing import Any
 
-import httpx
 import pytest
 from backend.app import RcaReport, create_app
 from backend.observability import (
-    Telemetry,
+    AppTelemetry,
     langfuse_configured,
     observability_status,
     start_telemetry,
@@ -16,14 +16,15 @@ from backend.observability import (
 from backend.store import IncidentStore
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from agloom import (
     AgentEvent,
     EventName,
     LoggingObserver,
     Observer,
+    OpenTelemetryObserver,
     PolicyManager,
-    PrometheusObserver,
 )
 
 METADATA = {"application_id": "rca-generator", "tenant_id": "t"}
@@ -33,8 +34,9 @@ METADATA = {"application_id": "rca-generator", "tenant_id": "t"}
 def clean_environment(monkeypatch: pytest.MonkeyPatch) -> None:
     for name in (
         "AGLOOM_OBSERVABILITY_ENABLED",
-        "AGLOOM_METRICS_PORT",
-        "AGLOOM_METRICS_HOST",
+        "OTEL_EXPORTER_OTLP_ENDPOINT",
+        "OTEL_EXPORTER_OTLP_INSECURE",
+        "OTEL_SERVICE_NAME",
         "LANGFUSE_PUBLIC_KEY",
         "LANGFUSE_SECRET_KEY",
     ):
@@ -49,38 +51,84 @@ class FakeLangfuseObserver(Observer):
         return
 
 
+def points(reader: InMemoryMetricReader, name: str) -> list[tuple[dict[str, Any], Any]]:
+    data = reader.get_metrics_data()
+    if data is None:
+        return []
+    return [
+        (dict(point.attributes or {}), getattr(point, "value", None))
+        for resource_metrics in data.resource_metrics
+        for scope_metrics in resource_metrics.scope_metrics
+        for metric in scope_metrics.metrics
+        if metric.name == name
+        for point in metric.data.data_points
+    ]
+
+
 def test_telemetry_is_disabled_by_default() -> None:
-    telemetry = start_telemetry("rca", default_metrics_port=9466, metadata=METADATA)
-    assert telemetry.observers == ()
-    assert observability_status(9466) == {
+    telemetry = start_telemetry(metadata=METADATA)
+    assert telemetry == AppTelemetry()
+    assert telemetry.telemetry is None
+    assert observability_status() == {
         "enabled": False,
-        "prometheus": False,
-        "metrics_port": 9466,
+        "otlp": False,
         "langfuse": False,
     }
+    telemetry.shutdown()
 
 
-def test_enabled_telemetry_serves_prometheus_metrics(
+def test_enabled_telemetry_records_opentelemetry_metrics(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "on")
-    monkeypatch.setenv("AGLOOM_METRICS_PORT", "0")
-    telemetry = start_telemetry(
-        "rca_generator", default_metrics_port=9466, metadata=METADATA
-    )
-    logging_observer, prometheus = telemetry.observers
+    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
+    reader = InMemoryMetricReader()
+    telemetry = start_telemetry(metadata=METADATA, metric_readers=[reader])
+    logging_observer, otel = telemetry.observers
     assert isinstance(logging_observer, LoggingObserver)
-    assert isinstance(prometheus, PrometheusObserver)
-    port = prometheus.server_port
-    assert port
+    assert isinstance(otel, OpenTelemetryObserver)
+    assert telemetry.telemetry is not None
+    config = telemetry.telemetry.config
+    assert config.service_name == "rca-generator"
+    assert config.otlp_endpoint is None
+    assert config.resource_attributes == {
+        "service.instance.id": f"{socket.gethostname()}/api"
+    }
+    assert observability_status()["otlp"] is False
     try:
         for name in (EventName.EXECUTION_STARTED, EventName.EXECUTION_COMPLETED):
-            prometheus.on_event(AgentEvent(name=name, agent_id="a", run_id="r"))
-        metrics = httpx.get(f"http://127.0.0.1:{port}/metrics", timeout=10).text
+            otel.on_event(AgentEvent(name=name, agent_id="a", run_id="r"))
+        executions = points(reader, "agloom.executions")
     finally:
         telemetry.shutdown()
-    assert 'agloom_rca_generator_executions_total{status="completed"' in metrics
-    assert prometheus.server_port is None
+        telemetry.shutdown()
+    assert [
+        value
+        for attributes, value in executions
+        if attributes["agloom.execution.status"] == "completed"
+    ] == [1]
+
+
+def test_otlp_endpoint_configures_the_exporter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://otel-collector:4317")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_INSECURE", "true")
+    monkeypatch.setenv("OTEL_SERVICE_NAME", "rca-generator-staging")
+    telemetry = start_telemetry(metadata=METADATA)
+    try:
+        assert telemetry.telemetry is not None
+        config = telemetry.telemetry.config
+        assert config.otlp_endpoint == "http://otel-collector:4317"
+        assert config.otlp_insecure is True
+        assert config.service_name == "rca-generator-staging"
+        assert observability_status() == {
+            "enabled": True,
+            "otlp": True,
+            "langfuse": False,
+        }
+    finally:
+        telemetry.shutdown()
 
 
 def test_langfuse_keys_must_be_configured_together(
@@ -94,17 +142,16 @@ def test_langfuse_keys_must_be_configured_together(
 def test_langfuse_observer_is_added_when_configured(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
-    monkeypatch.setenv("AGLOOM_METRICS_PORT", "0")
+    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "on")
     monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-test")
     monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-test")
     monkeypatch.setattr("backend.observability.LangfuseObserver", FakeLangfuseObserver)
-    telemetry = start_telemetry("rca", default_metrics_port=9466, metadata=METADATA)
+    telemetry = start_telemetry(metadata=METADATA)
     try:
         langfuse = telemetry.observers[-1]
         assert isinstance(langfuse, FakeLangfuseObserver)
         assert langfuse.event_metadata == METADATA
-        assert observability_status(9466)["langfuse"] is True
+        assert observability_status()["langfuse"] is True
     finally:
         telemetry.shutdown()
 
@@ -113,7 +160,6 @@ def test_application_passes_its_observers_to_the_agent(
     store: IncidentStore, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
-    monkeypatch.setenv("AGLOOM_METRICS_PORT", "0")
     received: list[tuple[Observer, ...]] = []
 
     class Analyst:
@@ -140,11 +186,8 @@ def test_application_passes_its_observers_to_the_agent(
     observers = received[0]
     assert [type(observer) for observer in observers] == [
         LoggingObserver,
-        PrometheusObserver,
+        OpenTelemetryObserver,
     ]
-    prometheus = observers[1]
-    assert isinstance(prometheus, PrometheusObserver)
-    assert prometheus.server_port is None
 
 
 REPORT = {
@@ -185,11 +228,11 @@ def test_metrics_are_labeled_with_the_explicit_topology(
     scripted_model: Callable[..., Any],
 ) -> None:
     monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
-    monkeypatch.setenv("AGLOOM_METRICS_PORT", "0")
-    started: list[Telemetry] = []
+    reader = InMemoryMetricReader()
+    started: list[AppTelemetry] = []
 
-    def recording_start(*args: Any, **kwargs: Any) -> Telemetry:
-        telemetry = start_telemetry(*args, **kwargs)
+    def recording_start(**kwargs: Any) -> AppTelemetry:
+        telemetry = start_telemetry(**kwargs, metric_readers=[reader])
         started.append(telemetry)
         return telemetry
 
@@ -203,12 +246,10 @@ def test_metrics_are_labeled_with_the_explicit_topology(
     with TestClient(create_app(store)) as client:
         reply = client.post("/api/analyze", json={"incident_id": "INC-2026-052"})
         assert reply.is_success, reply.text
-        prometheus = started[0].observers[1]
-        assert isinstance(prometheus, PrometheusObserver)
-        url = f"http://127.0.0.1:{prometheus.server_port}/metrics"
-        metrics = httpx.get(url, timeout=10).text
-    expected = (
-        "agloom_rca_generator_executions_total"
-        '{status="completed",topology="pipeline"} 1.0'
-    )
-    assert expected in metrics
+        executions = points(reader, "agloom.executions")
+    assert (
+        {"agloom.execution.status": "completed", "agloom.topology": "pipeline"},
+        1,
+    ) in executions
+    assert started[0].telemetry is not None
+    started[0].shutdown()

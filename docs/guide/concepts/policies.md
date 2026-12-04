@@ -189,14 +189,18 @@ When a rule requires approval for a consequential tool:
 from agentbarrier import Decision
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agloom import ExecutionPaused, create_agent
+from agloom import AgentConfig, CheckpointConfig, ExecutionPaused, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=[lookup_order, refund_order],
-    policy=policy,
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+    AgentConfig(
+        model=model,
+        tools=[lookup_order, refund_order],
+        policy=policy,
+        checkpoint=CheckpointConfig(
+            checkpointer=InMemorySaver(),
+            authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+        ),
+    )
 )
 config = {"configurable": {"thread_id": "ticket-4711"}}
 try:
@@ -363,5 +367,6 @@ agent and the tenant's id as the organization.
 | `ActionReplayed` | A consequential call returned its recorded result without running again |
 | `ActionFailed` | A consequential call raised; its outcome is unknown until an operator reconciles it |
 
-The [`PrometheusObserver`](../../api/observability.md#agloom.PrometheusObserver) counts them in
-`policy_actions_total{tool,outcome}`.
+The [`OpenTelemetryObserver`](../../api/observability.md#agloom.OpenTelemetryObserver) counts them in
+`agloom.policy.actions{agloom.policy.outcome}`; the tool name stays in the
+event payload, because metric attributes are bounded.

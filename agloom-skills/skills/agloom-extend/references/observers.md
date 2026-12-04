@@ -20,7 +20,8 @@ class QueueObserver(Observer):
         self.flush()
 ```
 
-A plain callable `(event) -> None` also works in `observers=[...]`; Agloom
+A plain callable `(event) -> None` also works in
+`ObservabilityConfig(observers=[...])`; Agloom
 wraps it. Write a class when the sink needs `flush` or `shutdown`.
 
 ## The contract
@@ -30,7 +31,7 @@ wraps it. Write a class when the sink needs `flush` or `shutdown`.
 | `on_event(event)` | Yes | Runs inline. Keep it fast and non-blocking. |
 | `callback_handlers` | No | A tuple of LangChain `BaseCallbackHandler`s attached to every model, tool, and graph run. Default `()`. |
 | `flush()` | No | Send buffered telemetry. Called by `agent.flush()`. |
-| `shutdown()` | No | Flush and release resources. Called by `agent.shutdown()`, in reverse registration order. Make it idempotent. |
+| `shutdown()` | No | Flush and release resources. Called by `agent.close()`, in reverse registration order. Make it idempotent. |
 
 Agloom isolates failures: an exception in any member is logged on the
 `agloom.observability` logger with its traceback, and the other observers
@@ -39,8 +40,7 @@ still receive the event. The run's result never changes.
 ## Events
 
 `AgentEvent` fields: `name` (an `EventName`), `agent_id`, `run_id`,
-`topology`, `timestamp`, and `payload` (a read-only mapping). `event_metadata=`
-on `create_agent` adds the same keys to every payload.
+`topology`, `timestamp`, and `payload` (a read-only mapping).
 
 | Group | Events |
 |---|---|
@@ -48,6 +48,7 @@ on `create_agent` adds the same keys to every payload.
 | Selection | `CAPABILITIES_ROUTED`, `TOPOLOGY_SELECTION_STARTED`, `TOPOLOGY_SELECTED`, `DIRECT_EXECUTION_STARTED` |
 | Policy | `TOOL_CALL_DENIED`, `APPROVAL_REQUIRED`, `ACTION_EXECUTED`, `ACTION_REPLAYED`, `ACTION_FAILED` |
 | Loops | `LOOP_STARTED`, `LOOP_ITERATION_STARTED`, `LOOP_ITERATION_COMPLETED`, `LOOP_REFRESHED`, `LOOP_PAUSED`, `LOOP_COMPLETED`, `LOOP_TERMINATED` |
+| Workers | `WORKER_STARTED`, `WORKER_PAUSED`, `WORKER_RESUMED`, `WORKER_COMPLETED`, `WORKER_FAILED`, `WORKER_CANCELLED`, `WORKER_TIMED_OUT` |
 
 Payloads hold counts, names, durations, reasons, and error types. They never
 hold prompts, model output, tool arguments, or credentials. Key on
@@ -64,7 +65,7 @@ them in `config["callbacks"]`, or calls are traced twice.
 - Buffer in `on_event` and send in `flush`, or hand off to a background
   thread. Never make a network call inline.
 - Bound the buffer. Drop or sample when it is full rather than block the agent.
-- Call `agent.shutdown()` from the application's shutdown hook, or buffered
+- Call `agent.close()` from the application's shutdown hook, or buffered
   events are lost.
 - Test with `assets/test_observer.py` and
   `python scripts/check_extension.py module:factory`.

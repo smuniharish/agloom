@@ -1,18 +1,18 @@
 # Concepts
 
 An Agloom agent is one [`create_agent`](../../api/agent.md#agloom.create_agent)
-call that returns a LangChain `Runnable`. Each concept page answers one
+call with an [`AgentConfig`](../../api/agent.md#agloom.AgentConfig) that returns a LangChain `Runnable`. Each concept page answers one
 question about what happens when it runs:
 
 | Concept | Question it answers | Configured with |
 | --- | --- | --- |
-| [Execution selection](execution-selection.md) | How is this request executed: DIRECT or a topology? | `pattern=`, `strategy=` |
-| [Topologies](topologies.md) | What graph runs the request, and with which nodes? | `pattern=`, `workers=`, `stages=`, `composition=` |
-| [Capabilities and MCP](capabilities.md) | Which tools, services, and MCP capabilities can this request see? | `tools=`, `mcp=`, `capability_router=` |
+| [Execution selection](execution-selection.md) | How is this request executed: DIRECT or a topology? | `TopologyConfig(pattern=..., strategy=...)` |
+| [Topologies](topologies.md) | What graph runs the request, and with which nodes? | `TopologyConfig(pattern=..., workers=..., stages=..., composition=...)` |
+| [Capabilities and MCP](capabilities.md) | Which tools, services, and MCP capabilities can this request see? | `tools=`, `CapabilityConfig(mcp=..., router=...)` |
 | [Policies and approvals](policies.md) | May this tool call run, does it need a reviewer, and does it run exactly once? | `policy=` |
-| [Loop Engineering](loop-engineering.md) | Was the objective met, and what happens next? | `loop_policy=`, `loop_evaluator=` |
-| [Execution limits and recursion](limits.md) | How much work may one invocation do? | `limits=`, `loop_policy=` |
-| [Observability](observability.md) | What did the agent decide, and why? | `observers=` |
+| [Loop Engineering](loop-engineering.md) | Was the objective met, and what happens next? | `LoopConfig(policy=..., evaluator=...)` |
+| [Execution limits and recursion](limits.md) | How much work may one invocation do? | `limits=`, `LoopConfig(policy=...)` |
+| [Observability](observability.md) | What did the agent decide, and why? | `ObservabilityConfig(observers=...)` |
 | [Agent-to-agent communication](a2a.md) | How do agents call each other over A2A? | `create_a2a_handler`, `a2a_send_message_tool` |
 | [Errors](errors.md) | What went wrong, and how should the caller react? | Exceptions derived from `AgloomError` |
 

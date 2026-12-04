@@ -18,11 +18,16 @@ from _support import real_model
 from langgraph.checkpoint.memory import InMemorySaver
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
+    CheckpointConfig,
     DefaultLoopObserver,
     EventName,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
+    ObservabilityConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -61,14 +66,20 @@ class MigrationProgress(DefaultLoopObserver):
 
 async def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        tools=[migrate_next_table],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=10, max_duration=900, history_limit=5),
-        loop_observer=MigrationProgress(),
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=lambda thread_id: thread_id.startswith("migration-"),
-        observers=[maintenance_window],
+        AgentConfig(
+            model=real_model(),
+            tools=[migrate_next_table],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                checkpointer=InMemorySaver(),
+                authorizer=lambda thread_id: thread_id.startswith("migration-"),
+            ),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=10, max_duration=900, history_limit=5),
+                observer=MigrationProgress(),
+            ),
+            observability=ObservabilityConfig(observers=[maintenance_window]),
+        )
     )
     config = {"configurable": {"thread_id": "migration-2026-10"}}
 

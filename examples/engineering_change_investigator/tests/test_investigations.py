@@ -30,12 +30,7 @@ def test_health_reports_runtime_state(make_harness: HarnessFactory) -> None:
     assert body["model_configured"] is True
     assert body["database"] == {"documents": 3}
     assert body["mcp_servers"] == [FILESYSTEM, EVERYTHING, PLAYWRIGHT]
-    assert body["observability"] == {
-        "logging": True,
-        "prometheus": False,
-        "metrics_port": None,
-        "langfuse": False,
-    }
+    assert body["observability"] == {"enabled": True, "otlp": False, "langfuse": False}
 
 
 def test_startup_indexes_the_workspace_with_the_refresh_engine(
@@ -84,6 +79,8 @@ def test_no_go_decision_is_published_once_with_verified_mcp_evidence(
     assert harness.register.published[0]["citations"] == ["ADR-101", "RELEASE-301"]
     assert harness.servers.page_url == f"{TARGET_SITE}/"
     assert {"ExecutionCompleted", "ActionExecuted"} <= set(harness.events.names)
+    completed = {"agloom.execution.status": "completed", "agloom.topology": "react"}
+    assert harness.metric("agloom.executions", **completed) == 1
 
 
 def test_prompt_carries_untrusted_mcp_evidence_and_allowed_citations(

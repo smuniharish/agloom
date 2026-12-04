@@ -19,5 +19,5 @@ COPY examples/enterprise_knowledge_assistant/data /workspace/examples/enterprise
 WORKDIR /workspace/examples/enterprise_knowledge_assistant
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 USER app
-EXPOSE 8000 9464
+EXPOSE 8000
 CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]

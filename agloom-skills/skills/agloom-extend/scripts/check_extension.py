@@ -102,7 +102,13 @@ def observer_callback_handlers_are_langchain_handlers(candidate: Any) -> None:
 
 
 def observer_sees_a_run_in_order(candidate: Any) -> None:
-    from agloom import EventName, create_agent
+    from agloom import (
+        AgentConfig,
+        EventName,
+        ObservabilityConfig,
+        TopologyConfig,
+        create_agent,
+    )
 
     seen: list[str] = []
     errors: list[BaseException] = []
@@ -118,7 +124,11 @@ def observer_sees_a_run_in_order(candidate: Any) -> None:
     candidate.on_event = spy
     try:
         create_agent(
-            model=_model(["done"]), pattern="react", observers=[candidate]
+            AgentConfig(
+                model=_model(["done"]),
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[candidate]),
+            )
         ).invoke("check")
     finally:
         del candidate.on_event
@@ -224,13 +234,20 @@ def evaluator_async_agrees(candidate: Any) -> None:
 
 
 def evaluator_drives_a_loop(candidate: Any) -> None:
-    from agloom import LoopPolicy, create_agent
+    from agloom import (
+        AgentConfig,
+        LoopConfig,
+        LoopPolicy,
+        TopologyConfig,
+        create_agent,
+    )
 
     agent = create_agent(
-        model=_model(["A-1 delivered"]),
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=2),
-        loop_evaluator=candidate,
+        AgentConfig(
+            model=_model(["A-1 delivered"]),
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(policy=LoopPolicy(max_iterations=2), evaluator=candidate),
+        )
     )
     state = agent.invoke_loop("Report the order status.").state
     assert state.termination_reason is not None, "the loop did not terminate"
@@ -280,12 +297,21 @@ def filter_is_deterministic(candidate: Any) -> None:
 
 
 def filter_routes_requests(candidate: Any) -> None:
-    from agloom import DefaultCapabilityRouter, create_agent
+    from agloom import (
+        AgentConfig,
+        CapabilityConfig,
+        DefaultCapabilityRouter,
+        create_agent,
+    )
 
     agent = create_agent(
-        model=_model(["done"]),
-        tools=[lookup_order],
-        capability_router=DefaultCapabilityRouter(capability_filter=candidate),
+        AgentConfig(
+            model=_model(["done"]),
+            tools=[lookup_order],
+            capabilities=CapabilityConfig(
+                router=DefaultCapabilityRouter(capability_filter=candidate)
+            ),
+        )
     )
     agent.route_capabilities("Where is order A-1?")
 

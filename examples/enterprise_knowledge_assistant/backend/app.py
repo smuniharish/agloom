@@ -28,20 +28,21 @@ from pydantic import BaseModel, Field
 
 from agloom import (
     Agent,
+    AgentConfig,
     AgloomError,
     ExecutionLimits,
+    ObservabilityConfig,
     Observer,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 from backend.knowledge import KnowledgeBase, Passage
-from backend.observability import Telemetry, observability_status, start_telemetry
+from backend.observability import AppTelemetry, observability_status, start_telemetry
 
 log = logging.getLogger(__name__)
 SERVICE_ID = "enterprise-knowledge-assistant"
 TENANT_ID = "demo-enterprise"
-METRICS_NAMESPACE = "enterprise_knowledge_assistant"
-METRICS_PORT = 9464
 SOURCE_ID = re.compile(r"\[([A-Z]+-\d+-\d+)\]")
 MAX_CONVERSATIONS = 100
 MAX_TURNS = 12
@@ -168,13 +169,15 @@ def make_agent(
     observers: Sequence[Observer],
 ) -> Agent:
     return create_agent(
-        model=chat_model(),
-        tools=knowledge_tools(knowledge),
-        system_prompt=SYSTEM_PROMPT,
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        policy=policy,
-        observers=observers,
+        AgentConfig(
+            model=chat_model(),
+            tools=knowledge_tools(knowledge),
+            system_prompt=SYSTEM_PROMPT,
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            policy=policy,
+            observability=ObservabilityConfig(observers=observers),
+        )
     )
 
 
@@ -205,7 +208,7 @@ def create_app(
     agent_factory: AgentFactory = make_agent,
 ) -> FastAPI:
     kb = knowledge or KnowledgeBase()
-    telemetry = Telemetry()
+    telemetry = AppTelemetry()
     policy: PolicyManager | None = None
     conversations: dict[UUID, list[tuple[str, str]]] = {}
     conversation_locks: dict[UUID, asyncio.Lock] = {}
@@ -217,8 +220,6 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         nonlocal agent, policy, telemetry
         telemetry = start_telemetry(
-            METRICS_NAMESPACE,
-            default_metrics_port=METRICS_PORT,
             metadata={"application_id": SERVICE_ID, "tenant_id": TENANT_ID},
         )
         policy = tool_policy()
@@ -227,10 +228,11 @@ def create_app(
         finally:
             if agent is not None:
                 agent.close()
+                telemetry.shutdown_providers()
             else:
                 telemetry.shutdown()
             policy.store.close()
-            agent, policy, telemetry = None, None, Telemetry()
+            agent, policy, telemetry = None, None, AppTelemetry()
 
     app = FastAPI(
         title="Enterprise Knowledge Assistant",
@@ -252,7 +254,7 @@ def create_app(
                 "grounded_citations",
                 "conversation_context",
             ],
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.get("/api/governance")
@@ -263,7 +265,7 @@ def create_app(
             "tool_policy": policy_summary(),
             "untrusted_content_is_data": True,
             "conversation_turn_limit": MAX_TURNS,
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.get("/api/documents")

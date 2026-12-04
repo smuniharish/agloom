@@ -23,11 +23,11 @@ runs one request in each execution mode and reports, per case:
 | --- | --- |
 | `DIRECT` | Automatic selection of a simple request, which runs DIRECT |
 | `automatic` | Automatic selection of a request whose analysis asks for decomposition, which runs a topology |
-| `Planner` | `pattern="planner"` |
-| `Supervisor` | `pattern="supervisor"` with one worker |
-| `multiple workers` | `pattern="blackboard"` with two workers |
-| `Hybrid` | `pattern="hybrid", composition=["pipeline", "reflection"]` |
-| `recursive` | `pattern="planner"` with `ExecutionLimits(max_depth=1, max_children=2)` |
+| `Planner` | `TopologyConfig(pattern="planner")` |
+| `Supervisor` | `TopologyConfig(pattern="supervisor")` with one worker |
+| `multiple workers` | `TopologyConfig(pattern="blackboard")` with two workers |
+| `Hybrid` | `TopologyConfig(pattern="hybrid", composition=["pipeline", "reflection"])` |
+| `recursive` | `TopologyConfig(pattern="planner")` with `ExecutionLimits(max_depth=1, max_children=2)` |
 
 ### Loop Engineering overhead
 

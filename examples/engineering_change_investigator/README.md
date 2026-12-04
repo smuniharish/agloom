@@ -22,7 +22,7 @@ and stops it in reverse order:
 
 | Component | Role |
 |---|---|
-| `create_agent(pattern="react")` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
+| `create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
 | `agent.with_structured_output(InvestigationReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
 | `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (PostgreSQL capability registry, six concurrent operations, 60 s operation timeout). Registers the three stdio MCP servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. Capability metadata is stored in PostgreSQL. |
 | `DefaultCapabilityRouter` | Offers the model only local tools and filesystem MCP tools, ranked with Ollama embeddings, the pgvector retriever, and a term-overlap reranker. |
@@ -32,7 +32,7 @@ and stops it in reverse order:
 | `PolicyManager` | agentbarrier policy for every tool call and for publishing decisions (`PostgresRuntimeStore`). |
 | `RefreshEngine` | Built from a `RefreshEngineConfig` (a `ResourceSource` for `workspace/` and a `RefreshOperation` that indexes it). Keeps the evidence index in sync with `workspace/`; fingerprints are stored in PostgreSQL, so restarts re-index only changes. |
 | `FeedbackManager` | Stores reviewer feedback on an investigation thread. |
-| Observers | Structured logs, Prometheus metrics (`agloom_engineering_change_investigator_*`), and Langfuse traces when keys are configured (`backend/observability.py`). |
+| Observers | When `METRICS_ENABLED` is set: structured logs, OpenTelemetry spans and metrics from `agloom.Telemetry` exported over OTLP to the shared OpenTelemetry Collector (service `engineering-change-investigator`; `agloom.executions`, `agloom.execution.duration`, `agloom.policy.actions{agloom.policy.outcome}`, ...), and Langfuse traces when keys are configured (`backend/observability.py`). |
 | `XAIRuntime` (agxai) | Explainability: run provenance stored in PostgreSQL. |
 
 ## Investigation flow
@@ -125,9 +125,13 @@ Copy `.env.example` to `.env` (git-ignored) and set `EXPLABS_API_KEY` and
 docker compose up --build
 ```
 
-Open `http://localhost:5177`. The API is on port 8004 and metrics on 9468. The
-backend joins the shared `agloom-observability_default` network, so start
-`examples/observability` first (or remove that network from `compose.yaml`).
+Open `http://localhost:5177`. The API is on port 8004. The backend joins the
+shared `agloom-observability_default` network and exports spans and metrics over
+OTLP to its `otel-collector:4317`, so start `examples/observability` first (or
+remove that network and the `OTEL_EXPORTER_OTLP_*` variables from
+`compose.yaml`). The Collector serves the metrics to Prometheus with
+`job="engineering-change-investigator"`, for example `agloom_executions_total`
+and `agloom_policy_actions_total`.
 The backend image installs the pinned MCP servers and runs them without
 downloads (`MCP_SERVER_LAUNCHER=installed`).
 
@@ -163,7 +167,8 @@ cd frontend; npm install; npm run dev            # http://localhost:5177
 | `WORKSPACE_DIR` | `./workspace` | Evidence documents (read-only MCP root). |
 | `MCP_SERVER_LAUNCHER` | `npx` | `installed` runs preinstalled server executables. |
 | `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. |
-| `METRICS_ENABLED`, `METRICS_HOST`, `METRICS_PORT` | `false`, `127.0.0.1`, `9468` | Prometheus endpoint. |
+| `METRICS_ENABLED` | `false` | Structured logs, OpenTelemetry, and Langfuse observers. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_SERVICE_NAME` | unset, `true` for `http://`, `engineering-change-investigator` | OTLP gRPC export to an OpenTelemetry Collector; nothing is exported without an endpoint. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | | Langfuse tracing (both keys or none). |
 | `INVESTIGATION_TIMEOUT_SECONDS`, `APPROVAL_TTL_SECONDS` | `240`, `86400` | Request deadline and approval window. |
 

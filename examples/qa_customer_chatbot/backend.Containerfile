@@ -19,5 +19,5 @@ COPY examples/qa_customer_chatbot/data /workspace/examples/qa_customer_chatbot/d
 WORKDIR /workspace/examples/qa_customer_chatbot
 RUN useradd --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 USER app
-EXPOSE 8000 9465
+EXPOSE 8000
 CMD ["uvicorn", "backend.app:app", "--host", "0.0.0.0", "--port", "8000"]

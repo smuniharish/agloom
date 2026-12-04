@@ -55,8 +55,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, status) (rate({__name__=~\"agloom(_.+)?_executions_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{status}}",
+          "expr": "sum by (job, agloom_execution_status) (rate(agloom_executions_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_execution_status}}",
           "refId": "A"
         }
       ]
@@ -99,8 +99,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "histogram_quantile(0.95, sum by (job, topology, le) (rate({__name__=~\"agloom(_.+)?_execution_duration_seconds_bucket\", job=~\"$job\"}[$__rate_interval])))",
-          "legendFormat": "{{job}} {{topology}}",
+          "expr": "histogram_quantile(0.95, sum by (job, agloom_topology, le) (rate(agloom_execution_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))",
+          "legendFormat": "{{job}} {{agloom_topology}}",
           "refId": "A"
         }
       ]
@@ -143,7 +143,7 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job) ({__name__=~\"agloom(_.+)?_active_executions\", job=~\"$job\"})",
+          "expr": "sum by (job) (agloom_executions_active{job=~\"$job\"})",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -187,7 +187,7 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "100 * sum by (job) (rate({__name__=~\"agloom(_.+)?_executions_total\", job=~\"$job\", status=\"failed\"}[10m])) / clamp_min(sum by (job) (rate({__name__=~\"agloom(_.+)?_executions_total\", job=~\"$job\"}[10m])), 1e-9)",
+          "expr": "100 * sum by (job) (rate(agloom_executions_total{job=~\"$job\", agloom_execution_status=\"failed\"}[10m])) / clamp_min(sum by (job) (rate(agloom_executions_total{job=~\"$job\"}[10m])), 1e-9)",
           "legendFormat": "{{job}}",
           "refId": "A"
         }
@@ -231,8 +231,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (topology) (rate({__name__=~\"agloom(_.+)?_executions_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{topology}}",
+          "expr": "sum by (agloom_topology) (rate(agloom_executions_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{agloom_topology}}",
           "refId": "A"
         }
       ]
@@ -240,7 +240,7 @@
     {
       "id": 7,
       "type": "timeseries",
-      "title": "Metrics target availability",
+      "title": "Collector availability",
       "description": "1 when Prometheus can scrape the application, 0 otherwise.",
       "datasource": {
         "type": "prometheus",
@@ -275,8 +275,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "up{job=~\"$job\"}",
-          "legendFormat": "{{job}} {{instance}}",
+          "expr": "up{job=\"otel-collector\"}",
+          "legendFormat": "{{instance}}",
           "refId": "A"
         }
       ]
@@ -332,8 +332,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, outcome) (rate({__name__=~\"agloom(_.+)?_policy_actions_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{outcome}}",
+          "expr": "sum by (job, agloom_policy_outcome) (rate(agloom_policy_actions_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_policy_outcome}}",
           "refId": "A"
         }
       ]
@@ -341,7 +341,7 @@
     {
       "id": 10,
       "type": "timeseries",
-      "title": "Denied and failed tools (1h)",
+      "title": "Denied and failed actions (1h)",
       "description": "Failed consequential actions have an unknown outcome and need reconciliation in the agentbarrier store.",
       "datasource": {
         "type": "prometheus",
@@ -376,8 +376,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "topk(10, sum by (job, tool, outcome) (increase({__name__=~\"agloom(_.+)?_policy_actions_total\", job=~\"$job\", outcome=~\"denied|failed\"}[1h])))",
-          "legendFormat": "{{job}} {{tool}} {{outcome}}",
+          "expr": "sum by (job, agloom_policy_outcome) (increase(agloom_policy_actions_total{job=~\"$job\", agloom_policy_outcome=~\"denied|failed\"}[1h]))",
+          "legendFormat": "{{job}} {{agloom_policy_outcome}}",
           "refId": "A"
         }
       ]
@@ -420,8 +420,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, event) (rate({__name__=~\"agloom(_.+)?_events_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{event}}",
+          "expr": "sum by (job, agloom_event_name) (rate(agloom_events_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_event_name}}",
           "refId": "A"
         }
       ]
@@ -477,8 +477,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, progress) (rate({__name__=~\"agloom(_.+)?_loop_iterations_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{progress}}",
+          "expr": "sum by (job, agloom_loop_progress) (rate(agloom_loop_iterations_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_loop_progress}}",
           "refId": "A"
         }
       ]
@@ -521,8 +521,8 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, action) (rate({__name__=~\"agloom(_.+)?_loop_decisions_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{action}}",
+          "expr": "sum by (job, agloom_loop_action) (rate(agloom_loop_decisions_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_loop_action}}",
           "refId": "A"
         }
       ]
@@ -565,8 +565,153 @@
             "type": "prometheus",
             "uid": "Prometheus"
           },
-          "expr": "sum by (job, reason) (increase({__name__=~\"agloom(_.+)?_loop_terminations_total\", job=~\"$job\"}[$__rate_interval]))",
-          "legendFormat": "{{job}} {{reason}}",
+          "expr": "sum by (job, agloom_loop_termination_reason) (increase(agloom_loop_terminations_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_loop_termination_reason}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Workers and Collector",
+      "collapsed": false,
+      "id": 16,
+      "gridPos": {
+        "h": 1,
+        "w": 24,
+        "x": 0,
+        "y": 35
+      },
+      "panels": []
+    },
+    {
+      "id": 19,
+      "type": "timeseries",
+      "title": "Workers by status",
+      "description": "1 when Prometheus can scrape the application, 0 otherwise.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 36
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "Prometheus"
+          },
+          "expr": "sum by (job, agloom_worker_status) (rate(agloom_workers_total{job=~\"$job\"}[$__rate_interval]))",
+          "legendFormat": "{{job}} {{agloom_worker_status}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 17,
+      "type": "timeseries",
+      "title": "p95 worker duration",
+      "description": "1 when Prometheus can scrape the application, 0 otherwise.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 36
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "Prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (job, agloom_topology, le) (rate(agloom_worker_duration_seconds_bucket{job=~\"$job\"}[$__rate_interval])))",
+          "legendFormat": "{{job}} {{agloom_topology}}",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "id": 18,
+      "type": "timeseries",
+      "title": "Reporting instances",
+      "description": "1 when Prometheus can scrape the application, 0 otherwise.",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "Prometheus"
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 36
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "Prometheus"
+          },
+          "expr": "count by (job) (target_info{job=~\"$job\"})",
+          "legendFormat": "{{job}}",
           "refId": "A"
         }
       ]
@@ -587,10 +732,10 @@
           "uid": "Prometheus"
         },
         "query": {
-          "query": "label_values({__name__=~\"agloom(_.+)?_events_total\"}, job)",
+          "query": "label_values(agloom_events_total, job)",
           "refId": "jobs"
         },
-        "definition": "label_values({__name__=~\"agloom(_.+)?_events_total\"}, job)",
+        "definition": "label_values(agloom_events_total, job)",
         "refresh": 2,
         "includeAll": true,
         "multi": true,

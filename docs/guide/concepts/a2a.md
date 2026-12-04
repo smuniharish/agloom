@@ -117,18 +117,20 @@ the application:
 ```python
 from a2a.client import ClientCallContext, create_client
 
-from agloom import a2a_send_message_tool, create_agent
+from agloom import AgentConfig, a2a_send_message_tool, create_agent
 
 async with await create_client(agent_card_or_url) as client:
     agent = create_agent(
-        model=model,
-        tools=[
-            a2a_send_message_tool(
-                client,
-                client_context=ClientCallContext(timeout=30),
-            )
-        ],
-        policy=policy,
+        AgentConfig(
+            model=model,
+            tools=[
+                a2a_send_message_tool(
+                    client,
+                    client_context=ClientCallContext(timeout=30),
+                )
+            ],
+            policy=policy,
+        )
     )
     answer = await agent.ainvoke("Ask the remote agent to review this report")
 ```

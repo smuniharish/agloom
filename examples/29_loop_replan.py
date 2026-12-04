@@ -15,8 +15,10 @@ from typing import Any
 from _support import real_model
 
 from agloom import (
+    AgentConfig,
     DefaultLoopObserver,
     LoopAction,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -49,9 +51,13 @@ class NotificationGateway(DefaultLoopObserver):
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        loop_policy=LoopPolicy(max_iterations=4, allow_replan=True, max_replans=2),
-        loop_observer=NotificationGateway(),
+        AgentConfig(
+            model=real_model(),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=4, allow_replan=True, max_replans=2),
+                observer=NotificationGateway(),
+            ),
+        )
     )
 
     result = agent.invoke_loop(

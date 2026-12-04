@@ -17,7 +17,6 @@ dependencies = [
   "langchain-openai>=1.8.6,<2",
   "mcp-capability-router[langchain]>=3.0.0,<4",
   "pgvector>=0.5.1,<1",
-  "prometheus-client>=0.26.0,<1",
   "psycopg[pool]>=3.3.9,<4",
   "pydantic>=2.14.4,<3",
   "refresh-engine>=2.0.0,<3",

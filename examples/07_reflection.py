@@ -11,11 +11,16 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 
 def main() -> None:
-    agent = create_agent(model=real_model(), pattern="reflection", max_reflections=2)
+    agent = create_agent(
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="reflection", max_reflections=2),
+        )
+    )
 
     answer = agent.invoke(
         "Write two accurate sentences for a school newsletter explaining that "

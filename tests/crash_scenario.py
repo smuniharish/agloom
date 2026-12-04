@@ -19,7 +19,13 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 
-from agloom import WorkerSpec, create_agent
+from agloom import (
+    AgentConfig,
+    CheckpointConfig,
+    TopologyConfig,
+    WorkerSpec,
+    create_agent,
+)
 from helpers import Call, ScriptedChatModel, allow_threads, tool_call
 
 CRASH_EXIT_CODE = 17
@@ -56,15 +62,18 @@ def build(mode: str, ledger: Path, saver: Any) -> Any:
         return "prose"
 
     return create_agent(
-        model=ScriptedChatModel(responder=respond),
-        tools=[record],
-        pattern="supervisor",
-        workers=[
-            WorkerSpec(name="researcher", description="Finds facts."),
-            WorkerSpec(name="writer", description="Writes prose."),
-        ],
-        checkpointer=saver,
-        checkpoint_authorizer=allow_threads,
+        AgentConfig(
+            model=ScriptedChatModel(responder=respond),
+            tools=[record],
+            topology=TopologyConfig(
+                pattern="supervisor",
+                workers=[
+                    WorkerSpec(name="researcher", description="Finds facts."),
+                    WorkerSpec(name="writer", description="Writes prose."),
+                ],
+            ),
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=allow_threads),
+        )
     )
 
 

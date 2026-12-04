@@ -12,21 +12,31 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import AgentEvent, EventName, ExecutionLimits, create_agent
+from agloom import (
+    AgentConfig,
+    AgentEvent,
+    EventName,
+    ExecutionLimits,
+    ObservabilityConfig,
+    TopologyConfig,
+    create_agent,
+)
 
 
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(),
-        pattern="planner",
-        limits=ExecutionLimits(
-            max_depth=1,
-            max_children=4,
-            max_execution_time=180,
-            allowed_nested_topologies=("react", "reflection"),
-        ),
-        observers=[events.append],
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="planner"),
+            limits=ExecutionLimits(
+                max_depth=1,
+                max_children=4,
+                max_execution_time=180,
+                allowed_nested_topologies=("react", "reflection"),
+            ),
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
 
     answer = agent.invoke(

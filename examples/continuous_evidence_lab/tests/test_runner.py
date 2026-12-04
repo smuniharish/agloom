@@ -23,7 +23,7 @@ from backend.jobs import (
 )
 from backend.mcp import register_servers
 from backend.models import RunRequest
-from backend.observability import Telemetry
+from backend.observability import AppTelemetry
 from backend.policy import ApprovalDesk, load_policy
 from backend.runner import EvidenceRunner, PublicationOutcomeUnknown, RunServices
 from langchain_core.messages import BaseMessage, HumanMessage, SystemMessage
@@ -82,6 +82,7 @@ def runner_for(
     saver: InMemorySaver | None = None,
     mcp: MCPRuntime | None = None,
     refresh_source: WorkspaceRefreshSource | None = None,
+    telemetry: AppTelemetry | None = None,
 ) -> EvidenceRunner:
     return EvidenceRunner(
         RunServices(
@@ -89,7 +90,7 @@ def runner_for(
             checkpointer=saver or InMemorySaver(),
             barrier=barrier,
             policy=load_policy(POLICY_FILE),
-            telemetry=Telemetry(),
+            telemetry=telemetry or AppTelemetry(),
             model_factory=lambda: model,
             mcp=mcp,
             refresh_source=refresh_source,

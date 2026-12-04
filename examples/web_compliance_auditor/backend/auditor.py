@@ -28,7 +28,7 @@ from feedback_manager import (
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import BaseMessage
 from mcp_capability_router import MCPCapabilityRouterError
-from prometheus_client import Counter
+from opentelemetry.metrics import Counter
 from xstructured import ParseError, RepairConfig
 
 from agloom import Agent, AgloomError, PolicyViolationError
@@ -173,7 +173,7 @@ class Auditor:
             created_at=datetime.now(UTC),
         )
         await self._audits.save(audit)
-        self._audit_counter.labels(report.verdict).inc()
+        self._audit_counter.add(1, {"verdict": report.verdict})
         return audit
 
     async def review(self, audit_id: UUID, request: ApprovalRequest) -> Audit:

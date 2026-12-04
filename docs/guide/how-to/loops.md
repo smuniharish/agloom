@@ -7,20 +7,24 @@ troubleshooting.
 ## Turn on iterations
 
 ```python
-from agloom import LoopPolicy, create_agent
+from agloom import AgentConfig, LoopConfig, LoopPolicy, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=[order_status],
-    loop_policy=LoopPolicy(
-        max_iterations=4,
-        max_duration=120,
-        max_tool_calls=40,
-        allow_retry=True,
-        max_retries=1,
-        allow_replan=True,
-        max_replans=1,
-    ),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        loop=LoopConfig(
+            policy=LoopPolicy(
+                max_iterations=4,
+                max_duration=120,
+                max_tool_calls=40,
+                allow_retry=True,
+                max_retries=1,
+                allow_replan=True,
+                max_replans=1,
+            )
+        ),
+    )
 )
 result = agent.invoke_loop(
     "Summarize the delivery status of orders A-1001 and A-1002 for the customer."
@@ -47,12 +51,16 @@ application always take precedence over its assessment:
 from agloom import ModelLoopEvaluator
 
 agent = create_agent(
-    model=model,
-    tools=[order_status],
-    loop_policy=LoopPolicy(max_iterations=3),
-    loop_evaluator=ModelLoopEvaluator(
-        model, criteria="Mention every order id and its delivery date."
-    ),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        loop=LoopConfig(
+            policy=LoopPolicy(max_iterations=3),
+            evaluator=ModelLoopEvaluator(
+                model, criteria="Mention every order id and its delivery date."
+            ),
+        ),
+    )
 )
 ```
 
@@ -73,7 +81,9 @@ class RequiredFacts:
 
     def evaluate(self, state, observation, policy):
         text = observation.result.text if observation.result is not None else ""
-        missing = [fact for fact in self.facts if fact.casefold() not in text.casefold()]
+        missing = [
+            fact for fact in self.facts if fact.casefold() not in text.casefold()
+        ]
         enriched = observation.model_copy(
             update={
                 "objective_progress": 1 - len(missing) / len(self.facts),
@@ -84,10 +94,14 @@ class RequiredFacts:
 
 
 agent = create_agent(
-    model=model,
-    tools=[order_status],
-    loop_policy=LoopPolicy(max_iterations=3),
-    loop_evaluator=RequiredFacts("A-1001", "A-1002", "8 October"),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        loop=LoopConfig(
+            policy=LoopPolicy(max_iterations=3),
+            evaluator=RequiredFacts("A-1001", "A-1002", "8 October"),
+        ),
+    )
 )
 result = agent.invoke_loop("Where are my orders A-1001 and A-1002?")
 print(result.state.iteration, result.state.termination_reason)
@@ -125,10 +139,12 @@ the engine before the next iteration and emits `LoopRefreshed`:
 from refresh_engine import RefreshEngine, RefreshEngineConfig
 
 agent = create_agent(
-    model=model,
-    tools=[search_docs],
-    refresh=RefreshEngine(RefreshEngineConfig(source=source, operation=operation)),
-    loop_policy=LoopPolicy(max_iterations=3, allow_refresh=True),
+    AgentConfig(
+        model=model,
+        tools=[search_docs],
+        loop=LoopConfig(policy=LoopPolicy(max_iterations=3, allow_refresh=True)),
+        refresh=RefreshEngine(RefreshEngineConfig(source=source, operation=operation)),
+    )
 )
 result = await agent.ainvoke_loop("Answer from the latest pricing documents.")
 ```
@@ -187,8 +203,10 @@ across invocations.
 - `LoopStarted`, `LoopIterationStarted`, `LoopIterationCompleted` (with the
   action, reason, and progress), `LoopRefreshed`, `LoopPaused`,
   `LoopCompleted`, and `LoopTerminated` events.
-- Prometheus counters `loop_iterations_total{progress,topology}`,
-  `loop_decisions_total{action}`, and `loop_terminations_total{reason}`.
+- OpenTelemetry counters `agloom.loop.iterations` (attributes
+  `agloom.loop.progress`, `agloom.topology`), `agloom.loop.decisions`
+  (`agloom.loop.action`), and `agloom.loop.terminations`
+  (`agloom.loop.termination_reason`).
 
 ## Troubleshooting
 

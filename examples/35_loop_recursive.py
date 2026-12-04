@@ -16,11 +16,15 @@ from typing import Literal
 from _support import real_model, verified_text
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     EventName,
     ExecutionLimits,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
+    ObservabilityConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -41,14 +45,16 @@ def region_report(region: Literal["north", "south", "west"]) -> str:
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(),
-        tools=[region_report],
-        pattern="planner",
-        limits=ExecutionLimits(
-            max_depth=1, max_children=8, allowed_nested_topologies=("react",)
-        ),
-        loop_policy=LoopPolicy(max_iterations=2),
-        observers=[events.append],
+        AgentConfig(
+            model=real_model(),
+            tools=[region_report],
+            topology=TopologyConfig(pattern="planner"),
+            limits=ExecutionLimits(
+                max_depth=1, max_children=8, allowed_nested_topologies=("react",)
+            ),
+            loop=LoopConfig(policy=LoopPolicy(max_iterations=2)),
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
 
     result = agent.invoke_loop(

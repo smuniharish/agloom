@@ -17,7 +17,13 @@ from pathlib import Path
 from _support import real_model, verified_text
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from agloom import Agent, ConfigurationError, create_agent
+from agloom import (
+    Agent,
+    AgentConfig,
+    CheckpointConfig,
+    ConfigurationError,
+    create_agent,
+)
 
 
 def authorize(thread_id: str) -> bool:
@@ -27,7 +33,10 @@ def authorize(thread_id: str) -> bool:
 
 def support_agent(saver: SqliteSaver) -> Agent:
     return create_agent(
-        model=real_model(), checkpointer=saver, checkpoint_authorizer=authorize
+        AgentConfig(
+            model=real_model(),
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=authorize),
+        )
     )
 
 

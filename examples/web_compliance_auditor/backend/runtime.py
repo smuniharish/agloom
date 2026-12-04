@@ -52,11 +52,15 @@ from refresh_engine import (
 
 from agloom import (
     Agent,
+    AgentConfig,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityFilter,
     CapabilityKind,
     DefaultCapabilityRouter,
     ExecutionLimits,
+    ObservabilityConfig,
+    TopologyConfig,
     behavior_signals,
     create_agent,
 )
@@ -64,7 +68,7 @@ from agloom import (
 from .auditor import SYSTEM_PROMPT, Auditor, AuditRecords
 from .governance import RECORD_AUDIT, policy_manager, runtime_policy
 from .mcp_servers import server_targets
-from .observability import Telemetry, build_telemetry
+from .observability import AppTelemetry, start_telemetry
 from .policies import (
     IndexOperation,
     PolicyCatalog,
@@ -112,7 +116,7 @@ class Runtime:
     """A running auditor and the components it owns."""
 
     settings: Settings
-    telemetry: Telemetry
+    telemetry: AppTelemetry
     backends: Backends
     mcp: MCPRuntime
     refresh: RefreshEngine
@@ -179,30 +183,35 @@ def build_agent(
     backends: Backends,
     mcp: MCPRuntime,
     policy: RuntimePolicy,
-    telemetry: Telemetry,
+    telemetry: AppTelemetry,
     context_analysis: AnalysisConfig | None = None,
 ) -> Agent:
     """Create the auditor's ReAct agent."""
     return create_agent(
-        model=model,
-        tools=[policy_search_tool(backends.policies)],
-        system_prompt=SYSTEM_PROMPT,
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        capabilities={RECORD_AUDIT: backends.register},
-        capability_router=DefaultCapabilityRouter(capability_filter=LocalToolsOnly()),
-        mcp=mcp,
-        middleware=[
-            summarization(model, analysis=context_analysis),
-            BehaviorWeaveMiddleware(
-                BehaviorEngine(
-                    policies=BEHAVIOR_RULES, state_store=InMemoryBehaviorStateStore()
+        AgentConfig(
+            model=model,
+            tools=[policy_search_tool(backends.policies)],
+            system_prompt=SYSTEM_PROMPT,
+            middleware=[
+                summarization(model, analysis=context_analysis),
+                BehaviorWeaveMiddleware(
+                    BehaviorEngine(
+                        policies=BEHAVIOR_RULES,
+                        state_store=InMemoryBehaviorStateStore(),
+                    ),
+                    on_decision=behavior_signals,
                 ),
-                on_decision=behavior_signals,
+            ],
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            capabilities=CapabilityConfig(
+                objects={RECORD_AUDIT: backends.register},
+                router=DefaultCapabilityRouter(capability_filter=LocalToolsOnly()),
+                mcp=mcp,
             ),
-        ],
-        policy=policy_manager(backends.policy, policy),
-        observers=telemetry.observers,
+            policy=policy_manager(backends.policy, policy),
+            observability=ObservabilityConfig(observers=telemetry.observers),
+        )
     )
 
 
@@ -213,7 +222,7 @@ async def open_runtime(
     *,
     model: BaseChatModel | None,
     mcp_targets: Mapping[str, Any],
-    telemetry: Telemetry,
+    telemetry: AppTelemetry,
     context_analysis: AnalysisConfig | None = None,
 ) -> AsyncIterator[Runtime]:
     """Start the MCP servers, refresh the policy index, and build the agent.
@@ -223,13 +232,14 @@ async def open_runtime(
     content analysis, for example to disable its code detector offline.
     """
     async with AsyncExitStack() as stack:
-        telemetry.start()
         agent: Agent | None = None
 
         def stop_telemetry() -> None:
             # The agent shuts the observers down itself once it exists.
             if agent is None:
                 telemetry.shutdown()
+            else:
+                telemetry.close_providers()
 
         stack.callback(stop_telemetry)
         mcp = await stack.enter_async_context(
@@ -336,7 +346,7 @@ def postgres_backends(settings: Settings, embeddings: Embeddings) -> Backends:
 async def production_runtime() -> AsyncIterator[Runtime]:
     """Run the auditor against PostgreSQL, Ollama, and the npm MCP servers."""
     settings = Settings.from_environment()
-    telemetry = build_telemetry(settings)
+    telemetry = start_telemetry(settings)
     embeddings = OllamaEmbeddings(
         model=settings.embedding_model, base_url=settings.ollama_url
     )

@@ -17,14 +17,14 @@ LangGraph and adds the decisions those libraries deliberately leave to you.
 | A finished run is not a finished job | The app re-prompts ad hoc, or loops until a timeout | Loop Engineering evaluates the objective, adapts within policy, and stops with an explicit reason |
 | Multi-agent work grows without bounds | Recursion, handoffs, and fan-out are unbounded | Depth, child count, parallelism, plan length, handoffs, and wall-clock time are bounded |
 | Integrations become parallel systems | Each library needs its own adapter and lifecycle | Local tools, services, and MCP share one catalog; ecosystem behavior plugs in as standard LangChain middleware |
-| Operations are opaque | Logs do not connect requests, decisions, and tool calls | A stable event catalog feeds structured logs, Prometheus, and Langfuse |
+| Operations are opaque | Logs do not connect requests, decisions, and tool calls | A stable event catalog feeds structured logs, OpenTelemetry (and through it Prometheus), and Langfuse |
 
 ## Design principles
 
 **The lightest execution that can do the job.** A request that needs no tools
 runs DIRECT with one model call. Orchestration is applied only when the
 analyzed task calls for it. Explicit configuration always wins: pin one
-topology with `pattern="planner"`, or constrain selection with an allow-list.
+topology with `TopologyConfig(pattern="planner")`, or constrain selection with an allow-list.
 
 **Bounded by construction.** Every topology, recursive child, fan-out, and loop
 iteration runs under explicit, validated limits. Nothing loops forever by

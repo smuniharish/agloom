@@ -11,25 +11,37 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import ExecutionLimits, WorkerSpec, create_agent
+from agloom import (
+    AgentConfig,
+    ExecutionLimits,
+    TopologyConfig,
+    WorkerSpec,
+    create_agent,
+)
 
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="supervisor",
-        workers=[
-            WorkerSpec(
-                name="analyst",
-                description="Computes budget figures from the numbers provided.",
-                instructions="Show the arithmetic and state the result.",
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(
+                pattern="supervisor",
+                workers=[
+                    WorkerSpec(
+                        name="analyst",
+                        description=(
+                            "Computes budget figures from the numbers provided."
+                        ),
+                        instructions="Show the arithmetic and state the result.",
+                    ),
+                    WorkerSpec(
+                        name="writer",
+                        description="Writes short, plain-language status updates.",
+                    ),
+                ],
             ),
-            WorkerSpec(
-                name="writer",
-                description="Writes short, plain-language status updates.",
-            ),
-        ],
-        limits=ExecutionLimits(max_handoffs=4),
+            limits=ExecutionLimits(max_handoffs=4),
+        )
     )
 
     answer = agent.invoke(

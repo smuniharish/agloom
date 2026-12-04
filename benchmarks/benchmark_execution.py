@@ -21,11 +21,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
 from agloom import (
     Agent,
+    AgentConfig,
     ArchitectureCompiler,
     ArchitectureSpec,
     ExecutionLimits,
     TopologyArtifact,
     TopologyBuildContext,
+    TopologyConfig,
     WorkerSpec,
     create_agent,
 )
@@ -74,10 +76,19 @@ def respond(call: Call) -> Any:
     return "Completed."
 
 
-def factory(**options: Any) -> Callable[[CountingCompiler], Agent]:
+def factory(
+    topology: TopologyConfig | None = None, limits: ExecutionLimits | None = None
+) -> Callable[[CountingCompiler], Agent]:
     def build(compiler: CountingCompiler) -> Agent:
+        sections = (topology or TopologyConfig()).model_copy(
+            update={"compiler": compiler}
+        )
         return create_agent(
-            model=ScriptedChatModel(responder=respond), compiler=compiler, **options
+            AgentConfig(
+                model=ScriptedChatModel(responder=respond),
+                topology=sections,
+                limits=limits or ExecutionLimits(),
+            )
         )
 
     return build
@@ -86,21 +97,31 @@ def factory(**options: Any) -> Callable[[CountingCompiler], Agent]:
 CASES: dict[str, tuple[Callable[[CountingCompiler], Agent], str]] = {
     "DIRECT": (factory(), "Hi"),
     "automatic": (factory(), "Plan how to complete one task."),
-    "Planner": (factory(pattern="planner"), "Complete the request."),
+    "Planner": (factory(TopologyConfig(pattern="planner")), "Complete the request."),
     "Supervisor": (
         factory(
-            pattern="supervisor",
-            workers=[WorkerSpec(name="researcher", description="Collect facts.")],
+            TopologyConfig(
+                pattern="supervisor",
+                workers=[WorkerSpec(name="researcher", description="Collect facts.")],
+            )
         ),
         "Collect facts.",
     ),
-    "multiple workers": (factory(pattern="blackboard", workers=WORKERS), "Analyze."),
+    "multiple workers": (
+        factory(TopologyConfig(pattern="blackboard", workers=WORKERS)),
+        "Analyze.",
+    ),
     "Hybrid": (
-        factory(pattern="hybrid", composition=["pipeline", "reflection"]),
+        factory(
+            TopologyConfig(pattern="hybrid", composition=["pipeline", "reflection"])
+        ),
         "Analyze and revise the response.",
     ),
     "recursive": (
-        factory(pattern="planner", limits=ExecutionLimits(max_depth=1, max_children=2)),
+        factory(
+            TopologyConfig(pattern="planner"),
+            ExecutionLimits(max_depth=1, max_children=2),
+        ),
         "Complete one task.",
     ),
 }
