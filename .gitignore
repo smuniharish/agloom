@@ -89,3 +89,6 @@ tmp/
 temp/
 *.tmp
 *.bak
+
+# Locally downloaded model weights
+/models/
