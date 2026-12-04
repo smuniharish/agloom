@@ -103,6 +103,29 @@ needs a composition. Configured values always win:
 If the selected topology still cannot run (for example, Supervisor without any
 workers), Agloom raises [`TopologySelectionError`](../../api/errors.md#agloom.TopologySelectionError).
 
+### Worker lifecycle
+
+Each worker is its own LangChain agent, built from its `WorkerSpec` when the
+topology is compiled and executed as one LangGraph node:
+
+- **Isolation.** A worker sees only the request, its assignment, and the
+  results other workers returned, never their internal messages or tool calls.
+  Tools, policy, and budgets are shared with the run.
+- **Monitoring.** Workers emit `WorkerStarted` and then `WorkerCompleted`,
+  `WorkerFailed`, or `WorkerCancelled`; see the
+  [event catalog](observability.md#event-catalog). `OpenTelemetryObserver`
+  turns them into spans and the `agloom.workers` metrics.
+- **Cancellation.** `agent.stop()`, stream cancellation, and `asyncio`
+  timeouts are checked before every worker, model call, and tool call.
+- **Recovery.** With a checkpointer, completed workers are part of the
+  checkpoint. A run resumed after a pause or a process crash does not run them
+  again; the worker that was interrupted starts over.
+- **Concurrency.** Blackboard runs at most `ExecutionLimits.max_workers`
+  workers at once.
+
+Workers hold no resources of their own, so there is nothing to clean up when
+a run ends.
+
 The blueprint's `instructions` (objective, constraints, success criteria) reach
 the selected execution as clearly labelled data in the user turn. They never
 grant capabilities and never become system instructions.

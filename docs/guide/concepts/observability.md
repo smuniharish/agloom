@@ -78,6 +78,11 @@ Event payloads are never exported. The observer records these metrics:
 | `agloom.executions.active` | up-down counter | none |
 | `agloom.policy.actions` | counter | `agloom.policy.outcome` |
 | `agloom.loop.iterations` | counter | `agloom.topology` |
+| `agloom.workers` | counter | `agloom.worker.status`, `agloom.topology` |
+| `agloom.worker.duration` | histogram (s) | `agloom.worker.status`, `agloom.topology` |
+
+Worker names are deliberately not metric attributes, because task analysis
+can generate them; they stay in the event payload.
 
 It does not create spans around model calls, tools, or LangGraph nodes; use
 `LangfuseObserver` or LangChain tracing for that level of detail.
@@ -119,6 +124,14 @@ never contain prompts, tool arguments, or credentials.
 | `LoopPaused` | The loop paused for a human | `loop_id`, `iteration`, `reason` |
 | `LoopCompleted` | The loop completed its objective | `loop_id`, `iterations`, `termination_reason` |
 | `LoopTerminated` | The loop stopped for any other reason | `loop_id`, `iterations`, `termination_reason` |
+| `WorkerStarted` | A Supervisor, Swarm, or Blackboard worker started its assignment | `worker`, `node` |
+| `WorkerCompleted` | The worker returned its result | `worker`, `node`, `duration_seconds` |
+| `WorkerFailed` | The worker raised | `worker`, `node`, `duration_seconds`, `error` (exception type) |
+| `WorkerCancelled` | The worker stopped because the run was cancelled | `worker`, `node`, `duration_seconds` |
+
+A worker that pauses (for an approval, a breakpoint, or an `interrupt`)
+emits no terminal event; it starts again, with a new `WorkerStarted`, when
+the thread resumes. Worker events carry the owning topology.
 
 A typical automatic request that runs DIRECT emits `ExecutionStarted`,
 `LoopStarted`, `LoopIterationStarted`, `CapabilitiesRouted`,

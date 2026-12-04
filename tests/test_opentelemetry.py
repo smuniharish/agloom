@@ -219,6 +219,43 @@ def test_execution_span_parents_events_and_records_bounded_metrics() -> None:
     assert "agloom.agent.id" not in labels
 
 
+def test_worker_outcomes_record_bounded_metrics_and_error_spans() -> None:
+    observer, exporter, reader = _observer()
+
+    def worker(name: str, **payload: object) -> AgentEvent:
+        return AgentEvent(
+            name=name,
+            agent_id="agent",
+            run_id="run",
+            topology="supervisor",
+            payload={"worker": "generated-name-123", **payload},
+        )
+
+    observer.on_event(worker(EventName.WORKER_STARTED))
+    observer.on_event(worker(EventName.WORKER_COMPLETED, duration_seconds=0.5))
+    observer.on_event(worker(EventName.WORKER_FAILED, duration_seconds=0.25))
+    observer.on_event(worker(EventName.WORKER_CANCELLED))
+
+    metrics = _metrics(reader)
+    assert sorted(
+        (attrs["agloom.worker.status"], value)
+        for attrs, value in metrics["agloom.workers"]
+    ) == [("cancelled", 1), ("completed", 1), ("failed", 1)]
+    assert sorted(value for _, value in metrics["agloom.worker.duration"]) == [1, 1]
+    assert all(
+        set(attrs) == {"agloom.worker.status", "agloom.topology"}
+        for attrs, _ in metrics["agloom.workers"]
+    )
+    failed = [
+        span
+        for span in exporter.get_finished_spans()
+        if span.status.status_code == StatusCode.ERROR
+    ]
+    assert len(failed) == 1
+    assert failed[0].attributes is not None
+    assert "generated-name-123" not in str(dict(failed[0].attributes))
+
+
 def test_failed_and_direct_executions_set_status_and_topology() -> None:
     observer, exporter, reader = _observer()
 

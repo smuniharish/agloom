@@ -3,15 +3,19 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Mapping, Sequence
+import time
+from collections.abc import Callable, Generator, Iterable, Mapping, Sequence
+from contextlib import contextmanager
 from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, SystemMessage
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
+from langgraph.errors import GraphBubbleUp
 
 from agloom._runtime import current_run
-from agloom.errors import ExecutionError
+from agloom.errors import CancellationError, ExecutionError
 from agloom.models import WorkerSpec
+from agloom.observability.events import EventName
 
 _CONVERSATION_MESSAGES = 10
 _MESSAGE_CHARS = 2_000
@@ -26,25 +30,68 @@ def node(
     finish: Callable[[State, Any], dict[str, Any]],
     *,
     skip: Callable[[State], dict[str, Any] | None] | None = None,
+    worker: str | None = None,
+    topology: str | None = None,
 ) -> RunnableLambda[Any, Any]:
     """Return a graph node that maps state through one runnable, sync or async.
 
     When `skip` returns an update, the node returns it without calling the runnable.
+    x, the node emits worker lifecycle events around the call.
     """
 
     def run(state: State, config: RunnableConfig) -> dict[str, Any]:
         ensure_active(config)
         if skip is not None and (update := skip(state)) is not None:
             return update
-        return finish(state, runnable.invoke(build(state), config))
+        with _worker_lifecycle(worker, topology, name, config):
+            result = runnable.invoke(build(state), config)
+        return finish(state, result)
 
     async def arun(state: State, config: RunnableConfig) -> dict[str, Any]:
         ensure_active(config)
         if skip is not None and (update := skip(state)) is not None:
             return update
-        return finish(state, await runnable.ainvoke(build(state), config))
+        with _worker_lifecycle(worker, topology, name, config):
+            result = await runnable.ainvoke(build(state), config)
+        return finish(state, result)
 
     return RunnableLambda(run, afunc=arun, name=name)
+
+
+@contextmanager
+def _worker_lifecycle(
+    worker: str | None, topology: str | None, node_id: str, config: RunnableConfig
+) -> Generator[None]:
+    """Emit start and terminal events for one worker execution.
+
+    A LangGraph pause (`GraphBubbleUp`) is not a terminal outcome: the worker
+    runs again when the thread resumes, so no terminal event is emitted.
+    """
+    run = current_run(config) if worker is not None else None
+    if run is None:
+        yield
+        return
+    details = {"worker": worker, "node": node_id, "topology": topology}
+    run.emit(EventName.WORKER_STARTED, details)
+    started = time.monotonic()
+    try:
+        yield
+    except GraphBubbleUp:
+        raise
+    except CancellationError:
+        run.emit(EventName.WORKER_CANCELLED, {**details, **_elapsed(started)})
+        raise
+    except Exception as error:
+        run.emit(
+            EventName.WORKER_FAILED,
+            {**details, **_elapsed(started), "error": type(error).__name__},
+        )
+        raise
+    run.emit(EventName.WORKER_COMPLETED, {**details, **_elapsed(started)})
+
+
+def _elapsed(started: float) -> dict[str, float]:
+    return {"duration_seconds": round(time.monotonic() - started, 6)}
 
 
 def ensure_active(config: RunnableConfig | None) -> None:
