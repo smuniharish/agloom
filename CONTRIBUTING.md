@@ -1,8 +1,8 @@
 # Contributing to Agloom
 
 Thank you for helping improve Agloom. This guide covers the development setup,
-the checks every change must pass, the documentation and diagrams, and the
-release process for maintainers.
+the checks every change must pass, the documentation and diagrams, and how
+releases are made.
 
 ## Ground rules
 
@@ -127,39 +127,12 @@ package version, and keep `REQUIRED` in `agloom/scripts/verify_setup.py` equal
 to the core dependency ranges. `tests/test_skill.py` enforces all three; see
 [agloom-skills/validation/README.md](agloom-skills/validation/README.md).
 
-## Release process (maintainers)
+## Releases
 
-Releases are immutable, follow Semantic Versioning, and are built from a
-signed tag. No PyPI token is stored in GitHub: publishing uses OIDC trusted
-publishing.
-
-### One-time configuration
-
-1. Create TestPyPI and PyPI trusted publishers for this repository and the
-   `publish.yml` workflow, using the `testpypi` and `pypi` environments.
-2. Create both GitHub environments with required reviewers.
-3. Set the repository variable `PYPI_PUBLISH_ENABLED` to `true` only after
-   trusted publishing and required reviewers are configured.
-4. Enable private vulnerability reporting and artifact attestations.
-
-### Publishing a release
-
-1. Make sure CI, the dependency-compatibility checks, and the supply-chain
-   workflow pass on the default branch.
-2. Rename the `Unreleased` section of `CHANGELOG.md` to the new version and
-   date, and set the same version in `pyproject.toml`.
-3. Run `uv lock --check`, the full checks above, and `uv build`; inspect the
-   wheel and the source archive.
-4. Merge, then create and push a signed tag `vX.Y.Z` that matches the package
-   version exactly. The supply-chain workflow audits the lockfiles, builds the
-   distributions, generates a CycloneDX SBOM, and records provenance.
-5. Run the **Publish release** workflow with the tag and `none` to validate the
-   candidate, then with `testpypi`, and verify an installation from TestPyPI.
-6. Run it with `pypi`; a different authorized reviewer approves the protected
-   environment.
-7. Verify the files and provenance on PyPI, then publish GitHub release notes
-   from the changelog section, and check that Read the Docs built the release.
-
-Never re-tag or replace published artifacts; fix a release with a new patch
-version. To halt publication, set `PYPI_PUBLISH_ENABLED` to `false` before
-rejecting pending deployments.
+Releases follow Semantic Versioning and are published by the maintainer.
+Every pull request adds its changes to the `Unreleased` section of
+[CHANGELOG.md](CHANGELOG.md); a release renames that section to the new version
+and sets the same version in `pyproject.toml`. The repository has no automated
+publishing workflow: CI (`.github/workflows/ci.yml`) runs the checks above on
+every push and pull request, and a published version is never replaced; fixes
+ship as a new patch version.

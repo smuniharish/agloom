@@ -1,8 +1,8 @@
 # Loop Engineering
 
 Bounds, results, and extension contracts of the outer objective loop. See
-[Loop Engineering](../guide/concepts/loop-engineering.md) and the
-[Loops guide](../guide/how-to/loops.md).
+[Loop Engineering](../concepts/loop-engineering.md) and the
+[Loops guide](../guides/loops.md).
 
 ## Policy and results
 

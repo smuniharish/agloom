@@ -1,17 +1,10 @@
 # Integrations
 
-Adapters for the Agloom ecosystem packages. See
-[Ecosystem packages](../integrations/ecosystem.md).
-
-## A2A
-
-::: agloom.a2a.AgloomAgentExecutor
-
-::: agloom.a2a.create_a2a_handler
-
-::: agloom.a2a.invoke_in_process
-
-::: agloom.a2a.a2a_send_message_tool
+Adapters for the Agloom ecosystem packages: LangChain middleware, a
+retrieval-based capability router, and a sandboxed command tool, all
+importable from `agloom`. See
+[Ecosystem packages](../integrations/ecosystem.md). The A2A adapters are on the
+[A2A](a2a.md) page.
 
 ## Middleware
 

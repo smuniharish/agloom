@@ -20,7 +20,7 @@ React dashboard ── OIDC (Keycloak) ── FastAPI API
                                     ─ LangGraph checkpoints (AsyncPostgresSaver)
                                     ─ agentbarrier runtime store (approvals, exactly-once)
                                         ▲
-procrastinate worker(s) ── create_agent(ChatOpenAI(EXPLABS_*), pattern="react")
+procrastinate worker(s) ── create_agent(AgentConfig(model=ChatOpenAI(EXPLABS_*), topology=TopologyConfig(pattern="react"), ...))
    ├── LoopPolicy: up to 5 iterations · observe → validate → replan/refresh → publish
    ├── EvidenceLoopObserver: deterministic citation, coverage, and quality checks
    ├── PolicyManager(PostgresRuntimeStore): allow/deny every tool; publication needs approval
@@ -36,7 +36,8 @@ procrastinate worker(s) ── create_agent(ChatOpenAI(EXPLABS_*), pattern="reac
    transaction and returns `202`. A repeated `Idempotency-Key` from the same
    user returns the existing run.
 2. A worker job builds the run's agent. The checkpoint thread is the run ID, and
-   the `checkpoint_authorizer` admits only that thread for the run's tenant.
+   the checkpoint authorizer (`CheckpointConfig(authorizer=...)`) admits only
+   that thread for the run's tenant.
    Before the loop starts, the worker collects MCP observations through the
    agent (`aexecute_capability`), so they are governed by the same policy.
 3. Each iteration calls `get_validation_feedback`, drafts a synthesis, and
@@ -157,7 +158,7 @@ checkpoint authorizer are tenant scoped; cross-tenant IDs return 404.
 
 ## Run
 
-Requirements: Docker Compose, an Experiential Labs API key, and the repository's
+Requirements: Docker Compose, an API key for the OpenAI-compatible endpoint in `EXPLABS_*`, and the repository's
 external `agloom-observability_default` network (start the observability stack
 first, or remove that network stanza for a standalone run).
 

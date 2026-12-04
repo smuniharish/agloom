@@ -1,53 +1,53 @@
-# Integrations via LangChain middleware
+# LangChain middleware
 
-Ecosystem behavior plugs into Agloom through one standard contract: LangChain's
-`AgentMiddleware`, passed with `middleware=`. There are no Agloom-specific
-adapters to learn. The same middleware instance applies to every tool-capable
-agent in every topology (the ReAct agent, every Supervisor and Swarm worker,
-every Pipeline stage, every Planner step, the Reflection drafter and reviser,
-every Blackboard contributor, and every Hybrid child) and to DIRECT answers.
+Agloom accepts standard LangChain `AgentMiddleware` with
+`AgentConfig(middleware=[...])`; there are no Agloom-specific adapters to
+learn. This page covers what middleware wraps, tools that middleware
+contributes, the BehaviorWeave and ContextSage integrations, and how to
+compose middleware.
 
 ![Middleware pipeline](../assets/diagrams/middleware-pipeline-light.png#only-light)
 ![Middleware pipeline](../assets/diagrams/middleware-pipeline-dark.png#only-dark)
 
-## The middleware stack
+## What middleware wraps
 
-Around every model call and tool call, the stack runs in this order:
+The same middleware instances apply to every tool-capable agent in every
+topology: the ReAct agent, every Supervisor and Swarm worker, every Pipeline
+stage, every Planner step, the Reflection drafter and reviser, every
+Blackboard contributor, and every Hybrid child. Agloom adds two guarantees
+around your middleware:
 
-1. **Tool routing (Agloom, outermost).** Offers the model only the routed
-   tools for the request (none for DIRECT), adds MCP tools resolved for the
-   request, answers calls to agent tools that were not offered with an error
-   (`ToolCallDenied`, reason `ToolNotOffered`), checks cooperative
-   cancellation, and enforces the loop's tool-call budget.
-2. **Your middleware**, in the order you list it.
-3. **Policy enforcement (Agloom, innermost).** Applies the
-   [`PolicyManager`](../api/policy.md#agloom.PolicyManager) directly around the tool.
+- **The policy has the last word.** When a
+  [`PolicyManager`](../api/policy.md#agloom.PolicyManager) is configured, it
+  judges every tool call after your middleware has run, with the final
+  arguments. A middleware that retries tool calls, such as LangChain's
+  `ToolRetryMiddleware`, goes through the policy on every attempt, and
+  completed consequential actions are replayed instead of executed twice.
+- **Routing still applies.** The model is offered only the tools routed for
+  the request, and calls to tools that were not offered are denied; see
+  [Tools and capabilities](../concepts/capabilities.md#routing).
 
-Because policy is innermost, a middleware that retries tool calls, such as
-LangChain's `ToolRetryMiddleware`, re-enters the policy on every attempt, and
-completed consequential actions are replayed instead of executed twice.
+!!! note "Answers and internal decisions"
 
-!!! note "What middleware wraps"
-
-    Every model call and tool call of every tool-capable agent, and every
-    answer. DIRECT offers the model no tools, but when middleware is
-    configured, the direct answer is a tool-less agent turn through this same
-    stack, policy included. Final answers written by synthesis steps
-    (Supervisor, Planner, Blackboard, and Swarm) are written the same way, so
-    output-side middleware such as PII redaction covers every answer. Agloom's
-    internal structured decisions (task analysis, supervisor routing, planning,
-    reviews, and loop assessments) call the model directly.
+    DIRECT offers the model no tools, but when middleware is configured, the
+    DIRECT answer is produced by a tool-less agent turn with your middleware.
+    Final answers written by Supervisor, Planner, Blackboard, and Swarm
+    synthesis steps are produced the same way, so output-side middleware such
+    as PII redaction covers every answer. Agloom's own structured decisions
+    (task analysis, supervisor routing, planning, reviews, and loop
+    assessments) call the model directly and are not wrapped.
 
 ## Tools contributed by middleware
 
 Middleware can contribute tools through `AgentMiddleware.tools`, for example
-`write_todos` from LangChain's `TodoListMiddleware`. Agloom registers them automatically as
+`write_todos` from LangChain's `TodoListMiddleware`. Agloom registers them as
 capabilities with provider `middleware`:
 
 - they are routed per request and shown to task analysis like your own tools;
 - they are hidden when the policy denies them for every call;
 - they can be declared consequential in the
-  [`PolicyManager`](../api/policy.md#agloom.PolicyManager), with an idempotency key.
+  [`PolicyManager`](../api/policy.md#agloom.PolicyManager), with an
+  idempotency key.
 
 With a `PolicyManager`, middleware tools are governed like any other tool.
 agentbarrier denies whatever no rule matches, so add allow rules for the
@@ -62,23 +62,21 @@ PolicyRule("allow planning", PolicyEffect.ALLOW, tool="write_todos")
 [BehaviorWeave](https://pypi.org/project/behaviorweave/) detects behavioral
 patterns, such as repeated identical tool calls, failure streaks, and
 oscillation, and returns interventions. Its LangChain integration,
-`BehaviorWeaveMiddleware`, is the right boundary for Agloom:
+`BehaviorWeaveMiddleware`:
 
-- **The right signal.** It records real tool-call events with deterministic
-  argument fingerprints and their outcomes, exactly what BehaviorWeave's
-  repeat, streak, and loop patterns need.
-- **Enforcement, not advice.** It blocks `stop` and `pause` decisions before
-  the tool runs, and returns guidance the model can act on as the tool result.
-- **Replay-correct.** Redelivery is idempotent, keyed by tool-call ids, so
-  LangGraph replays and resumes neither double-count calls nor lose decisions.
-- **One source of truth.** The middleware is maintained with the engine and
-  composes in an explicit order with ContextSage and any other middleware.
+- records every tool call with a deterministic argument fingerprint and its
+  outcome;
+- blocks `stop` and `pause` decisions before the tool runs, and returns
+  guidance the model can act on as the tool result;
+- is idempotent on redelivery, keyed by tool-call ids, so LangGraph replays
+  and resumes neither double-count calls nor lose decisions.
 
-Agloom adds one small bridge: [`behavior_signals`](../api/loop.md#agloom.behavior_signals), an
+[`behavior_signals`](../api/loop.md#agloom.behavior_signals) is an
 `on_decision` hook that feeds actionable decisions into
-[Loop Engineering](../guide/concepts/loop-engineering.md). `stop` stops the loop, `pause` waits,
-`human_review` and `escalate` request human intervention, `retry` retries, and
-`redirect` replans, all still bounded by the `LoopPolicy`.
+[Loop Engineering](../concepts/loop-engineering.md): `stop` stops the loop,
+`pause` waits, `human_review` and `escalate` request human intervention,
+`retry` retries, and `redirect` replans, all still bounded by the
+`LoopPolicy`.
 
 ```python
 from behaviorweave import BehaviorEngine, InterventionType
@@ -112,6 +110,10 @@ agent = create_agent(
 )
 ```
 
+[`behavior_middleware`](../api/integrations.md#agloom.behavior_middleware)
+builds the same middleware with `behavior_signals` already attached:
+`behavior_middleware(engine, scope="session-42")`.
+
 BehaviorWeave keeps behavioral state per **scope**. By default the scope is
 the LangGraph `thread_id` of the run, which is what you want with a
 checkpointer. For runs without a thread, pass `scope=`: a fixed string, or a
@@ -129,10 +131,27 @@ callable that derives the scope from the tool-call request.
 `IntelligentSummarizationMiddleware`, an information-aware replacement for
 LangChain's summarization middleware: it decides what must be preserved,
 compacts structured content losslessly, summarizes the rest, and verifies that
-every must-preserve fact survived.
+every must-preserve fact survived. ContextSage 2.x is a core dependency of
+Agloom, installed as `contextsage[langchain]`.
 
-ContextSage 2.x is a core dependency of Agloom, installed as
-`contextsage[langchain]`. Configure it with one `ContextSageConfig`:
+[`context_middleware`](../api/integrations.md#agloom.context_middleware)
+builds it from a summary model and token budgets:
+
+```python
+from agloom import AgentConfig, context_middleware, create_agent
+
+summarizer = context_middleware(
+    model,  # the model that writes summaries
+    context_tokens=128_000,
+    summary_tokens=64_000,
+    trigger=("tokens", 60_000),
+    keep=("messages", 20),
+)
+agent = create_agent(AgentConfig(model=model, tools=tools, middleware=[summarizer]))
+```
+
+For full control, configure the middleware directly with one
+`ContextSageConfig`:
 
 ```python
 from contextsage import BudgetConfig, ContextSageConfig, ModelBudget, ReductionConfig
@@ -147,7 +166,7 @@ counter = LangChainTokenCounter()
 summarizer = IntelligentSummarizationMiddleware(
     LangChainMiddlewareConfig(
         context=ContextSageConfig(
-            model=LangChainSummaryModel(model),  # the model that writes summaries
+            model=LangChainSummaryModel(model),
             budget=BudgetConfig(
                 target=ModelBudget(128_000),
                 summary=ModelBudget(64_000),
@@ -160,7 +179,6 @@ summarizer = IntelligentSummarizationMiddleware(
         )
     )
 )
-agent = create_agent(AgentConfig(model=model, tools=tools, middleware=[summarizer]))
 ```
 
 ??? example "examples/14_context.py"
@@ -169,7 +187,7 @@ agent = create_agent(AgentConfig(model=model, tools=tools, middleware=[summarize
     --8<-- "examples/14_context.py"
     ```
 
-## LangChain middleware
+## Other LangChain middleware
 
 Every LangChain middleware works, for example:
 
@@ -193,12 +211,16 @@ agent = create_agent(
 )
 ```
 
+More ready-made middleware for skills, clarifying questions, admission
+control, and tool-output parsing is described in
+[Ecosystem packages](ecosystem.md).
+
 ## Composing middleware
 
-- **Order is explicit.** List middleware in the order it should wrap calls:
-  the first entry is the outermost of your middleware. For example, put
+- **Order is explicit.** Middleware runs in the order you list it, with
+  LangChain's semantics: each entry wraps the ones after it. For example, list
   ContextSage before BehaviorWeave so summarization happens before every model
-  call and behavioral checks happen closest to the tools, just outside policy.
+  call and behavioral checks run closest to the tools.
 - **Instances are shared.** One middleware instance serves every agent of
   every topology. Stateful middleware, such as BehaviorWeave, therefore sees
   the whole run within its scope, across workers.
@@ -206,6 +228,7 @@ agent = create_agent(
   within one agent; when you use two instances of the same class, give them
   distinct names, for example with `name=` where the class accepts it.
 - **Human-in-the-loop.** LangChain's `HumanInTheLoopMiddleware` adds
-  [tool-call review](../guide/how-to/human-in-the-loop.md#tool-call-review) in every
-  topology. For consequential tools, prefer [policy approvals](../guide/concepts/policies.md#approvals):
-  they are durable, audited, and execute exactly once.
+  tool-call review in every topology; see
+  [Human-in-the-loop](../guides/human-in-the-loop.md). For consequential
+  tools, prefer [policy approvals](../concepts/policies.md): they are
+  durable, audited, and execute exactly once.

@@ -22,7 +22,7 @@ and stops it in reverse order:
 
 | Component | Role |
 |---|---|
-| `create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
+| `create_agent(AgentConfig(model=..., topology=TopologyConfig(pattern="react"), ...))` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
 | `agent.with_structured_output(InvestigationReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
 | `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (PostgreSQL capability registry, six concurrent operations, 60 s operation timeout). Registers the three stdio MCP servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. Capability metadata is stored in PostgreSQL. |
 | `DefaultCapabilityRouter` | Offers the model only local tools and filesystem MCP tools, ranked with Ollama embeddings, the pgvector retriever, and a term-overlap reranker. |
@@ -144,7 +144,7 @@ lost) or move the data with `pg_dump`/`pg_restore`.
 
 ### Local backend
 
-Requires Python 3.12+, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
+Requires Python 3.12 to 3.14, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
 `all-minilm` (for example the `postgres` and `ollama` services of the compose
 file). The MCP servers start with `npx` at pinned versions.
 

@@ -1,13 +1,29 @@
+---
+hide:
+  - navigation
+---
+
+<div class="agloom-hero" markdown>
+
 # Agloom
 
-<p class="agloom-tagline">The production-grade agent harness for LangChain and
-LangGraph. Agloom chooses the right execution structure for every request, governs
-every tool call with explicit policies, and keeps working until the
-<em>objective</em> is met, not just until a run finishes.</p>
+<p class="agloom-tagline">The agent harness for LangChain and LangGraph. Agloom
+chooses the right execution structure for every request, checks every tool call
+against an explicit policy, and keeps working until the <em>objective</em> is
+met, within budgets you set.</p>
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
-[Why Agloom](getting-started/why-agloom.md){ .md-button }
-[Agent Skills](agent-skills/index.md){ .md-button }
+[Why Agloom](why-agloom.md){ .md-button }
+[Examples](examples/index.md){ .md-button }
+
+</div>
+
+## What is Agloom?
+
+Agloom is a Python library. You give it a LangChain chat model, your tools, and
+optional policies, budgets, and integrations in one
+[`AgentConfig`](api/agent.md#agloom.AgentConfig); [`create_agent`](api/agent.md#agloom.create_agent)
+returns an agent that is a standard LangChain `Runnable`.
 
 ```python
 from agloom import AgentConfig, create_agent
@@ -17,16 +33,15 @@ answer = agent.invoke("Order A-1042 arrived damaged. Refund it if it qualifies."
 print(answer.content)
 ```
 
-One call to [`create_agent`](api/agent.md#agloom.create_agent) returns a LangChain
-`Runnable`. By default each request is analyzed first: simple requests run
-DIRECT as one plain model call, and requests that need tools, decomposition,
-specialists, or review run in one of eight bounded LangGraph topologies, with
-policies, budgets, and checkpoints applied the same way everywhere.
+For each request, Agloom decides how much structure the work needs. A request
+that needs no tools runs DIRECT, as one model call. A request that needs tools,
+decomposition, specialists, or review runs in one of eight bounded topologies.
+Policies, budgets, checkpoints, and telemetry apply the same way in every case.
 
 ![Agloom architecture](assets/diagrams/architecture-light.png#only-light)
 ![Agloom architecture](assets/diagrams/architecture-dark.png#only-dark)
 
-## What you get
+## Key capabilities
 
 <div class="grid cards" markdown>
 
@@ -34,89 +49,82 @@ policies, budgets, and checkpoints applied the same way everywhere.
 
     ---
 
-    Each request is analyzed against the real capability inventory and runs
-    DIRECT or in one of eight topologies: ReAct, Supervisor, Pipeline,
-    Planner, Reflection, Swarm, Blackboard, or Hybrid. Pin or constrain the
-    choice with `TopologyConfig(pattern=...)`.
+    DIRECT, or one of ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm,
+    Blackboard, and Hybrid, chosen per request or pinned with
+    `TopologyConfig(pattern=...)`.
 
-    [:octicons-arrow-right-24: Execution selection](guide/concepts/execution-selection.md)
+    [:octicons-arrow-right-24: Execution selection](concepts/execution-selection.md)
 
--   :material-shield-check-outline: **Governed side effects**
+-   :material-shield-check-outline: **Policy-governed tools**
 
     ---
 
-    A [`PolicyManager`](api/policy.md#agloom.PolicyManager) built on agentbarrier allows,
-    denies, or requires approval for every tool call. Consequential tools run
-    exactly once per business key and leave audit receipts.
+    Allow, deny, or require approval for every tool call. Consequential tools
+    run exactly once per business key and leave audit receipts.
 
-    [:octicons-arrow-right-24: Policies and approvals](guide/concepts/policies.md)
+    [:octicons-arrow-right-24: Policies and approvals](concepts/policies.md)
 
 -   :material-sync: **Loop Engineering**
 
     ---
 
-    A deterministic outer loop evaluates the objective, detects stagnation and
-    oscillation, adapts within policy, and stops with an explicit reason.
-    One-shot by default, so simple requests pay nothing extra.
+    An outer loop evaluates the objective, adapts within budgets, and stops
+    with a typed reason. One-shot by default, at no extra cost.
 
-    [:octicons-arrow-right-24: Loop Engineering](guide/concepts/loop-engineering.md)
+    [:octicons-arrow-right-24: Loop Engineering](concepts/loop-engineering.md)
 
 -   :material-transit-connection-variant: **One capability catalog**
 
     ---
 
-    Local LangChain tools, application services, and MCP tools, resources,
-    and prompts are filtered, ranked, and exposed per request through one
-    router.
+    LangChain tools, application services, and MCP tools, resources, and
+    prompts, filtered and ranked for each request.
 
-    [:octicons-arrow-right-24: Capabilities and MCP](guide/concepts/capabilities.md)
+    [:octicons-arrow-right-24: Tools and capabilities](concepts/capabilities.md)
 
--   :material-puzzle-outline: **Standard LangChain middleware**
+-   :material-lan-connect: **Integrations**
 
     ---
 
-    ContextSage, BehaviorWeave, and LangChain middleware plug in
-    through `middleware=` and apply to every tool-capable agent in every
-    topology.
+    LangChain middleware, MCP, A2A, OpenTelemetry, Langfuse, and the Agloom
+    ecosystem packages.
 
-    [:octicons-arrow-right-24: Integrations](integrations/middleware.md)
+    [:octicons-arrow-right-24: Integrations](integrations/index.md)
 
 -   :material-server-network: **Production runtime**
 
     ---
 
-    Checkpointed resume with thread authorization, streaming, cooperative
-    cancellation, bounded recursion, OpenTelemetry traces and metrics, Langfuse traces, and
-    structured logs.
+    Checkpointed resume, human-in-the-loop, streaming, cancellation, bounded
+    recursion, structured output, traces, metrics, and logs.
 
-    [:octicons-arrow-right-24: Production deployment](guide/how-to/production.md)
+    [:octicons-arrow-right-24: Deploy to production](guides/production.md)
 
 </div>
 
-## DIRECT plus eight topologies
+## When to use Agloom
 
-| Mode | Use it when |
+Agloom fits applications that:
+
+- serve varied requests, some of which need real orchestration and many of
+  which do not;
+- call tools with business consequences that must be allowed, approved, and
+  executed exactly once;
+- run long or multi-step work that must stop for explicit, auditable reasons;
+- combine local tools, internal services, MCP servers, and other agents behind
+  one consistent runtime.
+
+If you need a single fixed graph with no tools and no side effects, plain
+LangGraph may be all you need. Agloom is not a model provider, a hosted
+platform, or a sandbox; see [Why Agloom](why-agloom.md#what-agloom-is-not).
+
+## Where to go next
+
+| I want to... | Start here |
 |---|---|
-| **DIRECT** | The request needs no tools or orchestration: one model call. |
-| **ReAct** | Reasoning interleaved with tool calls. |
-| **Supervisor** | A coordinator should delegate to specialist workers. |
-| **Pipeline** | Work must pass through fixed, ordered stages. |
-| **Planner** | The task decomposes into dependent steps; independent steps run in parallel. |
-| **Reflection** | A draft should be reviewed and revised until approved. |
-| **Swarm** | Peers should hand control to each other. |
-| **Blackboard** | Several specialists contribute to a shared board before synthesis. |
-| **Hybrid** | Two to four topologies must run in sequence. |
-
-DIRECT is an execution mode, not a topology. See [Topologies](guide/concepts/topologies.md)
-for the graphs, node names, and configuration of each.
-
-## Start here
-
-- New to Agloom? Read [Why Agloom](getting-started/why-agloom.md), then follow
-  the [Quickstart](getting-started/quickstart.md).
-- Building for production? Start with [Policies and approvals](guide/concepts/policies.md),
-  [Loop Engineering](guide/concepts/loop-engineering.md), and
-  [Production deployment](guide/how-to/production.md).
-- Learning by example? Browse the [46 runnable examples and seven reference
-  applications](examples/index.md).
-- Working with a coding agent? Install the [Agloom Agent Skill](agent-skills/index.md).
+| Install Agloom and build a first agent | [Installation](getting-started/installation.md), then the [Quickstart](getting-started/quickstart.md) |
+| Understand how Agloom works | [Core concepts](concepts/index.md) and [Architecture](architecture/index.md) |
+| Solve a specific task | [Guides](guides/index.md) |
+| Connect Agloom to other systems | [Integrations](integrations/index.md) |
+| Learn from complete code | [Examples](examples/index.md) |
+| Look up a class or function | [API reference](api/index.md) |

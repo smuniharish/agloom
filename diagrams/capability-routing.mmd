@@ -6,11 +6,11 @@ flowchart TD
     mcp[["MCP<br/><small>tools · resources · prompts</small>"]]
   end
   hidden("Hide tools the policy denies for every argument")
-  filter("CapabilityFilter.allows(task, capability)")
+  filter("Your CapabilityFilter<br/><small>optional</small>")
   subgraph ranking ["Ranking · with embeddings, a retriever, or a reranker"]
     direction LR
     named("Named in task")
-    semantic("Embeddings<br/><small>InMemoryVectorStore</small>")
+    semantic("Embeddings")
     retrieved("Retriever")
     rerank("Reranker")
     limit("max_results")

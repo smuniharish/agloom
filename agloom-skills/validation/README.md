@@ -83,11 +83,11 @@ check each snippet and claim against its source:
 | --- | --- |
 | Public imports, signatures, and the package version | [`src/agloom/__init__.py`](../../src/agloom/__init__.py), [`pyproject.toml`](../../pyproject.toml), and the [API reference](../../docs/api/index.md) |
 | `create_agent` arguments and defaults | [`src/agloom/agent/factory.py`](../../src/agloom/agent/factory.py) and [configuration](../../docs/getting-started/configuration.md) |
-| Execution selection and topologies | [`src/agloom/strategy/`](../../src/agloom/strategy/), [`src/agloom/topology/`](../../src/agloom/topology/), and [topologies](../../docs/guide/concepts/topologies.md) |
-| Policies, approvals, and exactly-once tools | [`src/agloom/policy/`](../../src/agloom/policy/) and [policies](../../docs/guide/concepts/policies.md) |
-| Loop Engineering and its contracts | [`src/agloom/loop/`](../../src/agloom/loop/) and [Loop Engineering](../../docs/guide/concepts/loop-engineering.md) |
-| Capabilities and MCP | [`src/agloom/capabilities/`](../../src/agloom/capabilities/) and [capabilities](../../docs/guide/concepts/capabilities.md) |
-| Observers and events | [`src/agloom/observability/`](../../src/agloom/observability/) and [observability](../../docs/guide/concepts/observability.md) |
+| Execution selection and topologies | [`src/agloom/strategy/`](../../src/agloom/strategy/), [`src/agloom/topology/`](../../src/agloom/topology/), and [topologies](../../docs/concepts/topologies.md) |
+| Policies, approvals, and exactly-once tools | [`src/agloom/policy/`](../../src/agloom/policy/) and [policies](../../docs/concepts/policies.md) |
+| Loop Engineering and its contracts | [`src/agloom/loop/`](../../src/agloom/loop/) and [Loop Engineering](../../docs/concepts/loop-engineering.md) |
+| Capabilities and MCP | [`src/agloom/capabilities/`](../../src/agloom/capabilities/) and [capabilities](../../docs/concepts/capabilities.md) |
+| Observers and events | [`src/agloom/observability/`](../../src/agloom/observability/) and [observability](../../docs/concepts/observability.md) |
 | Working patterns | [`examples/`](../../examples/) and [`tests/`](../../tests/) |
 
 If a behavior has no implementation, test, or documentation, leave it out of

@@ -3,7 +3,7 @@
 
 [project]
 site_name = "Agloom"
-site_description = "Production-grade agent harness for LangChain and LangGraph: DIRECT and eight-topology task-aware execution, policy-governed tools, A2A, OpenTelemetry, and Loop Engineering."
+site_description = "Agloom is an agent harness for LangChain and LangGraph: task-aware execution, policy-governed tools, Loop Engineering, MCP, A2A, and OpenTelemetry."
 site_url = "https://agloom.readthedocs.io/en/latest/"
 site_author = "S Muni Harish"
 repo_name = "smuniharish/agloom"
@@ -13,44 +13,52 @@ copyright = "Copyright &copy; 2026 S Muni Harish. Released under the Apache Lice
 extra_css = ["stylesheets/extra.css"]
 
 nav = [
-  { "Home" = "index.md" },
+  { "Introduction" = [
+    { "What is Agloom?" = "index.md" },
+    { "Why Agloom" = "why-agloom.md" },
+  ] },
   { "Getting started" = [
-    "getting-started/index.md",
-    { "Why Agloom" = "getting-started/why-agloom.md" },
     { "Installation" = "getting-started/installation.md" },
     { "Quickstart" = "getting-started/quickstart.md" },
-    { "Configuration" = "getting-started/configuration.md" },
+    { "Configuration basics" = "getting-started/configuration.md" },
   ] },
-  { "User guide" = [
-    "guide/index.md",
-    { "Concepts" = [
-      "guide/concepts/index.md",
-      { "Execution selection" = "guide/concepts/execution-selection.md" },
-      { "Topologies" = "guide/concepts/topologies.md" },
-      { "Capabilities and MCP" = "guide/concepts/capabilities.md" },
-      { "Policies and approvals" = "guide/concepts/policies.md" },
-      { "Loop Engineering" = "guide/concepts/loop-engineering.md" },
-      { "Execution limits and recursion" = "guide/concepts/limits.md" },
-      { "Observability" = "guide/concepts/observability.md" },
-      { "Agent-to-agent communication" = "guide/concepts/a2a.md" },
-      { "Errors" = "guide/concepts/errors.md" },
-    ] },
-    { "How-to guides" = [
-      "guide/how-to/index.md",
-      { "Write policies" = "guide/how-to/writing-policies.md" },
-      { "Run loops" = "guide/how-to/loops.md" },
-      { "Stream output" = "guide/how-to/streaming.md" },
-      { "Human-in-the-loop and resume" = "guide/how-to/human-in-the-loop.md" },
-      { "Return structured output" = "guide/how-to/structured-output.md" },
-      { "Deploy to production" = "guide/how-to/production.md" },
-      { "Test agents" = "guide/how-to/testing.md" },
-    ] },
-    { "Troubleshooting" = "guide/troubleshooting.md" },
+  { "Core concepts" = [
+    "concepts/index.md",
+    { "Execution selection" = "concepts/execution-selection.md" },
+    { "Topologies" = "concepts/topologies.md" },
+    { "Loop Engineering" = "concepts/loop-engineering.md" },
+    { "Policies and approvals" = "concepts/policies.md" },
+    { "Tools and capabilities" = "concepts/capabilities.md" },
+    { "Memory and checkpoints" = "concepts/memory.md" },
+    { "Limits and recursion" = "concepts/limits.md" },
+    { "Observability" = "concepts/observability.md" },
+    { "Errors" = "concepts/errors.md" },
+  ] },
+  { "Guides" = [
+    "guides/index.md",
+    { "Write policies" = "guides/writing-policies.md" },
+    { "Run objective loops" = "guides/loops.md" },
+    { "Stream output" = "guides/streaming.md" },
+    { "Human-in-the-loop and resume" = "guides/human-in-the-loop.md" },
+    { "Structured output" = "guides/structured-output.md" },
+    { "Test agents" = "guides/testing.md" },
+    { "Deploy to production" = "guides/production.md" },
+    { "Troubleshooting" = "guides/troubleshooting.md" },
   ] },
   { "Integrations" = [
     "integrations/index.md",
     { "LangChain middleware" = "integrations/middleware.md" },
+    { "MCP" = "integrations/mcp.md" },
+    { "A2A" = "integrations/a2a.md" },
+    { "OpenTelemetry and Langfuse" = "integrations/observability.md" },
     { "Ecosystem packages" = "integrations/ecosystem.md" },
+    { "Coding agent skills" = [
+      "integrations/agent-skills/index.md",
+      { "agloom" = "integrations/agent-skills/agloom.md" },
+      { "agloom-extend" = "integrations/agent-skills/agloom-extend.md" },
+      { "Install" = "integrations/agent-skills/install.md" },
+      { "Evaluation" = "integrations/agent-skills/evaluation.md" },
+    ] },
   ] },
   { "Examples" = [
     "examples/index.md",
@@ -58,15 +66,6 @@ nav = [
   { "Architecture" = [
     "architecture/index.md",
   ] },
-  { "Agent Skills" = [
-    "agent-skills/index.md",
-    { "agloom" = "agent-skills/agloom.md" },
-    { "agloom-extend" = "agent-skills/agloom-extend.md" },
-    { "Install in your agent" = "agent-skills/install.md" },
-    { "Evaluation" = "agent-skills/evaluation.md" },
-  ] },
-  { "Security" = "security.md" },
-  { "Benchmarks" = "benchmarks.md" },
   { "API reference" = [
     "api/index.md",
     { "Agent" = "api/agent.md" },
@@ -80,9 +79,10 @@ nav = [
     { "Errors" = "api/errors.md" },
   ] },
   { "Project" = [
-    { "Changelog" = "changelog.md" },
-    { "Contributing" = "development/contributing.md" },
-    { "Testing" = "development/testing.md" },
+    { "Changelog" = "project/changelog.md" },
+    { "Security" = "project/security.md" },
+    { "Benchmarks" = "project/benchmarks.md" },
+    { "Contributing" = "project/contributing.md" },
   ] },
 ]
 

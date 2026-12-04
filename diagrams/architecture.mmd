@@ -3,38 +3,28 @@ config:
   elk:
     nodePlacementStrategy: NETWORK_SIMPLEX
 ---
-%% Architecture overview: from create_agent to capabilities, with the systems around a run.
+%% Architecture overview: the Agloom agent, its execution layers, and the systems around a run.
 flowchart TD
   app("Your application")
-  factory(["create_agent(...)"])
-  agent(["Agent<br/><small>a LangChain Runnable</small>"])
-  loop("Loop Engineering<br/><small>LangGraph functional API</small>")
-  select("Execution selection<br/><small>task analysis + strategy</small>")
+  agent(["Agloom agent<br/><small>create_agent(AgentConfig(...))<br/>a LangChain Runnable</small>"])
+  loop("Loop Engineering<br/><small>objective · budgets · decisions</small>")
+  select("Execution selection<br/><small>DIRECT or one topology</small>")
   direct("DIRECT<br/><small>one model call</small>")
-  topo("One of eight topologies<br/><small>LangGraph graphs of<br/>create_agent sub-agents</small>")
+  topo("Topology<br/><small>ReAct · Supervisor · Pipeline · Planner<br/>Reflection · Swarm · Blackboard · Hybrid</small>")
+  mw("Your LangChain middleware")
+  policy("Policy<br/><small>allow · deny · approval · exactly-once</small>")
+  caps[["Capabilities<br/><small>LangChain tools · application services · MCP</small>"]]
+  observers("Observers<br/><small>logs · OpenTelemetry · Langfuse</small>")
+  ckpt[("Checkpointer<br/><small>conversation · pause and resume</small>")]
+  store[("Policy store<br/><small>approvals · receipts</small>")]
 
-  subgraph stack ["Middleware on every tool-capable agent"]
-    routing("Capability routing")
-    yours("Your LangChain middleware")
-    policy("PolicyManager")
-    routing --> yours --> policy
-  end
-
-  caps[["Capabilities<br/><small>local tools · application capabilities<br/>MCP servers via mcp-capability-router</small>"]]
-  eco("Ecosystem integrations<br/><small>FeedbackManager · RefreshEngine<br/>agxai · xstructured</small>")
-  observers("Observers<br/><small>logging · Prometheus · Langfuse</small>")
-  ckpt[("Checkpointer<br/><small>LangGraph</small>")]
-  barrier[("agentbarrier store<br/><small>approvals · exactly-once<br/>receipts</small>")]
-
-  app --> factory --> agent --> loop --> select
+  app --> agent --> loop --> select
   select --> direct
-  select --> topo --> stack
-  policy --> caps
-  factory -.- eco
+  select --> topo --> mw --> policy --> caps
   agent -.- observers
   loop -.- ckpt
-  policy -.- barrier
+  policy -.- store
 
-  class factory,agent api
+  class agent api
   class direct,topo model
-  class app,caps,eco,observers,ckpt,barrier ext
+  class app,caps,observers,ckpt,store ext

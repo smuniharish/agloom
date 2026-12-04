@@ -2,8 +2,8 @@
 flowchart TD
   start@{ shape: sm-circ }
   supervisor{{"supervisor<br/><small>SupervisorRoute</small>"}}
-  workers@{ shape: procs, label: "worker_&lt;i&gt;_&lt;name&gt;" }
-  synthesize("synthesize<br/><small>skipped when FINISH carries the answer<br/>and no middleware= is configured</small>")
+  workers@{ shape: procs, label: "Specialist workers" }
+  synthesize("synthesize")
   stop@{ shape: fr-circ }
 
   start --> supervisor

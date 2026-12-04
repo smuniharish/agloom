@@ -86,13 +86,14 @@ recorded by callback-based observers, such as Langfuse, can contain prompts and
 tool arguments; apply your data-handling rules to them.
 
 **Your responsibilities.** Authenticate users and authorize thread ownership
-in your `checkpoint_authorizer`; give every tool the narrowest policy it needs;
+in `CheckpointConfig(authorizer=...)`; give every tool the narrowest policy it needs;
 declare side-effecting tools consequential; isolate code execution and file
 access in sandboxes; treat tool results, retrieved content, and MCP servers as
 untrusted; and keep dependencies up to date.
 
 ## Release integrity
 
-Release artifacts are built in GitHub Actions, accompanied by a CycloneDX
-SBOM, and attested with GitHub artifact provenance. PyPI publication uses OIDC
-trusted publishing; no long-lived publishing credential is stored.
+Every change runs the CI workflow, which lints, type-checks, tests with full
+coverage, builds the documentation in strict mode, and builds and checks the
+distributions. Releases are published by the maintainer; a published version is
+never replaced, and fixes ship as a new patch version.

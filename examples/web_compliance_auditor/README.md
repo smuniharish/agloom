@@ -26,7 +26,7 @@ and stops it in reverse order:
 
 | Component | Role |
 |---|---|
-| `create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))` | Writes the audit; it may search the policies with the local `search_policies` tool. |
+| `create_agent(AgentConfig(model=..., topology=TopologyConfig(pattern="react"), ...))` | Writes the audit; it may search the policies with the local `search_policies` tool. |
 | `agent.with_structured_output(AuditReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
 | `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (at most three concurrent server operations, a 30-second `ResiliencePolicy` timeout). Registers the Playwright, filesystem, and Everything stdio servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. |
 | `DefaultCapabilityRouter` with a local-tools filter | Audited pages are untrusted, so the model gets no browsing or file tools; the application collects that evidence itself. |
@@ -145,7 +145,7 @@ from `data/policies.json` at startup; audits are lost) or move the data with
 
 ### Local backend
 
-Requires Python 3.12+, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
+Requires Python 3.12 to 3.14, uv, Node.js 24, PostgreSQL with pgvector, and Ollama with
 `all-minilm` (for example the `db` and `ollama` services of the compose file).
 The MCP servers start with `npx` at pinned versions.
 

@@ -1,84 +1,98 @@
-# Agloom
+<p align="center">
+  <img src="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/logo.svg" alt="Agloom logo" width="96">
+</p>
 
-**The production-grade agent harness for LangChain and LangGraph.** Agloom
-chooses the right execution structure for every request, governs every tool
-call with explicit policies, and keeps working until the *objective* is met,
-not just until a run finishes.
+<h1 align="center">Agloom</h1>
 
-[![PyPI version](https://img.shields.io/pypi/v/agloom)](https://pypi.org/project/agloom/)
-[![Python versions](https://img.shields.io/pypi/pyversions/agloom)](https://pypi.org/project/agloom/)
-[![License](https://img.shields.io/pypi/l/agloom)](https://github.com/smuniharish/agloom/blob/master/LICENSE)
-[![Documentation](https://readthedocs.org/projects/agloom/badge/?version=latest)](https://agloom.readthedocs.io/en/latest/)
-[![CI](https://github.com/smuniharish/agloom/actions/workflows/ci.yml/badge.svg)](https://github.com/smuniharish/agloom/actions/workflows/ci.yml)
+<p align="center">
+  <strong>The agent harness for LangChain and LangGraph.</strong><br>
+  Task-aware execution, policy-governed tools, and objective-driven loops in one <code>create_agent</code> call.
+</p>
 
-[Documentation](https://agloom.readthedocs.io/en/latest/) ·
-[Quickstart](https://agloom.readthedocs.io/en/latest/getting-started/quickstart/) ·
-[Agloom and Deep Agents](https://agloom.readthedocs.io/en/latest/getting-started/deep-agents/) ·
-[Examples](https://agloom.readthedocs.io/en/latest/examples/overview/) ·
-[API reference](https://agloom.readthedocs.io/en/latest/api/agent/) ·
-[Changelog](https://github.com/smuniharish/agloom/blob/master/CHANGELOG.md)
+<p align="center">
+  <a href="https://github.com/smuniharish/agloom/actions/workflows/ci.yml"><img src="https://github.com/smuniharish/agloom/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://agloom.readthedocs.io/en/latest/"><img src="https://readthedocs.org/projects/agloom/badge/?version=latest" alt="Documentation"></a>
+  <a href="https://pypi.org/project/agloom/"><img src="https://img.shields.io/pypi/v/agloom.svg" alt="PyPI"></a>
+  <a href="https://pypi.org/project/agloom/"><img src="https://img.shields.io/badge/python-3.12%20%7C%203.13%20%7C%203.14-blue.svg" alt="Python 3.12 | 3.13 | 3.14"></a>
+  <img src="https://img.shields.io/badge/coverage-100%25-brightgreen.svg" alt="Coverage 100%">
+  <img src="https://img.shields.io/badge/typing-typed-blue.svg" alt="Typed">
+  <a href="https://github.com/smuniharish/agloom/blob/master/LICENSE"><img src="https://img.shields.io/badge/license-Apache%202.0-blue.svg" alt="License: Apache 2.0"></a>
+</p>
 
-## What and why
+<p align="center">
+  <a href="https://clickpy.clickhouse.com/dashboard/agloom"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fsql-clickhouse.clickhouse.com%2F%3Fuser%3Ddemo%26query%3DSELECT%2Bsum%2528count%2529%2Bv%2BFROM%2Bpypi.pypi_downloads_per_day%2BWHERE%2Bproject%253D%2527agloom%2527%2BFORMAT%2BJSON&query=%24.data%5B0%5D.v&label=downloads&color=blue&cacheSeconds=3600" alt="Total downloads"></a>
+  <a href="https://clickpy.clickhouse.com/dashboard/agloom"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fsql-clickhouse.clickhouse.com%2F%3Fuser%3Ddemo%26query%3DSELECT%2Bsum%2528count%2529%2Bv%2BFROM%2Bpypi.pypi_downloads_per_day%2BWHERE%2Bproject%253D%2527agloom%2527%2BAND%2Bdate%2B%253E%253D%2BtoStartOfWeek%2528today%2528%2529%252C%2B1%2529%2BFORMAT%2BJSON&query=%24.data%5B0%5D.v&label=this+week&color=blue&cacheSeconds=3600" alt="Downloads this week"></a>
+  <a href="https://clickpy.clickhouse.com/dashboard/agloom"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fsql-clickhouse.clickhouse.com%2F%3Fuser%3Ddemo%26query%3DSELECT%2Bsum%2528count%2529%2Bv%2BFROM%2Bpypi.pypi_downloads_per_day%2BWHERE%2Bproject%253D%2527agloom%2527%2BAND%2Bdate%2B%253E%253D%2BtoStartOfMonth%2528today%2528%2529%2529%2BFORMAT%2BJSON&query=%24.data%5B0%5D.v&label=this+month&color=blue&cacheSeconds=3600" alt="Downloads this month"></a>
+  <a href="https://clickpy.clickhouse.com/dashboard/agloom"><img src="https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fsql-clickhouse.clickhouse.com%2F%3Fuser%3Ddemo%26query%3DSELECT%2Bsum%2528count%2529%2Bv%2BFROM%2Bpypi.pypi_downloads_per_day%2BWHERE%2Bproject%253D%2527agloom%2527%2BAND%2Bdate%2B%253E%253D%2BtoStartOfYear%2528today%2528%2529%2529%2BFORMAT%2BJSON&query=%24.data%5B0%5D.v&label=this+year&color=blue&cacheSeconds=3600" alt="Downloads this year"></a>
+</p>
 
-Calling a model is easy. Running agents in production is not: requests range
-from "hello" to multi-step investigations, tools have real side effects, and a
-run that ends without errors has not necessarily done what was asked.
+<p align="center">
+  <a href="https://agloom.readthedocs.io/en/latest/">Documentation</a> &middot;
+  <a href="https://agloom.readthedocs.io/en/latest/getting-started/quickstart/">Quickstart</a> &middot;
+  <a href="https://agloom.readthedocs.io/en/latest/examples/">Examples</a> &middot;
+  <a href="https://agloom.readthedocs.io/en/latest/api/">API reference</a> &middot;
+  <a href="https://github.com/smuniharish/agloom/blob/master/CHANGELOG.md">Changelog</a>
+</p>
 
-Agloom is one `create_agent` call that returns a LangChain `Runnable`. For
-every request it analyzes the task against the tools it can actually use and
-runs it **DIRECT** (one model call) or in one of **eight bounded LangGraph
-topologies**. Every tool call passes through an **agentbarrier policy**, and
-every execution runs inside **Loop Engineering**, a deterministic outer loop
-that judges the objective, adapts within limits, and stops for explicit,
-auditable reasons.
+---
+
+Calling a model is easy; running agents in production is not. Requests range
+from a greeting to a multi-step investigation, tools change real systems, and a
+run that finishes without errors has not necessarily done what was asked.
+
+Agloom is a Python library that turns a chat model and your tools into a
+production-ready agent. One `create_agent` call returns a LangChain `Runnable`
+that chooses the right execution structure for each request, checks every tool
+call against an explicit policy, and can keep working until the objective is
+met, within budgets you set.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/architecture-dark.png">
-  <img alt="Agloom architecture" src="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/architecture-light.png" width="650">
+  <img alt="Agloom architecture" src="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/architecture-light.png" width="640">
 </picture>
 
-## Key features
+## Key capabilities
 
-- **Task-aware execution.** DIRECT or ReAct, Supervisor, Pipeline, Planner,
-  Reflection, Swarm, Blackboard, or Hybrid, chosen per request from a
-  structured analysis, or pinned and constrained with
-  `TopologyConfig(pattern=...)`.
-- **Policy-governed tools.** Allow, deny, or require approval for every tool
-  call, judged on the validated arguments the tool actually receives;
-  consequential tools execute exactly once per business key, with audit
-  receipts; tools a policy always denies are never shown to the model.
-- **Loop Engineering.** Objective evaluation; iteration, duration, tool-call,
-  retry, and replan budgets; stagnation and oscillation detection;
-  policy-bounded retry, replan, refresh, topology change, and human
-  intervention; checkpointed iterations. One-shot by default, at no extra cost.
-- **One capability catalog.** Local LangChain tools, application services, and
-  MCP tools, resources, and prompts, filtered and ranked per request.
-- **Native A2A communication.** Official SDK request handlers for Agloom
-  agents with fail-closed authentication, per-caller conversation isolation,
-  and trace propagation, plus in-process dispatch and a policy-governed tool
-  for remote A2A agents.
-- **Standard LangChain middleware.** ContextSage, BehaviorWeave, Deep Agents,
-  and LangChain middleware apply to every tool-capable agent in every topology.
-- **The Agloom ecosystem built in.** Skills (agskillmanager), clarifying
-  questions (sufficiency-engine), admission control (resourcera), parsed tool
-  output (parsefabric), retrieval-ranked tool selection (retrievalloom), and
-  sandboxed commands (isolattice), each one argument away. See
-  [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/).
-- **Production runtime.** Checkpointed resume with thread authorization,
-  human-in-the-loop, streaming, cooperative cancellation, bounded recursion,
-  structured output, OpenTelemetry spans and metrics (exported over OTLP to
-  Prometheus or any backend), Langfuse traces, and structured logs.
+| Capability | What you get |
+|---|---|
+| **Task-aware execution** | Simple requests run DIRECT as one model call; others run in one of eight bounded topologies (ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), chosen per request or pinned by you. |
+| **Policy-governed tools** | Allow, deny, or require human approval for every tool call, based on its validated arguments. Consequential tools run exactly once per business key and leave audit receipts. |
+| **Loop Engineering** | An outer loop that evaluates the objective, adapts within budgets, detects stagnation, and stops with a typed reason. One-shot by default. |
+| **One capability catalog** | LangChain tools, application services, and MCP tools, resources, and prompts, filtered and ranked per request. |
+| **A2A** | Serve agents over the Agent2Agent protocol with fail-closed authentication, and call remote agents through a policy-governed tool. |
+| **Production runtime** | Checkpointed resume, human-in-the-loop, streaming, cancellation, structured output, OpenTelemetry traces and metrics, Langfuse, and structured logs. |
 
-## Install
+## Why Agloom
+
+- **The lightest execution that does the job.** Orchestration is applied only
+  when a request needs it, so greetings do not pay for a multi-agent graph.
+- **Side effects are governed in code, not in the prompt.** The policy sits
+  between the model and every tool; denied tools are never offered.
+- **Bounded by construction.** Depth, fan-out, handoffs, iterations, tool
+  calls, and time all have validated limits.
+- **Standards, not adapters.** Agents are LangChain runnables, persistence is a
+  LangGraph checkpointer, extensions are LangChain middleware, and remote
+  capabilities are MCP or A2A.
+
+Read more in [Why Agloom](https://agloom.readthedocs.io/en/latest/why-agloom/).
+
+## Installation
 
 ```bash
 pip install agloom
-pip install "agloom[postgres]"          # PostgreSQL checkpointer and policy store
-pip install "agloom[sqlite]"            # SQLite checkpointer
 ```
 
-Agloom requires Python 3.12 or later. Install the LangChain integration for
-your model provider too, for example `pip install langchain-openai`.
+Agloom supports Python 3.12, 3.13, and 3.14. Optional extras add storage and
+tracing backends:
+
+```bash
+pip install "agloom[sqlite]"     # SQLite checkpointer
+pip install "agloom[postgres]"   # PostgreSQL checkpointer and policy store
+pip install "agloom[langfuse]"   # Langfuse tracing
+```
+
+Install the LangChain integration for your model provider as well, for example
+`pip install langchain-openai`.
 
 ## Quickstart
 
@@ -110,25 +124,15 @@ print(agent.invoke("Write a one-line welcome for a new customer.").content)
 print(agent.invoke("Where is order A-1002?").content)
 ```
 
-Output from a live run:
+The greeting runs DIRECT with a single model call; the order question runs the
+ReAct topology and calls `order_status` once. To skip task analysis, pin a
+topology with `topology=TopologyConfig(pattern="react")`.
 
-```text
-Welcome to our community—we’re delighted to have you as a new customer!
-Order **A-1002** is **in transit** and is expected to arrive on **8 October**.
-```
+## Example: approve large refunds
 
-The greeting runs DIRECT with one answer call; the order question runs the
-ReAct topology, which calls `order_status` once. Pin a topology with
-`topology=TopologyConfig(pattern="react")` to skip the analysis call, or
-constrain the choice with an allow-list such as
-`TopologyConfig(pattern=["react", "reflection"])`.
-
-## Policies in brief
-
-Policy is enforced in code, between the model and every tool, by
-[agentbarrier](https://pypi.org/project/agentbarrier/). Rules are ordered, the
-first match wins, and anything no rule allows is denied. Here a refund over 100
-pauses the run until a reviewer approves it, and then executes exactly once:
+Policies are ordered rules; the first match wins and anything not allowed is
+denied. Here a refund over 100 pauses the run until a reviewer approves it, and
+then executes exactly once:
 
 ```python
 from agentbarrier import Decision
@@ -189,116 +193,37 @@ except ExecutionPaused as paused:
     print(support.resume(config).content)  # the approved refund runs exactly once
 ```
 
-```text
-Refund completed: **240 EUR** for order **A-1001**. Request ID: **R-88**.
-```
+Learn more in [Policies and approvals](https://agloom.readthedocs.io/en/latest/concepts/policies/) and
+[Loop Engineering](https://agloom.readthedocs.io/en/latest/concepts/loop-engineering/).
 
-The same policy governs tools contributed by middleware and the calls your own
-code makes with `execute_capability`. Side effects fail closed: if a
-consequential tool raises, its outcome is recorded as unknown and the action is
-held for reconciliation in agentbarrier instead of being retried blindly. A
-checkpointed run pauses meanwhile and resumes once an operator has reconciled
-the action.
+## Integrations
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/policy-enforcement-dark.png">
-  <img alt="Policy enforcement" src="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/policy-enforcement-light.png" width="871">
-</picture>
-
-## Loop Engineering in brief
-
-A successful execution is not the same as an achieved objective. Loop
-Engineering wraps any execution in an outer loop that evaluates the result
-against the objective, carries feedback into the next iteration as data, and
-stops with a typed termination reason:
-
-```python
-from agloom import LoopConfig, LoopPolicy
-
-looping = create_agent(
-    AgentConfig(
-        model=model,
-        tools=[order_status],
-        loop=LoopConfig(
-            policy=LoopPolicy(max_iterations=3, allow_replan=True, max_replans=1)
-        ),
-    )
-)
-result = looping.invoke_loop(
-    "Report the status of orders A-1001 and A-1002 as a two-row Markdown table."
-)
-print(result.state.iteration, result.state.termination_reason)
-```
-
-```text
-1 objective_satisfied
-```
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/inner-outer-loop-dark.png">
-  <img alt="Inner and outer loops" src="https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/inner-outer-loop-light.png" width="620">
-</picture>
-
-Budgets bound iterations, active time, tool calls, retries, and replans;
-stagnation and oscillation are detected deterministically; and retry, replan,
-refresh, topology change, and human intervention happen only when the
-`LoopPolicy` allows them. The default policy is one-shot and adds no model
-calls. Read [why Loop Engineering matters](https://agloom.readthedocs.io/en/latest/concepts/loop-engineering/).
-
-## DIRECT plus eight topologies
-
-| Mode | Use it when |
+| Integration | How Agloom uses it |
 |---|---|
-| **DIRECT** | The request needs no tools or orchestration: one model call |
-| **ReAct** | Reasoning interleaved with tool calls |
-| **Supervisor** | A coordinator should delegate to specialist workers |
-| **Pipeline** | Work must pass through fixed, ordered stages |
-| **Planner** | The task decomposes into dependent steps; independent steps run in parallel |
-| **Reflection** | A draft should be reviewed and revised until approved |
-| **Swarm** | Peers should hand control to each other |
-| **Blackboard** | Specialists contribute to a shared board before synthesis |
-| **Hybrid** | Two to four topologies must run in sequence |
-
-Every worker in every topology is a tool-capable LangChain agent with the
-routed tools, your middleware, and the policy. See
-[Topologies](https://agloom.readthedocs.io/en/latest/concepts/topologies/).
-
-## Agloom and Deep Agents
-
-[Deep Agents](https://docs.langchain.com/oss/python/deepagents/overview) is
-LangChain's opinionated single-agent harness, with a filesystem, sub-agents,
-memory, and skills, where the model drives. Agloom is a task-aware execution
-harness with bounded topologies, policy-governed side effects, and Loop
-Engineering. They compose in both directions: Deep Agents middleware plugs into
-Agloom through `middleware=`, and an Agloom agent can serve as a Deep Agents
-`CompiledSubAgent`. Read the
-[dated, fact-checked comparison](https://agloom.readthedocs.io/en/latest/getting-started/deep-agents/).
+| [LangChain](https://agloom.readthedocs.io/en/latest/integrations/) | Any chat model, tools, and `AgentMiddleware`; agents are `Runnable`s |
+| [LangGraph](https://agloom.readthedocs.io/en/latest/integrations/) | Topologies, checkpointers, streaming, and interrupts |
+| [MCP](https://agloom.readthedocs.io/en/latest/integrations/mcp/) | Remote tools, resources, and prompts in the capability catalog |
+| [A2A](https://agloom.readthedocs.io/en/latest/integrations/a2a/) | Serve Agloom agents and call remote agents |
+| [OpenTelemetry and Langfuse](https://agloom.readthedocs.io/en/latest/integrations/observability/) | Traces and metrics over OTLP, Langfuse traces |
+| [agentbarrier](https://agloom.readthedocs.io/en/latest/concepts/policies/) | Policy decisions, approvals, and exactly-once execution |
+| [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/) | Skills, clarifying questions, admission control, tool-output parsing, retrieval-ranked tools, sandboxed commands |
+| [Coding agent skills](https://agloom.readthedocs.io/en/latest/integrations/agent-skills/) | Teach your coding agent to build with Agloom |
 
 ## Learn more
 
-- **Documentation:** [agloom.readthedocs.io](https://agloom.readthedocs.io/en/latest/),
-  including [Why Agloom](https://agloom.readthedocs.io/en/latest/getting-started/why-agloom/),
-  [Policies and approvals](https://agloom.readthedocs.io/en/latest/concepts/policies/),
-  and [Production deployment](https://agloom.readthedocs.io/en/latest/guides/production/).
-- **Examples:** [47 runnable examples](https://github.com/smuniharish/agloom/tree/master/examples),
-  each verified against a live model.
-- **Reference applications:** seven complete FastAPI and React applications,
-  from a [customer-support chatbot](https://github.com/smuniharish/agloom/tree/master/examples/qa_customer_chatbot)
-  to an [autonomous product studio](https://github.com/smuniharish/agloom/tree/master/examples/autonomous_product_studio)
-  with approvals and background jobs. See the
-  [examples overview](https://agloom.readthedocs.io/en/latest/examples/overview/).
-- **Agent Skill:** teach your coding agent to build with Agloom; see
-  [Agent Skills](https://agloom.readthedocs.io/en/latest/agent-skills/).
+- [Documentation](https://agloom.readthedocs.io/en/latest/): concepts, guides, and integrations.
+- [Examples](https://agloom.readthedocs.io/en/latest/examples/): 46 runnable scripts and seven reference
+  applications built with FastAPI and React.
+- [API reference](https://agloom.readthedocs.io/en/latest/api/): every public class and function.
+- [Changelog](https://github.com/smuniharish/agloom/blob/master/CHANGELOG.md),
+  [security policy](https://github.com/smuniharish/agloom/blob/master/SECURITY.md),
+  and [contributing guide](https://github.com/smuniharish/agloom/blob/master/CONTRIBUTING.md).
 
-## Contributing
-
-Contributions are welcome. Read
-[CONTRIBUTING.md](https://github.com/smuniharish/agloom/blob/master/CONTRIBUTING.md)
-for the development setup and checks, and report vulnerabilities privately as
-described in [SECURITY.md](https://github.com/smuniharish/agloom/blob/master/SECURITY.md).
+Download counts come from the public ClickHouse PyPI dataset, which may be about
+a day behind; see the [ClickPy dashboard](https://clickpy.clickhouse.com/dashboard/agloom).
 
 ## License
 
-Agloom is licensed under the
+Agloom is released under the
 [Apache License 2.0](https://github.com/smuniharish/agloom/blob/master/LICENSE).
 Created by S Muni Harish.
