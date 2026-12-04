@@ -51,6 +51,7 @@ from agloom.topology._shared import (
     with_context,
 )
 from agloom.topology.planner import PlanStep, ready_steps, validate_plan
+from agloom.topology.react import ReactTopology
 from agloom.topology.supervisor import SupervisorTopology
 from agloom.topology.swarm import SwarmTopology
 from helpers import Call, EventLog, ScriptedChatModel, allow_threads, tool_call
@@ -1007,6 +1008,43 @@ class TestCompiler:
             ArchitectureCompiler({TopologyName.REACT: Liar()}).compile(spec, context)
         compiler = ArchitectureCompiler()
         assert set(compiler.topologies) == set(TopologyName)
+
+    def test_unknown_breakpoints_name_the_valid_nodes(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        spec = ArchitectureSpec(topology=TopologyName.REACT)
+        compiler = ArchitectureCompiler()
+        context = self.context(
+            model(), interrupt_before=("nope",), interrupt_after=("model", "gone")
+        )
+        with pytest.raises(
+            CompilationError,
+            match=r"unknown breakpoint node\(s\) nope, gone for the react "
+            r"topology; valid nodes: model$",
+        ):
+            compiler.compile(spec, context)
+
+    def test_breakpoint_diagnosis_falls_back_to_the_generic_error(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        class Flaky:
+            name = TopologyName.REACT
+
+            def __init__(self, graph: Any) -> None:
+                self.graph = graph
+
+            def build(self, context: TopologyBuildContext) -> TopologyArtifact:
+                if context.interrupt_before or self.graph is None:
+                    raise RuntimeError("boom")
+                return TopologyArtifact(self.name, self.graph)
+
+        spec = ArchitectureSpec(topology=TopologyName.REACT)
+        valid = ReactTopology().build(self.context(model())).graph
+        for graph, breakpoint_ in ((None, "x"), (object(), "x"), (valid, "model")):
+            compiler = ArchitectureCompiler({TopologyName.REACT: Flaky(graph)})
+            context = self.context(model(), interrupt_before=(breakpoint_,))
+            with pytest.raises(CompilationError, match="failed to compile"):
+                compiler.compile(spec, context)
 
     def test_hybrid_requires_child_compiler(
         self, model: Callable[..., ScriptedChatModel]

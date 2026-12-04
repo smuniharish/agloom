@@ -6,12 +6,8 @@ examples use.
 
 ## Requirements
 
-- CPython 3.12, 3.13, or 3.14 on Linux, macOS, or Windows.
+- CPython 3.12, 3.13, or 3.14 on Linux, macOS, or Windows; CI tests all three.
 - A LangChain chat model integration for your provider.
-
-!!! note
-    Python 3.15 is not supported yet: a transitive dependency (`onnxruntime`)
-    does not publish Python 3.15 wheels.
 
 ## Install the package
 

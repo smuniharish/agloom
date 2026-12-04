@@ -82,8 +82,8 @@ print(agent.invoke("Where is order A-1002?").text)
 Output from a live run (wording varies by model):
 
 ```text
-Welcome to our community. We are delighted to have you as a new customer!
-Order A-1002 is in transit and is expected to arrive on 8 October.
+Welcome aboard — we're delighted to have you with us!
+Order A-1002 is in transit and is arriving on 8 October.
 ```
 
 For each request, Agloom first analyzes the task against the available tools.

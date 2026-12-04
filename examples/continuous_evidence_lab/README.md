@@ -158,7 +158,7 @@ checkpoint authorizer are tenant scoped; cross-tenant IDs return 404.
 
 ## Run
 
-Requirements: Docker Compose, an API key for the OpenAI-compatible endpoint in `EXPLABS_*`, and the repository's
+Requirements: Podman with `podman compose` (or Docker Compose), an API key for the OpenAI-compatible endpoint in `EXPLABS_*`, and the repository's
 external `agloom-observability_default` network (start the observability stack
 first, or remove that network stanza for a standalone run).
 
@@ -166,13 +166,15 @@ first, or remove that network stanza for a standalone run).
 cd examples/continuous_evidence_lab
 cp .env.example .env
 # set EXPLABS_API_KEY, POSTGRES_PASSWORD, BROWSER_BRIDGE_TOKEN, and the Keycloak values
-docker compose up --build
+podman compose up --build
 ```
+
+`docker compose` accepts the same arguments.
 
 Open <http://localhost:5180>. The API is on `8007` and PostgreSQL 18
 (`pgvector/pgvector:pg18`) on `55437`.
 The `migrate` service runs `python -m backend.setup_database` before the API
-and worker start. Scale workers with `docker compose up --scale worker=3`.
+and worker start. Scale workers with `podman compose up --scale worker=3`.
 `/api/health` reports process liveness; `/api/ready` returns HTTP 503 while
 PostgreSQL is unavailable. To keep a database from an earlier PostgreSQL 17
 setup, follow [MIGRATIONS.md](MIGRATIONS.md#postgresql-major-versions) before

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import replace
 from types import MappingProxyType
 from typing import Any
 
@@ -74,6 +75,13 @@ class ArchitectureCompiler:
         except AgloomError:
             raise
         except Exception as error:
+            unknown = self._unknown_breakpoints(builder, context)
+            if unknown is not None:
+                names, valid = unknown
+                raise CompilationError(
+                    f"unknown breakpoint node(s) {', '.join(names)} for the "
+                    f"{spec.topology.value} topology; valid nodes: {', '.join(valid)}"
+                ) from error
             raise CompilationError(
                 f"failed to compile the {spec.topology.value} topology"
             ) from error
@@ -82,3 +90,23 @@ class ArchitectureCompiler:
                 f"the {spec.topology.value} builder returned {artifact.name.value}"
             )
         return artifact
+
+    @staticmethod
+    def _unknown_breakpoints(
+        builder: Topology, context: TopologyBuildContext
+    ) -> tuple[list[str], list[str]] | None:
+        """Explain a failed build caused by breakpoints that name no graph node."""
+        requested = dict.fromkeys((*context.interrupt_before, *context.interrupt_after))
+        if not requested:
+            return None
+        plain = replace(context, interrupt_before=(), interrupt_after=())
+        try:
+            graph = builder.build(plain).graph
+        except Exception:
+            return None
+        nodes = getattr(graph, "nodes", None)
+        if not isinstance(nodes, Mapping):
+            return None
+        valid = sorted(name for name in nodes if not name.startswith("__"))
+        unknown = [name for name in requested if name not in valid]
+        return (unknown, valid) if unknown else None

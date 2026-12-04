@@ -93,6 +93,10 @@ All notable changes to Agloom are documented in this file. The format follows
   `postgres-binary` extra is removed.
 - `agloom.execution.duration` and `agloom.worker.duration` advise
   second-scale histogram buckets (0.1 s to 30 min) instead of the SDK defaults.
+- Observer events keep `topology` in their payload as well as on
+  `AgentEvent.topology`, matching the `stream_mode="custom"` chunks; for
+  example, `TopologySelected` reports `payload["topology"]` for an explicit
+  pattern.
 
 ### Fixed
 
@@ -103,6 +107,9 @@ All notable changes to Agloom are documented in this file. The format follows
   mcp-capability-router 3.0 `list(RegistryListRequest)` contract.
 - The product studio's 0004 downgrade drops every procrastinate type,
   including types added by newer procrastinate releases.
+- An `interrupt_before` or `interrupt_after` name that is not a node of the
+  pinned topology raises a `CompilationError` that lists the unknown names and
+  the topology's valid nodes, instead of a generic compilation failure.
 
 ## [1.0.1] - 2026-10-06
 
