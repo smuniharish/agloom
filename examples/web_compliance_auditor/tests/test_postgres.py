@@ -24,7 +24,7 @@ from agentbarrier.runtime import PostgresRuntimeStore
 from backend.app import create_app
 from backend.governance import RECORD_AUDIT, policy_manager, runtime_policy
 from backend.models import Audit, ComplianceRecord
-from backend.observability import build_telemetry
+from backend.observability import start_telemetry
 from backend.policies import IndexOperation, PolicyFileSource, PolicyIndex
 from backend.runtime import Runtime, open_runtime, postgres_backends
 from backend.settings import Settings
@@ -270,7 +270,7 @@ def test_production_wiring_persists_an_audit(
                 backends,
                 model=ScriptedChatModel(responder=auditing(report("pass"))),
                 mcp_targets=FakeServers().targets(),
-                telemetry=build_telemetry(settings, environ={}),
+                telemetry=start_telemetry(settings, environ={}),
                 context_analysis=OFFLINE_ANALYSIS,
             ) as started:
                 yield started

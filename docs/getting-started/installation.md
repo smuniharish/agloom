@@ -68,7 +68,8 @@ ecosystem packages it integrates with:
 | `agxai[langgraph]` | Opt-in explainability: evidence, decisions, and per-audience explanations |
 | `parsefabric`, `retrievalloom`, `resourcera`, `sufficiency-engine` | Document parsing, retrieval, resource access, and evidence sufficiency used by the ecosystem packages |
 | `xstructured` | Validated structured output |
-| `prometheus-client`, `structlog` | Metrics and structured logs (Langfuse tracing comes with the `langfuse` extra) |
+| `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-grpc` | Native traces and metrics, exported over OTLP to a Collector, Prometheus, or any OTLP backend |
+| `structlog` | Structured logs (Langfuse tracing comes with the `langfuse` extra) |
 
 ## Model requirements
 
@@ -80,7 +81,7 @@ more from the model:
   selection, the Supervisor, Swarm, Planner, and Reflection decisions, and the
   [`ModelLoopEvaluator`](../api/loop.md#agloom.ModelLoopEvaluator). With a model that lacks it,
   pin a topology that needs no structured decisions, for example
-  `pattern="react"`.
+  `TopologyConfig(pattern="react")`.
 
 ## Verify the installation
 

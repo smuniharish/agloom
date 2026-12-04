@@ -23,12 +23,31 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from langchain_core.runnables import Runnable
 from langchain_core.tools import BaseTool
 from langchain_core.utils.function_calling import convert_to_openai_tool
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from pydantic import ConfigDict, PrivateAttr
 
 from agloom import AgentEvent
 
 _IDS = itertools.count(1)
 UNREACHABLE = "unreachable.test"
+
+
+def metric_value(
+    reader: InMemoryMetricReader, name: str, attributes: Mapping[str, str]
+) -> float:
+    """Return the value (or histogram count) of the point with `attributes`."""
+    data = reader.get_metrics_data()
+    for resource in data.resource_metrics if data is not None else ():
+        for scope in resource.scope_metrics:
+            for metric in scope.metrics:
+                if metric.name != name:
+                    continue
+                for point in metric.data.data_points:
+                    if dict(point.attributes or {}) == dict(attributes):
+                        return getattr(point, "value", None) or getattr(
+                            point, "count", 0
+                        )
+    return 0
 
 
 class Call:

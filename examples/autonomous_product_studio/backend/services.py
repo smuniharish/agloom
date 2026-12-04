@@ -24,7 +24,7 @@ from psycopg_pool import AsyncConnectionPool
 from .governance import load_policy
 from .jobs import JobQueue, job_app
 from .mcp import open_mcp_runtime, playwright_server
-from .observability import build_observers, shutdown_observers
+from .observability import AppTelemetry, start_telemetry
 from .safety import ExecutionBoundary, RemoteExecutionBoundary
 from .settings import StudioSettings
 from .store import StudioStore
@@ -84,10 +84,11 @@ async def _checkpointer(
 
 @asynccontextmanager
 async def open_services(
-    settings: StudioSettings, *, run_agents: bool
+    settings: StudioSettings, *, run_agents: bool, component: str = "api"
 ) -> AsyncIterator[StudioServices]:
     """Open the database pools, queue, policy store, and (for workers) the agent runtime.
 
+    `component` (`api` or `worker`) distinguishes this process's telemetry.
     Fails fast with migration guidance when any schema is missing; this
     process never creates or alters schema.
     """
@@ -119,13 +120,15 @@ async def open_services(
                 f"the agentbarrier schema {settings.policy_schema!r} is unavailable; "
                 "run `python -m backend.migrate`"
             ) from error
-        observers: tuple[Observer, ...] = ()
+        telemetry = AppTelemetry()
         try:
             # A fresh connector per lifetime: procrastinate keeps an external pool
             # referenced after closing, so a reused connector would hold a closed pool.
             with job_app.replace_connector(PsycopgConnector()):
                 async with job_app.open_async(pool=pool):
-                    observers = build_observers(database_url=settings.database_url)
+                    telemetry = start_telemetry(
+                        component, database_url=settings.database_url
+                    )
                     server = (
                         playwright_server(
                             output_dir=settings.projects_root / ".playwright-mcp",
@@ -150,7 +153,7 @@ async def open_services(
                                 settings.policy_file, settings.preview_url
                             ),
                             policy_store=policy_store,
-                            observers=observers,
+                            observers=telemetry.observers,
                             checkpointer=saver,
                             mcp=mcp,
                             model_factory=(lambda: chat_model(settings))
@@ -166,6 +169,6 @@ async def open_services(
                             ),
                         )
         finally:
-            shutdown_observers(observers)
+            telemetry.shutdown()
             policy_store.close()
             store.close()

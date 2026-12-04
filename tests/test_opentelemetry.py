@@ -1,22 +1,55 @@
-"""Tests for the optional OpenTelemetry event bridge."""
+"""Tests for the OpenTelemetry event bridge and application-owned telemetry."""
 
 from __future__ import annotations
 
+import asyncio
+import time
+from collections.abc import Callable, Iterator, Sequence
+from concurrent import futures
 from datetime import UTC, datetime
+from typing import Any
 
+import grpc
 import pytest
 from opentelemetry import trace
+from opentelemetry.proto.collector.metrics.v1 import (
+    metrics_service_pb2,
+    metrics_service_pb2_grpc,
+)
+from opentelemetry.proto.collector.trace.v1 import (
+    trace_service_pb2,
+    trace_service_pb2_grpc,
+)
 from opentelemetry.sdk.metrics import MeterProvider
-from opentelemetry.sdk.metrics.export import InMemoryMetricReader
-from opentelemetry.sdk.trace import TracerProvider
-from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.metrics.export import (
+    InMemoryMetricReader,
+    MetricExporter,
+    MetricExportResult,
+    MetricsData,
+    PeriodicExportingMetricReader,
+)
+from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
+from opentelemetry.sdk.trace.export import (
+    SimpleSpanProcessor,
+    SpanExporter,
+    SpanExportResult,
+)
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
     InMemorySpanExporter,
 )
 from opentelemetry.trace import StatusCode
 
+from agloom import (
+    AgentConfig,
+    ObservabilityConfig,
+    Telemetry,
+    TelemetryConfig,
+    TopologyConfig,
+    create_agent,
+)
 from agloom.observability.events import AgentEvent, EventName
 from agloom.observability.opentelemetry import OpenTelemetryObserver
+from helpers import ScriptedChatModel
 
 
 def make_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
@@ -207,11 +240,22 @@ def test_execution_span_parents_events_and_records_bounded_metrics() -> None:
         ({"agloom.execution.status": "completed", "agloom.topology": "planner"}, 1)
     ]
     assert metrics["agloom.execution.duration"][0][1] == 1
+    (duration,) = [
+        metric.data.data_points[0]
+        for resource in reader.get_metrics_data().resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agloom.execution.duration"
+    ]
+    assert list(duration.explicit_bounds[:2]) == [0.1, 0.25]
+    assert duration.explicit_bounds[-1] == 1800
     assert metrics["agloom.executions.active"] == [({}, 0)]
     assert metrics["agloom.policy.actions"] == [
         ({"agloom.policy.outcome": "denied"}, 1)
     ]
-    assert metrics["agloom.loop.iterations"] == [({"agloom.topology": "planner"}, 1)]
+    assert metrics["agloom.loop.iterations"] == [
+        ({"agloom.loop.progress": "unknown", "agloom.topology": "planner"}, 1)
+    ]
     labels = [
         key for points in metrics.values() for attrs, _ in points for key in attrs
     ]
@@ -339,3 +383,276 @@ def test_rejects_both_meter_and_meter_provider() -> None:
     provider = MeterProvider(metric_readers=[reader])
     with pytest.raises(ValueError, match="cannot both"):
         OpenTelemetryObserver(meter=provider.get_meter("host"), meter_provider=provider)
+
+
+def _loop_event(name: str, **payload: object) -> AgentEvent:
+    return AgentEvent(
+        name=name, agent_id="agent", run_id="run", topology="react", payload=payload
+    )
+
+
+def test_loop_metrics_use_only_loop_engineering_enum_values() -> None:
+    observer, _, reader = _observer()
+
+    observer.on_event(
+        _loop_event(
+            EventName.LOOP_ITERATION_COMPLETED,
+            progress_status="progress",
+            action="continue",
+        )
+    )
+    observer.on_event(
+        _loop_event(
+            EventName.LOOP_ITERATION_COMPLETED,
+            progress_status="user-42-free-text",
+            action={"unhashable": True},
+        )
+    )
+    observer.on_event(
+        _loop_event(EventName.LOOP_COMPLETED, termination_reason="objective_satisfied")
+    )
+    observer.on_event(_loop_event(EventName.LOOP_TERMINATED, termination_reason=None))
+
+    metrics = _metrics(reader)
+    assert sorted(
+        attrs["agloom.loop.progress"] for attrs, _ in metrics["agloom.loop.iterations"]
+    ) == ["progress", "unknown"]
+    assert sorted(
+        (attrs["agloom.loop.action"], value)
+        for attrs, value in metrics["agloom.loop.decisions"]
+    ) == [("continue", 1), ("unknown", 1)]
+    assert sorted(
+        attrs["agloom.loop.termination_reason"]
+        for attrs, _ in metrics["agloom.loop.terminations"]
+    ) == ["objective_satisfied", "unknown"]
+
+
+def test_metric_cardinality_is_bounded_for_unbounded_identifiers() -> None:
+    observer, _, reader = _observer()
+    for index in range(200):
+        run = f"run-{index}"
+        observer.on_event(_event(EventName.EXECUTION_STARTED, run_id=run))
+        observer.on_event(
+            AgentEvent(
+                name=EventName.ACTION_EXECUTED,
+                agent_id=f"agent-{index}",
+                run_id=run,
+                payload={"tool": f"tool-{index}", "user_id": f"user-{index}"},
+            )
+        )
+        observer.on_event(_event(EventName.EXECUTION_COMPLETED, run_id=run))
+
+    metrics = _metrics(reader)
+    assert len(metrics["agloom.executions"]) == 1
+    assert metrics["agloom.policy.actions"] == [
+        ({"agloom.policy.outcome": "executed"}, 200)
+    ]
+    values = {
+        str(value)
+        for points in metrics.values()
+        for attrs, _ in points
+        for value in attrs.values()
+    }
+    assert not any(
+        value.startswith(("run-", "agent-", "tool-", "user-")) for value in values
+    )
+
+
+class _Collector(
+    metrics_service_pb2_grpc.MetricsServiceServicer,
+    trace_service_pb2_grpc.TraceServiceServicer,
+):
+    def __init__(self) -> None:
+        self.metric_names: set[str] = set()
+        self.span_names: set[str] = set()
+        self.services: set[str] = set()
+
+    def Export(self, request: Any, context: Any) -> Any:
+        if isinstance(request, metrics_service_pb2.ExportMetricsServiceRequest):
+            for resource in request.resource_metrics:
+                self.services.update(
+                    attribute.value.string_value
+                    for attribute in resource.resource.attributes
+                    if attribute.key == "service.name"
+                )
+                for scope in resource.scope_metrics:
+                    self.metric_names.update(metric.name for metric in scope.metrics)
+            return metrics_service_pb2.ExportMetricsServiceResponse()
+        for resource in request.resource_spans:
+            for scope in resource.scope_spans:
+                self.span_names.update(span.name for span in scope.spans)
+        return trace_service_pb2.ExportTraceServiceResponse()
+
+
+@pytest.fixture
+def collector() -> Iterator[tuple[_Collector, int]]:
+    received = _Collector()
+    server = grpc.server(futures.ThreadPoolExecutor(max_workers=2))
+    metrics_service_pb2_grpc.add_MetricsServiceServicer_to_server(received, server)
+    trace_service_pb2_grpc.add_TraceServiceServicer_to_server(received, server)
+    port = server.add_insecure_port("127.0.0.1:0")
+    server.start()
+    yield received, port
+    server.stop(grace=None)
+
+
+def test_telemetry_exports_metrics_and_traces_over_otlp(
+    collector: tuple[_Collector, int],
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    received, port = collector
+    config = TelemetryConfig(
+        service_name="agloom-tests",
+        service_version="3.0.0",
+        otlp_endpoint=f"http://127.0.0.1:{port}",
+        otlp_insecure=True,
+        export_interval_seconds=60,
+    )
+    with Telemetry(config) as telemetry:
+        create_agent(
+            AgentConfig(
+                model=model(None, "ok"),
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[telemetry.observer()]),
+            )
+        ).invoke("hi")
+        assert telemetry.force_flush()
+
+    assert {"agloom.events", "agloom.executions", "agloom.execution.duration"} <= (
+        received.metric_names
+    )
+    assert {"agloom.execution", "agloom.event"} <= received.span_names
+    assert received.services == {"agloom-tests"}
+
+
+def test_telemetry_never_replaces_global_providers_and_shuts_down_once() -> None:
+    tracer_provider = trace.get_tracer_provider()
+    reader = InMemoryMetricReader()
+    telemetry = Telemetry(TelemetryConfig(metric_readers=(reader,)))
+    telemetry.observer().on_event(_event(EventName.AGENT_CREATED))
+
+    assert trace.get_tracer_provider() is tracer_provider
+    assert telemetry.tracer_provider is not tracer_provider
+    telemetry.shutdown()
+    telemetry.shutdown()
+    assert trace.get_tracer_provider() is tracer_provider
+
+
+def test_telemetry_config_hides_secrets_and_runtime_objects() -> None:
+    reader = InMemoryMetricReader()
+    config = TelemetryConfig(
+        otlp_endpoint="https://collector.example:4317",
+        otlp_headers={"authorization": "Bearer top-secret"},
+        metric_readers=(reader,),
+    )
+
+    assert "top-secret" not in repr(config)
+    dumped = config.model_dump(mode="json")
+    assert "top-secret" not in str(dumped)
+    assert "metric_readers" not in dumped
+    with pytest.raises(ValueError, match="extra"):
+        TelemetryConfig.model_validate({"unknown": 1})
+    with pytest.raises(ValueError, match="blank"):
+        TelemetryConfig(otlp_endpoint=" ")
+    with pytest.raises(ValueError, match="finite"):
+        TelemetryConfig(trace_sample_ratio=float("nan"))
+
+
+def test_telemetry_sampling_ratio_drops_root_traces() -> None:
+    exporter = InMemorySpanExporter()
+    telemetry = Telemetry(
+        TelemetryConfig(
+            trace_sample_ratio=0, span_processors=(SimpleSpanProcessor(exporter),)
+        )
+    )
+    observer = telemetry.observer()
+    observer.on_event(_event(EventName.EXECUTION_STARTED))
+    observer.on_event(_event(EventName.EXECUTION_COMPLETED))
+    telemetry.shutdown()
+    assert exporter.get_finished_spans() == ()
+
+
+class _FailingSpanExporter(SpanExporter):
+    def export(self, spans: Sequence[ReadableSpan]) -> SpanExportResult:
+        raise ConnectionError("collector unavailable")
+
+
+class _FailingMetricExporter(MetricExporter):
+    def __init__(self) -> None:
+        super().__init__()
+
+    def export(
+        self, metrics_data: MetricsData, timeout_millis: float = 10_000, **kwargs: Any
+    ) -> MetricExportResult:
+        raise ConnectionError("collector unavailable")
+
+    def force_flush(self, timeout_millis: float = 10_000) -> bool:
+        return True
+
+    def shutdown(self, timeout_millis: float = 30_000, **kwargs: Any) -> None:
+        return None
+
+
+def test_exporter_failures_never_break_agent_execution(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    config = TelemetryConfig(
+        span_processors=(SimpleSpanProcessor(_FailingSpanExporter()),),
+        metric_readers=(
+            PeriodicExportingMetricReader(
+                _FailingMetricExporter(), export_interval_millis=60_000
+            ),
+        ),
+    )
+    with Telemetry(config) as telemetry:
+        agent = create_agent(
+            AgentConfig(
+                model=model(None, "ok"),
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[telemetry.observer()]),
+            )
+        )
+        result = agent.invoke("hi")
+        telemetry.force_flush()
+    assert result.content == "ok"
+
+
+def test_unreachable_otlp_endpoint_does_not_block_shutdown() -> None:
+    telemetry = Telemetry(
+        TelemetryConfig(
+            otlp_endpoint="http://127.0.0.1:9",
+            otlp_insecure=True,
+            export_timeout_seconds=0.5,
+        )
+    )
+    observer = telemetry.observer()
+    observer.on_event(_event(EventName.EXECUTION_STARTED))
+    observer.on_event(_event(EventName.EXECUTION_COMPLETED))
+    started = time.monotonic()
+    telemetry.shutdown()
+    assert time.monotonic() - started < 15
+
+
+async def test_agents_share_one_telemetry_provider_concurrently(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    reader = InMemoryMetricReader()
+    with Telemetry(TelemetryConfig(metric_readers=(reader,))) as telemetry:
+        agents = [
+            create_agent(
+                AgentConfig(
+                    model=model(None, *["ok"] * 5),
+                    topology=TopologyConfig(pattern="react"),
+                    observability=ObservabilityConfig(observers=[telemetry.observer()]),
+                )
+            )
+            for _ in range(4)
+        ]
+        await asyncio.gather(
+            *(agent.ainvoke(f"hi {n}") for agent in agents for n in range(5))
+        )
+        metrics = _metrics(reader)
+    assert metrics["agloom.executions"] == [
+        ({"agloom.execution.status": "completed", "agloom.topology": "react"}, 20)
+    ]
+    assert metrics["agloom.executions.active"] == [({}, 0)]

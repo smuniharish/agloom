@@ -10,7 +10,7 @@ test applications with Agloom. It covers:
 - agentbarrier `PolicyManager` rules, approvals, and exactly-once tools;
 - Loop Engineering with `LoopPolicy` and evaluators;
 - checkpointing and resume, streaming, and structured output;
-- Prometheus and Langfuse observability;
+- OpenTelemetry (Prometheus through a Collector) and Langfuse observability;
 - troubleshooting an agent that pauses, denies a tool, loops too long, or
   fails.
 

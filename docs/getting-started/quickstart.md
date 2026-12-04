@@ -42,7 +42,7 @@ execution selection needs structured output.
 ```python
 from langchain_core.tools import tool
 
-from agloom import create_agent
+from agloom import AgentConfig, create_agent
 
 
 @tool
@@ -55,7 +55,7 @@ def order_status(order_id: str) -> str:
     return statuses.get(order_id.strip().upper(), "unknown order")
 
 
-agent = create_agent(model=model, tools=[order_status])
+agent = create_agent(AgentConfig(model=model, tools=[order_status]))
 
 print(agent.invoke("Write a one-line welcome for a new customer.").content)
 print(agent.invoke("Where is order A-1002?").content)
@@ -79,10 +79,10 @@ returns an `AIMessage` (or a mapping with `messages` for mapping input).
 ## 3. See what Agloom decided
 
 Every decision is an event. Pass any callable, or a built-in observer such as
-[`LoggingObserver`](../api/observability.md#agloom.LoggingObserver), through `observers=`:
+[`LoggingObserver`](../api/observability.md#agloom.LoggingObserver), through `ObservabilityConfig(observers=[...])`:
 
 ```python
-from agloom import AgentEvent, EventName
+from agloom import AgentEvent, EventName, ObservabilityConfig
 
 
 def show_selection(event: AgentEvent) -> None:
@@ -90,7 +90,13 @@ def show_selection(event: AgentEvent) -> None:
         print(f"{event.topology or 'direct'}: {event.payload['reason']}")
 
 
-traced = create_agent(model=model, tools=[order_status], observers=[show_selection])
+traced = create_agent(
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        observability=ObservabilityConfig(observers=[show_selection]),
+    )
+)
 traced.invoke("Where is order A-1001?")
 ```
 
@@ -107,9 +113,19 @@ already know the right structure, pin it and skip analysis, or constrain the
 choice with an allow-list:
 
 ```python
-pinned = create_agent(model=model, tools=[order_status], pattern="react")
+from agloom import TopologyConfig
+
+pinned = create_agent(
+    AgentConfig(
+        model=model, tools=[order_status], topology=TopologyConfig(pattern="react")
+    )
+)
 constrained = create_agent(
-    model=model, tools=[order_status], pattern=["react", "reflection"]
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        topology=TopologyConfig(pattern=["react", "reflection"]),
+    )
 )
 ```
 
@@ -143,12 +159,14 @@ def cancel_order(order_id: str) -> str:
 policy = PolicyManager(
     policy=RuntimePolicy(
         version="quickstart-v1",
-        rules=(PolicyRule("read order status", PolicyEffect.ALLOW, tool="order_status"),),
+        rules=(
+            PolicyRule("read order status", PolicyEffect.ALLOW, tool="order_status"),
+        ),
     ),
     store=SQLiteRuntimeStore("agentbarrier.db"),
 )
 governed = create_agent(
-    model=model, tools=[order_status, cancel_order], policy=policy
+    AgentConfig(model=model, tools=[order_status, cancel_order], policy=policy)
 )
 print(governed.invoke("Cancel order A-1002.").content)
 ```
@@ -171,13 +189,15 @@ against the objective, feeds concrete feedback into the next iteration, and
 stops when the objective is met or a budget is exhausted.
 
 ```python
-from agloom import LoopPolicy
+from agloom import LoopConfig, LoopPolicy
 
 looping = create_agent(
-    model=model,
-    tools=[order_status],
-    pattern="react",
-    loop_policy=LoopPolicy(max_iterations=3),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        topology=TopologyConfig(pattern="react"),
+        loop=LoopConfig(policy=LoopPolicy(max_iterations=3)),
+    )
 )
 result = looping.invoke_loop(
     "Report the status of orders A-1001 and A-1002 as a two-row Markdown table."

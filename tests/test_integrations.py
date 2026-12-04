@@ -46,10 +46,15 @@ from refresh_engine import (
 )
 
 from agloom import (
+    AgentConfig,
+    CheckpointConfig,
     EventName,
     ExecutionPaused,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
+    ObservabilityConfig,
+    TopologyConfig,
     behavior_signals,
     create_agent,
 )
@@ -82,12 +87,15 @@ def test_langchain_human_review_of_tool_calls(
         return tool_call("restock", {"sku": "SKU-778", "units": 40})
 
     agent = create_agent(
-        model=model(respond),
-        tools=[restock],
-        pattern="react",
-        middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=allow_threads,
+        AgentConfig(
+            model=model(respond),
+            tools=[restock],
+            middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                checkpointer=InMemorySaver(), authorizer=allow_threads
+            ),
+        )
     )
     config = {"configurable": {"thread_id": "review"}}
     with pytest.raises(ExecutionPaused) as paused:
@@ -135,12 +143,16 @@ def test_behaviorweave_stops_repeated_calls_and_the_loop(
         return tool_call("check_inventory", {"sku": "A-1"})
 
     agent = create_agent(
-        model=model(respond),
-        tools=[check_inventory],
-        pattern="react",
-        middleware=[
-            BehaviorWeaveMiddleware(engine, scope="tests", on_decision=behavior_signals)
-        ],
+        AgentConfig(
+            model=model(respond),
+            tools=[check_inventory],
+            middleware=[
+                BehaviorWeaveMiddleware(
+                    engine, scope="tests", on_decision=behavior_signals
+                )
+            ],
+            topology=TopologyConfig(pattern="react"),
+        )
     )
     result = agent.invoke_loop("Check A-1")
     assert checked == ["A-1"]
@@ -168,30 +180,33 @@ def test_contextsage_summarizes_long_conversations(
     conversation.append(HumanMessage(content="Summarize the status."))
     counter = LangChainTokenCounter()
     agent = create_agent(
-        model=scripted,
-        pattern="react",
-        middleware=[
-            IntelligentSummarizationMiddleware(
-                LangChainMiddlewareConfig(
-                    context=ContextSageConfig(
-                        model=LangChainSummaryModel(scripted),
-                        budget=BudgetConfig(
-                            target=ModelBudget(128_000),
-                            summary=ModelBudget(64_000),
-                            target_counter=counter,
-                            summary_counter=counter,
-                        ),
-                        reduction=ReductionConfig(
-                            trigger=("messages", 6), keep=("messages", 2)
-                        ),
-                        # Code detection downloads tree-sitter grammars; stay offline.
-                        analysis=AnalysisConfig(
-                            parsing=ParsingOptions(code_detector=None)
-                        ),
+        AgentConfig(
+            model=scripted,
+            middleware=[
+                IntelligentSummarizationMiddleware(
+                    LangChainMiddlewareConfig(
+                        context=ContextSageConfig(
+                            model=LangChainSummaryModel(scripted),
+                            budget=BudgetConfig(
+                                target=ModelBudget(128_000),
+                                summary=ModelBudget(64_000),
+                                target_counter=counter,
+                                summary_counter=counter,
+                            ),
+                            reduction=ReductionConfig(
+                                trigger=("messages", 6), keep=("messages", 2)
+                            ),
+                            # Code detection downloads tree-sitter grammars;
+                            # stay offline.
+                            analysis=AnalysisConfig(
+                                parsing=ParsingOptions(code_detector=None)
+                            ),
+                        )
                     )
                 )
-            )
-        ],
+            ],
+            topology=TopologyConfig(pattern="react"),
+        )
     )
     answer = agent.invoke(conversation)
     final_call = scripted.calls[-1]
@@ -208,7 +223,12 @@ def test_explainability_instruments_runs(
         def respond(call: Call) -> Any:
             return analysis() if call.wants("TaskAnalysis") else "explained"
 
-        agent = create_agent(model=model(respond), explainability=runtime)
+        agent = create_agent(
+            AgentConfig(
+                model=model(respond),
+                observability=ObservabilityConfig(explainability=runtime),
+            )
+        )
         assert agent.xai is runtime
         assert agent.invoke("Explain").text == "explained"
         agent.flush()
@@ -265,11 +285,13 @@ async def test_feedback_and_refresh_drive_the_loop(
     scripted = model(respond)
     events = EventLog()
     agent = create_agent(
-        model=scripted,
-        loop_policy=LoopPolicy(max_iterations=3, allow_refresh=True),
-        feedback=manager,
-        refresh=engine,
-        observers=[events],
+        AgentConfig(
+            model=scripted,
+            loop=LoopConfig(policy=LoopPolicy(max_iterations=3, allow_refresh=True)),
+            feedback=manager,
+            refresh=engine,
+            observability=ObservabilityConfig(observers=[events]),
+        )
     )
     try:
         result = await agent.ainvoke_loop(

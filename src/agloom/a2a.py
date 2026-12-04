@@ -386,7 +386,7 @@ def a2a_send_message_tool(
     ``await a2a.client.create_client(card_or_url)`` and close it when their own
     lifecycle ends.
 
-    Add the returned tool to ``create_agent(tools=..., policy=...)`` so
+    Add the returned tool to ``AgentConfig(tools=..., policy=...)`` so
     Agloom's ``PolicyManager`` governs this remote action like other tools.
     Use asynchronous agent methods because the SDK client is asynchronous.
     """

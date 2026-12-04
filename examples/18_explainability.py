@@ -13,7 +13,7 @@ Run:
 from _support import real_model, verified_text
 from agxai import XAIRuntime
 
-from agloom import create_agent
+from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
 
 
 def order_status(order_id: str) -> str:
@@ -24,7 +24,12 @@ def order_status(order_id: str) -> str:
 def main() -> None:
     xai = XAIRuntime(application_id="agloom-examples", graph_id="support-agent")
     agent = create_agent(
-        model=real_model(), tools=[order_status], pattern="react", explainability=xai
+        AgentConfig(
+            model=real_model(),
+            tools=[order_status],
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(explainability=xai),
+        )
     )
 
     with xai.collect_runs() as runs:

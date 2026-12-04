@@ -10,9 +10,9 @@ every tool call with explicit policies, and keeps working until the
 [Agent Skills](agent-skills/index.md){ .md-button }
 
 ```python
-from agloom import create_agent
+from agloom import AgentConfig, create_agent
 
-agent = create_agent(model=model, tools=[lookup_order, refund_order])
+agent = create_agent(AgentConfig(model=model, tools=[lookup_order, refund_order]))
 answer = agent.invoke("Order A-1042 arrived damaged. Refund it if it qualifies.")
 print(answer.content)
 ```
@@ -37,7 +37,7 @@ policies, budgets, and checkpoints applied the same way everywhere.
     Each request is analyzed against the real capability inventory and runs
     DIRECT or in one of eight topologies: ReAct, Supervisor, Pipeline,
     Planner, Reflection, Swarm, Blackboard, or Hybrid. Pin or constrain the
-    choice with `pattern=`.
+    choice with `TopologyConfig(pattern=...)`.
 
     [:octicons-arrow-right-24: Execution selection](guide/concepts/execution-selection.md)
 
@@ -86,7 +86,7 @@ policies, budgets, and checkpoints applied the same way everywhere.
     ---
 
     Checkpointed resume with thread authorization, streaming, cooperative
-    cancellation, bounded recursion, Prometheus metrics, Langfuse traces, and
+    cancellation, bounded recursion, OpenTelemetry traces and metrics, Langfuse traces, and
     structured logs.
 
     [:octicons-arrow-right-24: Production deployment](guide/how-to/production.md)

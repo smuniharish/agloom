@@ -11,7 +11,7 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 sums: list[tuple[int, int]] = []
 
@@ -24,10 +24,13 @@ def add(left: int, right: int) -> int:
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        tools=[add],
-        pattern="hybrid",
-        composition=["react", "reflection"],
+        AgentConfig(
+            model=real_model(),
+            tools=[add],
+            topology=TopologyConfig(
+                pattern="hybrid", composition=["react", "reflection"]
+            ),
+        )
     )
 
     answer = agent.invoke(

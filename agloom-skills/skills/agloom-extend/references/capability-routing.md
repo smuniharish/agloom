@@ -12,7 +12,14 @@ may see. `DefaultCapabilityRouter` runs two stages:
 ## A filter
 
 ```python
-from agloom import CapabilityDescriptor, CapabilityFilter, DefaultCapabilityRouter
+from agloom import (
+    AgentConfig,
+    CapabilityConfig,
+    CapabilityDescriptor,
+    CapabilityFilter,
+    DefaultCapabilityRouter,
+    create_agent,
+)
 
 
 class NoAdminTools(CapabilityFilter):
@@ -21,9 +28,13 @@ class NoAdminTools(CapabilityFilter):
 
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    capability_router=DefaultCapabilityRouter(capability_filter=NoAdminTools()),
+    AgentConfig(
+        model=model,
+        tools=tools,
+        capabilities=CapabilityConfig(
+            router=DefaultCapabilityRouter(capability_filter=NoAdminTools())
+        ),
+    )
 )
 ```
 

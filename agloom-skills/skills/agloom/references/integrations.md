@@ -1,6 +1,6 @@
 # Integrations
 
-Agloom connects to ecosystem packages through `create_agent()` arguments. The
+Agloom connects to ecosystem packages through `AgentConfig` fields. The
 application creates and owns each component, and closes it when it shuts down.
 
 ## MCP servers
@@ -8,13 +8,20 @@ application creates and owns each component, and closes it when it shuts down.
 ```python
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
+from agloom import AgentConfig, CapabilityConfig, create_agent
+
 async with MCPRuntime() as runtime:
-    await runtime.register(RegisterServerRequest(
-        server_id="github",
-        target="https://mcp.example.com/mcp",
-        refresh=RefreshPolicy(on_register=True),   # required to discover capabilities
-    ))
-    agent = create_agent(model=model, mcp=runtime)
+    await runtime.register(
+        RegisterServerRequest(
+            server_id="github",
+            target="https://mcp.example.com/mcp",
+            # required to discover capabilities
+            refresh=RefreshPolicy(on_register=True),
+        )
+    )
+    agent = create_agent(
+        AgentConfig(model=model, capabilities=CapabilityConfig(mcp=runtime))
+    )
     answer = await agent.ainvoke("Summarize the open issues")
 ```
 
@@ -30,7 +37,7 @@ itself.
 - `agent.aexecute_capability(name, input)` returns MCP results unchanged: a
   tool returns FastMCP's `CallToolResult`, a resource returns its contents, and
   a prompt returns MCP's `GetPromptResult`.
-- Agents with `mcp=` are async only.
+- Agents with `CapabilityConfig(mcp=...)` are async only.
 - For stdio servers, set `"keep_alive": false` in the server configuration so
   closing the runtime also stops the server process.
 
@@ -94,7 +101,7 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 | `ToolOutputParsingMiddleware({"tool_name": parser})` | parsefabric | `middleware=` |
 | `context_middleware(model, trigger=..., keep=...)` | contextsage | `middleware=` |
 | `behavior_middleware(BehaviorEngine(...), scope=...)` | behaviorweave | `middleware=` |
-| `RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()), max_results=8)` | retrievalloom | `capability_router=` |
+| `RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()), max_results=8)` | retrievalloom | `CapabilityConfig(router=...)` |
 | `sandbox_tool(Sandbox(backend=...), policy=...)` | isolattice | `tools=` |
 
 - `SufficiencyMiddleware` ends the run with clarifying questions when the
@@ -142,27 +149,61 @@ prompt.
 - Checkpointers come from LangGraph: `InMemorySaver`, `SqliteSaver`
   (`agloom[sqlite]`), and `PostgresSaver` or `AsyncPostgresSaver`
   (`agloom[postgres]`, which includes psycopg's bundled libpq).
-- Every checkpointer needs `checkpoint_authorizer=lambda thread_id: ...`, which
-  must confirm the caller owns the thread.
+- Pass the checkpointer as `CheckpointConfig(checkpointer=..., authorizer=lambda
+  thread_id: ...)`; the authorizer is required and must confirm the caller owns
+  the thread.
 
 ## Observability
 
 ```python
-from agloom import LangfuseObserver, LoggingObserver, PrometheusObserver  # Langfuse: pip install "agloom[langfuse]"
+import os
 
-prometheus = PrometheusObserver(namespace="agloom_support")
-prometheus.start_http_server(9464, address="0.0.0.0")
-agent = create_agent(model=model, observers=[
-    LoggingObserver(),
-    prometheus,
-    LangfuseObserver(),   # reads LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL
-])
+# LangfuseObserver needs: pip install "agloom[langfuse]"
+from agloom import (
+    AgentConfig,
+    LangfuseObserver,
+    LoggingObserver,
+    ObservabilityConfig,
+    Telemetry,
+    TelemetryConfig,
+    create_agent,
+)
+
+telemetry = Telemetry(
+    TelemetryConfig(
+        service_name="support-agent",
+        otlp_endpoint=os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"],
+    )
+)
+agent = create_agent(
+    AgentConfig(
+        model=model,
+        observability=ObservabilityConfig(
+            observers=[
+                LoggingObserver(),
+                telemetry.observer(),  # OpenTelemetry spans and metrics over OTLP
+                # reads LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, LANGFUSE_BASE_URL
+                LangfuseObserver(),
+            ]
+        ),
+    )
+)
+try:
+    answer = agent.invoke("Where is order A-1001?")
+finally:
+    agent.close()
+    telemetry.shutdown()  # the application owns the providers
 ```
 
-- Plain callables are observers too: `observers=[lambda event: ...]`.
+- OpenTelemetry is the only metrics and tracing instrumentation; its API, SDK,
+  and OTLP exporter are core dependencies. Prometheus scrapes the metrics from
+  an OpenTelemetry Collector that receives OTLP. With providers the host
+  already configured, pass `OpenTelemetryObserver()` instead.
+- Plain callables are observers too: `ObservabilityConfig(observers=[lambda event: ...])`.
 - `LangfuseObserver` needs the `langfuse` extra; without it, creating one
   raises `ConfigurationError`.
-- `explainability=agxai.XAIRuntime(application_id="support")` records evidence, decisions, and
+- `ObservabilityConfig(explainability=agxai.XAIRuntime(application_id="support"))`
+  records evidence, decisions, and
   explanations (opt-in, agxai 2.x). Call `agent.flush()` before exit.
 - `agent.close()` flushes and shuts down the observers. Components the
   application passed in stay open.

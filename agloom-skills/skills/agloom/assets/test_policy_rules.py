@@ -23,7 +23,14 @@ from agentbarrier.runtime import (
 )
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
-from agloom import Agent, PolicyManager, PolicyViolationError, create_agent
+from agloom import (
+    Agent,
+    AgentConfig,
+    PolicyManager,
+    PolicyViolationError,
+    TopologyConfig,
+    create_agent,
+)
 
 refunds: list[str] = []
 
@@ -70,10 +77,12 @@ def agent(tmp_path: Path) -> Iterator[Agent]:
     )
     # The model is never called: execute_capability runs tools directly.
     yield create_agent(
-        model=FakeListChatModel(responses=["unused"]),
-        tools=[lookup_order, refund],
-        policy=policy,
-        pattern="react",
+        AgentConfig(
+            model=FakeListChatModel(responses=["unused"]),
+            tools=[lookup_order, refund],
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+        )
     )
     store.close()
 

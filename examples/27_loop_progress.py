@@ -16,14 +16,18 @@ from typing import Any
 from _support import real_model
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     DefaultLoopEvaluator,
     DefaultLoopObserver,
     EventName,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
+    ObservabilityConfig,
     ProgressStatus,
+    TopologyConfig,
     create_agent,
 )
 
@@ -64,13 +68,17 @@ class BackfillProgress(DefaultLoopObserver):
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        tools=[backfill_next_batch],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=8),
-        loop_observer=BackfillProgress(),
-        loop_evaluator=DefaultLoopEvaluator(),
-        observers=[open_window],
+        AgentConfig(
+            model=real_model(),
+            tools=[backfill_next_batch],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=8),
+                observer=BackfillProgress(),
+                evaluator=DefaultLoopEvaluator(),
+            ),
+            observability=ObservabilityConfig(observers=[open_window]),
+        )
     )
 
     result = agent.invoke_loop(

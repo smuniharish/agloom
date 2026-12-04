@@ -338,9 +338,23 @@ def _field_input_names(name: str, field: FieldInfo) -> set[str]:
 def _strict_json(value: Any) -> dict[str, Any]:
     """Return canonical JSON data, rejecting NaN, infinities, and opaque values."""
     try:
-        return json.loads(json.dumps(value, allow_nan=False))
+        return json.loads(json.dumps(_field_values(value), allow_nan=False))
     except (TypeError, ValueError) as error:
         raise InvalidArguments("the arguments are not JSON-compatible") from error
+
+
+def _field_values(value: Any) -> Any:
+    """Expand nested models to their raw field values, bypassing serializers."""
+    if isinstance(value, BaseModel):
+        return {
+            name: _field_values(getattr(value, name))
+            for name in type(value).model_fields
+        }
+    if isinstance(value, Mapping):
+        return {key: _field_values(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_field_values(item) for item in value]
+    return value
 
 
 def _json_schema_arguments(schema: Mapping[str, Any], raw: Any) -> CallArguments:

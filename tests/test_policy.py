@@ -53,16 +53,21 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from agloom import (
     APPROVAL_INTERRUPT,
     RECONCILIATION_INTERRUPT,
+    AgentConfig,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityKind,
     CapabilityResolutionError,
+    CheckpointConfig,
     ConfigurationError,
     EventName,
     ExecutionError,
     ExecutionPaused,
+    ObservabilityConfig,
     PolicyConfigurationError,
     PolicyManager,
     PolicyViolationError,
+    TopologyConfig,
     create_agent,
 )
 from agloom.policy._middleware import PolicyMiddleware
@@ -385,10 +390,12 @@ class TestAgentEnforcement:
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(calls("lookup_order", {"order_id": "7"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(barrier_store, consequential={}),
+            AgentConfig(
+                model=model(calls("lookup_order", {"order_id": "7"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, consequential={}),
+            )
         )
         assert "order 7 shipped" in agent.invoke("Where is order 7?").text
 
@@ -408,15 +415,17 @@ class TestAgentEnforcement:
             PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_order"),
         )
         agent = create_agent(
-            model=model(calls("lookup_order", {"order_id": "9"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={},
-            ),
-            observers=[events],
+            AgentConfig(
+                model=model(calls("lookup_order", {"order_id": "9"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={},
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         with pytest.raises(PolicyViolationError) as denied:
             agent.invoke("Where is order 9?")
@@ -436,15 +445,17 @@ class TestAgentEnforcement:
             PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_order"),
         )
         agent = create_agent(
-            model=model(calls("lookup_order", {"order_id": "9"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={},
-                on_denied="inform_model",
-            ),
+            AgentConfig(
+                model=model(calls("lookup_order", {"order_id": "9"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={},
+                    on_denied="inform_model",
+                ),
+            )
         )
         assert "was not executed" in agent.invoke("Where is order 9?").text
 
@@ -452,10 +463,12 @@ class TestAgentEnforcement:
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(calls("export", {"target": "s3"})),
-            tools=[export],
-            pattern="react",
-            policy=manager(barrier_store, consequential={}),
+            AgentConfig(
+                model=model(calls("export", {"target": "s3"})),
+                tools=[export],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, consequential={}),
+            )
         )
         with pytest.raises(
             PolicyConfigurationError, match="not declared consequential"
@@ -467,10 +480,12 @@ class TestAgentEnforcement:
     ) -> None:
         scripted = model(None, "no tools needed")
         agent = create_agent(
-            model=scripted,
-            tools=[lookup_order, delete_account],
-            pattern="react",
-            policy=manager(barrier_store, consequential={}),
+            AgentConfig(
+                model=scripted,
+                tools=[lookup_order, delete_account],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, consequential={}),
+            )
         )
         agent.invoke("hello")
         assert scripted.calls[0].tools == ("lookup_order",)
@@ -481,9 +496,9 @@ class TestAgentEnforcement:
     ) -> None:
         with pytest.raises(ConfigurationError, match="not configured"):
             create_agent(
-                model=model(),
-                tools=[lookup_order],
-                policy=manager(barrier_store),
+                AgentConfig(
+                    model=model(), tools=[lookup_order], policy=manager(barrier_store)
+                )
             )
 
     def test_approval_pauses_then_executes_exactly_once(
@@ -494,13 +509,16 @@ class TestAgentEnforcement:
         events: EventLog,
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-1", "amount": 250})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
-            observers=[events],
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-1", "amount": 250})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         config = thread("t-approve")
         with pytest.raises(ExecutionPaused) as paused:
@@ -531,12 +549,15 @@ class TestAgentEnforcement:
         saver: Any,
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-2", "amount": 900})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store, on_denied="inform_model"),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-2", "amount": 900})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, on_denied="inform_model"),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+            )
         )
         config = thread("t-reject")
         with pytest.raises(ExecutionPaused) as paused:
@@ -554,11 +575,13 @@ class TestAgentEnforcement:
         events: EventLog,
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-3", "amount": 10})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store),
-            observers=[events],
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-3", "amount": 10})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         first = agent.invoke("Refund 10 for r-3")
         second = agent.invoke("Refund 10 for r-3 again")
@@ -571,10 +594,12 @@ class TestAgentEnforcement:
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-4", "amount": 300})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store),
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-4", "amount": 300})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store),
+            )
         )
         with pytest.raises(ApprovalRequired):
             agent.invoke("Refund 300 for r-4")
@@ -586,12 +611,15 @@ class TestAgentEnforcement:
         saver: Any,
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-5", "amount": 700})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-5", "amount": 700})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+            )
         )
         config = thread("t-async")
         with pytest.raises(ExecutionPaused) as paused:
@@ -609,23 +637,29 @@ class TestAgentEnforcement:
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         denied = create_agent(
-            model=model(calls("delete_account", {"account_id": "1"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(barrier_store, consequential={}, on_denied="inform_model"),
+            AgentConfig(
+                model=model(calls("delete_account", {"account_id": "1"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store, consequential={}, on_denied="inform_model"
+                ),
+            )
         )
         assert "final" in (await denied.ainvoke("Delete account 1")).text
 
         rules = (PolicyRule("allow", PolicyEffect.ALLOW, tool="flaky_refund"),)
         failing = create_agent(
-            model=model(calls("flaky_refund", {"request_id": "f-1"})),
-            tools=[flaky_refund],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={"flaky_refund": "request_id"},
-            ),
+            AgentConfig(
+                model=model(calls("flaky_refund", {"request_id": "f-1"})),
+                tools=[flaky_refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={"flaky_refund": "request_id"},
+                ),
+            )
         )
         with pytest.raises(ActionOutcomeUnknown) as error:
             await failing.ainvoke("Refund f-1")
@@ -642,15 +676,17 @@ class TestAgentEnforcement:
     ) -> None:
         rules = (PolicyRule("allow", PolicyEffect.ALLOW, tool="flaky_refund"),)
         agent = create_agent(
-            model=model(calls("flaky_refund", {"request_id": "f-2"})),
-            tools=[flaky_refund],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={"flaky_refund": "request_id"},
-            ),
-            observers=[events],
+            AgentConfig(
+                model=model(calls("flaky_refund", {"request_id": "f-2"})),
+                tools=[flaky_refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={"flaky_refund": "request_id"},
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
         with pytest.raises(ActionOutcomeUnknown) as unknown:
             agent.invoke("Refund f-2")
@@ -683,14 +719,16 @@ class TestAgentEnforcement:
     ) -> None:
         rules = (PolicyRule("allow", PolicyEffect.ALLOW, tool="flaky_refund"),)
         agent = create_agent(
-            model=model(calls("flaky_refund", {"request_id": "f-3"})),
-            tools=[flaky_refund],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={"flaky_refund": "request_id"},
-            ),
+            AgentConfig(
+                model=model(calls("flaky_refund", {"request_id": "f-3"})),
+                tools=[flaky_refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={"flaky_refund": "request_id"},
+                ),
+            )
         )
         with pytest.raises(ActionOutcomeUnknown) as unknown:
             agent.invoke("Refund f-3")
@@ -708,14 +746,16 @@ class TestAgentEnforcement:
     ) -> None:
         rules = (PolicyRule("allow", PolicyEffect.ALLOW, tool="update_state"),)
         agent = create_agent(
-            model=model(calls("update_state", {"request_id": "c-1"})),
-            tools=[update_state],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                RuntimePolicy(version="v", rules=rules),
-                consequential={"update_state": "request_id"},
-            ),
+            AgentConfig(
+                model=model(calls("update_state", {"request_id": "c-1"})),
+                tools=[update_state],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    RuntimePolicy(version="v", rules=rules),
+                    consequential={"update_state": "request_id"},
+                ),
+            )
         )
         with pytest.raises(PolicyConfigurationError, match="graph Command"):
             agent.invoke("Update")
@@ -752,15 +792,18 @@ class TestReconciliation:
         events: EventLog,
     ) -> Any:
         return create_agent(
-            model=model(calls("send_wire", {"transfer_id": transfer_id})),
-            tools=[send_wire],
-            pattern="react",
-            policy=manager(
-                store, self.WIRES, consequential={"send_wire": "transfer_id"}
-            ),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
-            observers=[events],
+            AgentConfig(
+                model=model(calls("send_wire", {"transfer_id": transfer_id})),
+                tools=[send_wire],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    store, self.WIRES, consequential={"send_wire": "transfer_id"}
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
         )
 
     def test_committed_outcomes_reach_the_model_on_resume(
@@ -1043,7 +1086,7 @@ class TestArgumentValidation:
         model: Callable[..., ScriptedChatModel],
         responder: Callable[[Call], Any],
         tools: list[Any],
-        **options: Any,
+        **sections: Any,
     ) -> Any:
         keys = {
             "refund": "request_id",
@@ -1053,18 +1096,20 @@ class TestArgumentValidation:
         }
         names = {item.name for item in tools}
         return create_agent(
-            model=model(responder),
-            tools=tools,
-            pattern="react",
-            policy=manager(
-                store,
-                self.RULES,
-                consequential={
-                    name: key for name, key in keys.items() if name in names
-                },
-                on_denied="inform_model",
-            ),
-            **options,
+            AgentConfig(
+                model=model(responder),
+                tools=tools,
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    store,
+                    self.RULES,
+                    consequential={
+                        name: key for name, key in keys.items() if name in names
+                    },
+                    on_denied="inform_model",
+                ),
+                **sections,
+            )
         )
 
     def test_converted_values_meet_approval_rules(
@@ -1078,8 +1123,7 @@ class TestArgumentValidation:
             model,
             calls("refund", {"request_id": "r-9", "amount": "5000"}),
             [refund],
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=allow_threads),
         )
         with pytest.raises(ExecutionPaused) as paused:
             agent.invoke("Refund 5000", thread("t-convert"))
@@ -1133,7 +1177,11 @@ class TestArgumentValidation:
             return next(attempts)
 
         agent = self.governed(
-            barrier_store, model, respond, [refund], observers=[events]
+            barrier_store,
+            model,
+            respond,
+            [refund],
+            observability=ObservabilityConfig(observers=[events]),
         )
         assert agent.invoke("Refund 50 for r-5").text == "final: refunded 50.0 for r-5"
         assert executed == ["r-5"]
@@ -1205,9 +1253,11 @@ class TestArgumentValidation:
     ) -> None:
         with pytest.raises(ConfigurationError, match=message):
             create_agent(
-                model=model(),
-                tools=[refund],
-                policy=manager(barrier_store, consequential={"refund": selector}),
+                AgentConfig(
+                    model=model(),
+                    tools=[refund],
+                    policy=manager(barrier_store, consequential={"refund": selector}),
+                )
             )
 
     @pytest.mark.parametrize(
@@ -1238,13 +1288,15 @@ class TestArgumentValidation:
 
         def build() -> Any:
             return create_agent(
-                model=model(),
-                tools=[transfer],
-                policy=manager(
-                    barrier_store,
-                    self.RULES,
-                    consequential={"transfer": "transfer_id"},
-                ),
+                AgentConfig(
+                    model=model(),
+                    tools=[transfer],
+                    policy=manager(
+                        barrier_store,
+                        self.RULES,
+                        consequential={"transfer": "transfer_id"},
+                    ),
+                )
             )
 
         if accepted:
@@ -1280,21 +1332,29 @@ class TestArgumentValidation:
     ) -> None:
         policy = manager(barrier_store, self.RULES, consequential={})
         with pytest.raises(ConfigurationError, match=message):
-            create_agent(model=model(), tools=[governed_tool], policy=policy)
+            create_agent(
+                AgentConfig(model=model(), tools=[governed_tool], policy=policy)
+            )
         with pytest.raises(ConfigurationError, match=message):
             create_agent(
-                model=model(),
-                capabilities={governed_tool.name: governed_tool},
-                policy=policy,
+                AgentConfig(
+                    model=model(),
+                    capabilities=CapabilityConfig(
+                        objects={governed_tool.name: governed_tool}
+                    ),
+                    policy=policy,
+                )
             )
 
     def test_direct_execution_accepts_every_tool_input_shape(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(),
-            tools=[lookup_order, ping, annotate, BLOB],
-            policy=manager(barrier_store, self.RULES, consequential={}),
+            AgentConfig(
+                model=model(),
+                tools=[lookup_order, ping, annotate, BLOB],
+                policy=manager(barrier_store, self.RULES, consequential={}),
+            )
         )
         assert agent.execute_capability("lookup_order", "o-1") == "order o-1 shipped"
         assert agent.execute_capability("ping") == "pong"
@@ -1329,7 +1389,13 @@ class TestArgumentValidation:
             ),
             store=barrier_store,
         )
-        agent = create_agent(model=model(), capabilities={"echo": echo}, policy=policy)
+        agent = create_agent(
+            AgentConfig(
+                model=model(),
+                capabilities=CapabilityConfig(objects={"echo": echo}),
+                policy=policy,
+            )
+        )
         assert await agent.aexecute_capability("echo", {"text": "hi"}) == "echo hi"
 
     def test_tool_validators_shape_the_judged_arguments(
@@ -1433,16 +1499,18 @@ class TestArgumentValidation:
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(calls("refund", {"request_id": "r-3", "amount": 20})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(
-                barrier_store,
-                self.RULES,
-                consequential={
-                    "refund": lambda arguments: f"refund:{arguments['request_id']}"
-                },
-            ),
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "r-3", "amount": 20})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    barrier_store,
+                    self.RULES,
+                    consequential={
+                        "refund": lambda arguments: f"refund:{arguments['request_id']}"
+                    },
+                ),
+            )
         )
         assert agent.invoke("Refund 20").text == "final: refunded 20.0 for r-3"
         assert [action.idempotency_key for action in barrier_store.list_actions()] == [
@@ -1472,14 +1540,16 @@ class TestConcurrentDuplicates:
             return f"final: {results}" if results else self.duplicate_wires()
 
         return create_agent(
-            model=model(respond),
-            tools=[send_wire],
-            pattern="react",
-            policy=manager(
-                store,
-                TestReconciliation.WIRES,
-                consequential={"send_wire": "transfer_id"},
-            ),
+            AgentConfig(
+                model=model(respond),
+                tools=[send_wire],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(
+                    store,
+                    TestReconciliation.WIRES,
+                    consequential={"send_wire": "transfer_id"},
+                ),
+            )
         )
 
     def test_duplicates_wait_for_the_running_call_and_replay_it(
@@ -1724,28 +1794,35 @@ class TestAsyncEnforcement:
         )
         policy = RuntimePolicy(version="v", rules=rules)
         allowed = create_agent(
-            model=model(calls("lookup_order", {"order_id": "7"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(barrier_store, policy, consequential={}),
+            AgentConfig(
+                model=model(calls("lookup_order", {"order_id": "7"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, policy, consequential={}),
+            )
         )
         assert "order 7 shipped" in (await allowed.ainvoke("Where is 7?")).text
         denied = create_agent(
-            model=model(calls("lookup_order", {"order_id": "9"})),
-            tools=[lookup_order],
-            pattern="react",
-            policy=manager(barrier_store, policy, consequential={}),
+            AgentConfig(
+                model=model(calls("lookup_order", {"order_id": "9"})),
+                tools=[lookup_order],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, policy, consequential={}),
+            )
         )
         with pytest.raises(PolicyViolationError):
             await denied.ainvoke("Where is 9?")
 
         rejecting = create_agent(
-            model=model(calls("refund", {"request_id": "async-r", "amount": 900})),
-            tools=[refund],
-            pattern="react",
-            policy=manager(barrier_store, on_denied="inform_model"),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(calls("refund", {"request_id": "async-r", "amount": 900})),
+                tools=[refund],
+                topology=TopologyConfig(pattern="react"),
+                policy=manager(barrier_store, on_denied="inform_model"),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+            )
         )
         config = thread("async-reject")
         with pytest.raises(ExecutionPaused) as paused:

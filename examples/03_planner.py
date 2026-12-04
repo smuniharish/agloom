@@ -11,14 +11,16 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import ExecutionLimits, create_agent
+from agloom import AgentConfig, ExecutionLimits, TopologyConfig, create_agent
 
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="planner",
-        limits=ExecutionLimits(max_plan_steps=4, max_workers=3),
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="planner"),
+            limits=ExecutionLimits(max_plan_steps=4, max_workers=3),
+        )
     )
 
     answer = agent.invoke(

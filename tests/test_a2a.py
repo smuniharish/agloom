@@ -54,6 +54,7 @@ from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection
 
+from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
 from agloom.a2a import (
     A2AUser,
     AgloomAgentExecutor,
@@ -63,7 +64,6 @@ from agloom.a2a import (
     create_a2a_handler,
     invoke_in_process,
 )
-from agloom.agent.factory import create_agent
 from agloom.errors import ConfigurationError
 from agloom.policy.manager import PolicyManager
 from helpers import ScriptedChatModel, tool_call
@@ -256,10 +256,12 @@ async def test_real_agloom_agent_keeps_a2a_tool_actions_under_policy(
         return tool_call("protected_action", {"value": "must-not-run"})
 
     agent = create_agent(
-        model=ScriptedChatModel(responder=respond),
-        tools=[protected_action],
-        pattern="react",
-        policy=policy,
+        AgentConfig(
+            model=ScriptedChatModel(responder=respond),
+            tools=[protected_action],
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+        )
     )
     executor = AgloomAgentExecutor(agent, policy)
     queue = _CaptureQueue()
@@ -301,10 +303,12 @@ async def test_remote_client_tool_can_be_added_and_governed_by_policy(
         return tool_call("a2a_send_message", {"text": "must-not-send"})
 
     agent = create_agent(
-        model=ScriptedChatModel(responder=respond),
-        tools=[remote_tool],
-        pattern="react",
-        policy=policy,
+        AgentConfig(
+            model=ScriptedChatModel(responder=respond),
+            tools=[remote_tool],
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+        )
     )
 
     result = await agent.ainvoke("send a remote request")
@@ -1168,10 +1172,14 @@ async def test_sdk_otel_plugin_propagates_w3c_trace_into_agloom_spans(
         namespace="a2a-tests",
     )
     agent = create_agent(
-        model=ScriptedChatModel(responder=lambda _: "traced answer"),
-        pattern="react",
-        policy=policy,
-        observers=[OpenTelemetryObserver(tracer_provider=provider)],
+        AgentConfig(
+            model=ScriptedChatModel(responder=lambda _: "traced answer"),
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+            observability=ObservabilityConfig(
+                observers=[OpenTelemetryObserver(tracer_provider=provider)]
+            ),
+        )
     )
     card = _remote_card()
     handler = create_a2a_handler(agent, policy, card, plugins=managed)

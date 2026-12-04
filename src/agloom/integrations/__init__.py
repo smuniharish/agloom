@@ -1,13 +1,13 @@
 """Integrations with the Agloom ecosystem packages.
 
 Each integration plugs an application-owned ecosystem component into an
-existing `create_agent` extension point:
+existing `AgentConfig` extension point:
 
 | Package | Integration | Extension point |
 | --- | --- | --- |
 | agskillmanager | `SkillsMiddleware` | `middleware=` |
 | isolattice | `sandbox_tool` | `tools=` |
-| retrievalloom | `RetrievalLoomCapabilityRouter` | `capability_router=` |
+| retrievalloom | `RetrievalLoomCapabilityRouter` | `CapabilityConfig.router` |
 | sufficiency-engine | `SufficiencyMiddleware` | `middleware=` |
 | resourcera | `ResourceAdmissionMiddleware` | `middleware=` |
 | parsefabric | `ToolOutputParsingMiddleware` | `middleware=` |

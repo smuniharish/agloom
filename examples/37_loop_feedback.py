@@ -27,7 +27,7 @@ from feedback_manager import (
     SubmitFeedbackRequest,
 )
 
-from agloom import LoopPolicy, ModelLoopEvaluator, create_agent
+from agloom import AgentConfig, LoopConfig, LoopPolicy, ModelLoopEvaluator, create_agent
 
 THREAD = "release-notes-1-0-1"
 
@@ -36,17 +36,21 @@ async def main() -> None:
     model = real_model()
     manager = FeedbackManager()
     agent = create_agent(
-        model=model,
-        loop_policy=LoopPolicy(max_iterations=4),
-        loop_evaluator=ModelLoopEvaluator(
-            model,
-            criteria=(
-                "The release note must cite the tickets AG-101 (policy engine), "
-                "AG-102 (loop budgets), and AG-103 (MCP routing). If anything is "
-                "missing, say exactly what to add."
+        AgentConfig(
+            model=model,
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=4),
+                evaluator=ModelLoopEvaluator(
+                    model,
+                    criteria=(
+                        "The release note must cite the tickets AG-101 (policy "
+                        "engine), AG-102 (loop budgets), and AG-103 (MCP routing). "
+                        "If anything is missing, say exactly what to add."
+                    ),
+                ),
             ),
-        ),
-        feedback=manager,
+            feedback=manager,
+        )
     )
     editor_note = await manager.submit(
         SubmitFeedbackRequest(

@@ -24,8 +24,8 @@ what a deployment must still decide.
   while it runs, the action is held for operator reconciliation instead of
   being repeated. Every action and reconciliation leaves a hash-chained audit
   receipt. See [Failures and reconciliation](guide/concepts/policies.md#failures-and-reconciliation).
-- **Checkpoint authorization.** A checkpointer cannot be configured without a
-  `checkpoint_authorizer`. Every invocation, stream, resume, and state read
+- **Checkpoint authorization.** A checkpointer cannot be configured without an
+  authorizer (`CheckpointConfig(authorizer=...)`). Every invocation, stream, resume, and state read
   must name a `thread_id` the authorizer accepts, so one caller cannot read or
   resume another caller's thread.
 - **Prompt-injection hygiene.** Trusted instructions come only from
@@ -50,7 +50,7 @@ what a deployment must still decide.
 
 | Area | What to do |
 | --- | --- |
-| Users and threads | Authenticate users and authorize thread ownership in your `checkpoint_authorizer`. |
+| Users and threads | Authenticate users and authorize thread ownership in your `CheckpointConfig(authorizer=...)`. |
 | Policies | Give every tool the narrowest policy it needs, and test it; see [Writing policies](guide/how-to/writing-policies.md#testing-policies). |
 | Side effects | Declare side-effecting tools consequential, with an idempotency key that identifies the real-world action. |
 | Execution and files | Isolate code execution and file access in sandboxes. |

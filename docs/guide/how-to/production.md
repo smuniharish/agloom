@@ -14,8 +14,8 @@ A typical deployment has:
   job queue;
 - **PostgreSQL** for LangGraph checkpoints, the agentbarrier policy store, and
   the job queue;
-- **an observability stack**: Prometheus and Grafana for metrics, Langfuse for
-  traces, and structured logs.
+- **an observability stack**: an OpenTelemetry Collector, Prometheus and
+  Grafana for metrics, Langfuse for traces, and structured logs.
 
 Install the PostgreSQL extra. It includes psycopg's bundled libpq, so the
 system PostgreSQL client library is not required:
@@ -31,8 +31,8 @@ pip install "agloom[postgres]"
 - Create **separate agents** when tools, policies, or system prompts differ,
   for example per tenant tier. Never share a tenant-specific registry,
   authorizer, or policy identity across tenants.
-- Use the **async API** in async servers. Agents with `mcp=`, `refresh=`, or
-  `feedback=` require it.
+- Use the **async API** in async servers. Agents with `CapabilityConfig(mcp=...)`, `refresh=`,
+  or `feedback=` require it.
 - On shutdown, call `agent.close()` to flush telemetry, and close the
   components you own (MCP runtime, stores, connection pools).
 
@@ -64,7 +64,7 @@ from contextvars import ContextVar
 from agentbarrier.runtime import PostgresRuntimeStore
 from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
 
-from agloom import PolicyManager, create_agent
+from agloom import AgentConfig, CheckpointConfig, PolicyManager, create_agent
 
 current_tenant: ContextVar[str | None] = ContextVar("current_tenant", default=None)
 
@@ -80,17 +80,20 @@ async def serve() -> None:
     store = PostgresRuntimeStore(database_url, schema="agentbarrier")
     async with AsyncPostgresSaver.from_conn_string(database_url) as checkpointer:
         agent = create_agent(
-            model=model,
-            tools=[lookup_order, refund_order],
-            policy=PolicyManager(
-                policy="policies/support.json",
-                store=store,
-                consequential={"refund_order": "request_id"},
-                namespace="support-agent",
-                organization_id="acme",
-            ),
-            checkpointer=checkpointer,
-            checkpoint_authorizer=authorize,
+            AgentConfig(
+                model=model,
+                tools=[lookup_order, refund_order],
+                policy=PolicyManager(
+                    policy="policies/support.json",
+                    store=store,
+                    consequential={"refund_order": "request_id"},
+                    namespace="support-agent",
+                    organization_id="acme",
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=checkpointer, authorizer=authorize
+                ),
+            )
         )
         current_tenant.set("acme")
         answer = await agent.ainvoke(
@@ -217,6 +220,8 @@ from contextlib import asynccontextmanager
 
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
+from agloom import CapabilityConfig
+
 
 @asynccontextmanager
 async def lifespan(app):
@@ -228,7 +233,11 @@ async def lifespan(app):
                 refresh=RefreshPolicy(on_register=True, interval=300),
             )
         )
-        app.state.agent = create_agent(model=model, mcp=runtime, policy=policy)
+        app.state.agent = create_agent(
+            AgentConfig(
+                model=model, capabilities=CapabilityConfig(mcp=runtime), policy=policy
+            )
+        )
         yield
 ```
 
@@ -242,13 +251,19 @@ outputs as untrusted.
 
 ## Observability
 
-- **Metrics.** Register a [`PrometheusObserver`](../../api/observability.md#agloom.PrometheusObserver) on
-  your application's registry and serve it from your metrics endpoint, or call
-  `start_http_server(port)` in workers. Alert on the execution failure ratio,
-  on failed consequential actions (`policy_actions_total{outcome="failed"}`:
-  their outcome is unknown until reconciled), on repeated denials
-  (`outcome="denied"`), on pending approvals, and on loops that end on
-  budgets, stagnation, or oscillation (`loop_terminations_total` by `reason`).
+- **Metrics.** Create one [`Telemetry`](../../api/observability.md#agloom.Telemetry)
+  per process with your service name, a `service.instance.id` resource
+  attribute, and the OTLP endpoint of your Collector, pass
+  `telemetry.observer()` to every agent, and call `telemetry.shutdown()` when
+  the process stops. If the application already configures OpenTelemetry, use
+  `OpenTelemetryObserver()` with its providers instead. Alert on the execution
+  failure ratio, on failed consequential actions
+  (`agloom_policy_actions_total{agloom_policy_outcome="failed"}`: their outcome
+  is unknown until reconciled), on repeated denials (`"denied"`), on worker
+  timeouts (`agloom_workers_total{agloom_worker_status="timed_out"}`), on
+  pending approvals, and on loops that end on budgets, stagnation, or
+  oscillation (`agloom_loop_terminations_total` by
+  `agloom_loop_termination_reason`).
 - **Traces.** A [`LangfuseObserver`](../../api/observability.md#agloom.LangfuseObserver) groups each run's
   events into one trace and traces every model and tool call. Traces contain
   prompts and tool arguments; apply your data-retention rules.
@@ -256,10 +271,11 @@ outputs as untrusted.
   record per event; event payloads never contain prompts, tool arguments, or
   credentials.
 - **A ready-made stack.** The repository's `examples/observability/` directory
-  provides Docker Compose files for Prometheus (with alert rules for execution
-  failures, failed consequential actions, repeated denials, loops that stop
-  before their objective, and unavailable metrics targets), Grafana (with a
-  provisioned dashboard filterable by `job`), and Langfuse. Point Langfuse
+  provides a Docker Compose stack with an OpenTelemetry Collector, Prometheus
+  (with alert rules for execution failures, failed consequential actions,
+  repeated denials, worker timeouts, loops that stop before their objective,
+  and an unavailable Collector), Grafana (with a provisioned dashboard
+  filterable by `job`), and Langfuse. Point Langfuse
   clients at it with `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and
   `LANGFUSE_BASE_URL`.
 
@@ -267,7 +283,7 @@ outputs as untrusted.
 
 **Access and state**
 
-- [x] A `checkpoint_authorizer` that checks thread ownership against the
+- [x] A `CheckpointConfig(authorizer=...)` that checks thread ownership against the
   authenticated principal; thread ids that encode the tenant.
 - [x] Separate `namespace` and `organization_id` per agent and tenant in every
   `PolicyManager`.

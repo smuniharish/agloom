@@ -22,9 +22,13 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from agloom import (
     Agent,
+    AgentConfig,
+    CheckpointConfig,
     DefaultLoopEvaluator,
+    LoopConfig,
     LoopPolicy,
     PipelineStage,
+    TopologyConfig,
     create_agent,
 )
 from helpers import Call, ScriptedChatModel, allow_threads, analysis
@@ -47,15 +51,20 @@ def counting_model(answer: Callable[[int], AIMessage]) -> ScriptedChatModel:
 
 
 def agent(
-    policy: LoopPolicy, answer: Callable[[int], AIMessage], **options: Any
+    policy: LoopPolicy,
+    answer: Callable[[int], AIMessage],
+    checkpoint: CheckpointConfig | None = None,
 ) -> Agent:
     return create_agent(
-        model=counting_model(answer),
-        pattern="pipeline",
-        stages=[PipelineStage(name="work", instruction="Do the work.")],
-        loop_policy=policy,
-        loop_evaluator=DefaultLoopEvaluator(),
-        **options,
+        AgentConfig(
+            model=counting_model(answer),
+            topology=TopologyConfig(
+                pattern="pipeline",
+                stages=[PipelineStage(name="work", instruction="Do the work.")],
+            ),
+            checkpoint=checkpoint or CheckpointConfig(),
+            loop=LoopConfig(policy=policy, evaluator=DefaultLoopEvaluator()),
+        )
     )
 
 
@@ -78,8 +87,7 @@ REPLAN = agent(LoopPolicy(max_iterations=2, allow_replan=True, max_replans=1), r
 CHECKPOINTED = agent(
     LoopPolicy(),
     lambda step: AIMessage(content="done"),
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=allow_threads,
+    CheckpointConfig(checkpointer=InMemorySaver(), authorizer=allow_threads),
 )
 
 

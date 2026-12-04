@@ -11,21 +11,24 @@ flowchart TD
     selection["<b>Selection</b><br/>CapabilitiesRouted · TopologySelectionStarted<br/>TopologySelected · DirectExecutionStarted"]
     policy["<b>Policy</b><br/>ToolCallDenied · ApprovalRequired<br/>ActionExecuted · ActionReplayed · ActionFailed"]
     loop["<b>Loop</b><br/>LoopStarted · LoopIterationStarted<br/>LoopIterationCompleted · LoopRefreshed<br/>LoopPaused · LoopCompleted · LoopTerminated"]
-    execution ~~~ selection ~~~ policy ~~~ loop
+    worker["<b>Worker</b><br/>WorkerStarted · WorkerPaused · WorkerResumed<br/>WorkerCompleted · WorkerFailed<br/>WorkerCancelled · WorkerTimedOut"]
+    execution ~~~ selection ~~~ policy ~~~ loop ~~~ worker
   end
   event("AgentEvent<br/><small>name · agent_id · run_id · topology · payload</small>")
   stream("LangGraph custom stream<br/><small>stream_mode=&quot;custom&quot;</small>")
-  observers("observers=[...]<br/><small>failures are isolated and logged</small>")
+  observers("ObservabilityConfig(observers=[...])<br/><small>failures are isolated and logged</small>")
   logging("LoggingObserver<br/><small>structlog</small>")
-  prometheus("PrometheusObserver<br/><small>metrics</small>")
+  otel("OpenTelemetryObserver<br/><small>spans + bounded metrics</small>")
+  collector("OTLP → OpenTelemetry Collector<br/><small>Prometheus · Grafana · tracing backends</small>")
   langfuse("LangfuseObserver<br/><small>events + callback traces<br/>of model and tool runs</small>")
   callable("Plain callable<br/><small>fn(event)</small>")
 
   catalog --> event
   event --> observers
   event --> stream
-  observers --> logging & prometheus
+  observers --> logging & otel
+  otel --> collector
   observers --> langfuse & callable
 
-  class execution,selection,policy,loop list
-  class logging,prometheus,langfuse,callable,stream ext
+  class execution,selection,policy,loop,worker list
+  class logging,otel,collector,langfuse,callable,stream ext

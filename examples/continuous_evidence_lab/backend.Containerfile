@@ -26,5 +26,5 @@ RUN npm install --global @modelcontextprotocol/server-filesystem@2026.8.31 \
 WORKDIR /app
 COPY --chown=evidence:evidence examples/continuous_evidence_lab /app
 USER evidence
-EXPOSE 8007 9470
+EXPOSE 8007
 CMD ["uvicorn", "backend.app:app_factory", "--factory", "--host", "0.0.0.0", "--port", "8007"]

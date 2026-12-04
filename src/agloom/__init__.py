@@ -1,6 +1,7 @@
 """Agloom: task-aware execution, policy-governed tools, and Loop Engineering.
 
-Build agents with [`create_agent`][agloom.create_agent].
+Build agents with [`create_agent`][agloom.create_agent] from one
+[`AgentConfig`][agloom.AgentConfig].
 """
 
 from importlib.metadata import version as _version
@@ -20,6 +21,14 @@ from agloom.capabilities import (
     InMemoryCapabilityRegistry,
 )
 from agloom.compiler import ArchitectureCompiler
+from agloom.config import (
+    AgentConfig,
+    CapabilityConfig,
+    CheckpointConfig,
+    LoopConfig,
+    ObservabilityConfig,
+    TopologyConfig,
+)
 from agloom.errors import (
     AgloomError,
     CancellationError,
@@ -40,6 +49,7 @@ from agloom.errors import (
     RecursionLimitError,
     TopologyError,
     TopologySelectionError,
+    WorkerTimeoutError,
 )
 from agloom.loop import (
     AsyncLoopEvaluator,
@@ -89,7 +99,8 @@ from agloom.observability import (
     LoggingObserver,
     Observer,
     OpenTelemetryObserver,
-    PrometheusObserver,
+    Telemetry,
+    TelemetryConfig,
 )
 from agloom.policy import APPROVAL_INTERRUPT, RECONCILIATION_INTERRUPT, PolicyManager
 from agloom.strategy import StrategyEngine
@@ -117,6 +128,7 @@ __all__ = [
     "RECONCILIATION_INTERRUPT",
     "A2AUser",
     "Agent",
+    "AgentConfig",
     "AgentEvent",
     "AgloomAgentExecutor",
     "AgloomError",
@@ -125,6 +137,7 @@ __all__ = [
     "ArchitectureSpec",
     "AsyncLoopEvaluator",
     "CancellationError",
+    "CapabilityConfig",
     "CapabilityDescriptor",
     "CapabilityError",
     "CapabilityFilter",
@@ -133,6 +146,7 @@ __all__ = [
     "CapabilityResolutionError",
     "CapabilityRouter",
     "CapabilitySelection",
+    "CheckpointConfig",
     "CompilationError",
     "ConfigurationError",
     "DefaultCapabilityRouter",
@@ -155,6 +169,7 @@ __all__ = [
     "LoopAssessment",
     "LoopBudget",
     "LoopBudgetExceededError",
+    "LoopConfig",
     "LoopController",
     "LoopDecision",
     "LoopDecisionError",
@@ -173,6 +188,7 @@ __all__ = [
     "LoopTerminationReason",
     "ModelLoopEvaluator",
     "ObjectiveStatus",
+    "ObservabilityConfig",
     "Observer",
     "OpenTelemetryObserver",
     "PipelineStage",
@@ -180,7 +196,6 @@ __all__ = [
     "PolicyManager",
     "PolicyViolationError",
     "ProgressStatus",
-    "PrometheusObserver",
     "RecursionLimitError",
     "ResourceAdmissionMiddleware",
     "RetrievalLoomCapabilityRouter",
@@ -192,14 +207,18 @@ __all__ = [
     "SuggestedStage",
     "SuggestedWorker",
     "TaskAnalysis",
+    "Telemetry",
+    "TelemetryConfig",
     "ToolOutputParsingMiddleware",
     "Topology",
     "TopologyArtifact",
     "TopologyBuildContext",
+    "TopologyConfig",
     "TopologyError",
     "TopologyName",
     "TopologySelectionError",
     "WorkerSpec",
+    "WorkerTimeoutError",
     "__version__",
     "a2a_send_message_tool",
     "behavior_middleware",

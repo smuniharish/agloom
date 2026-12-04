@@ -17,9 +17,12 @@ from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 from langchain_core.tools import StructuredTool, ToolException
 
 from agloom import (
+    AgentConfig,
     DefaultLoopEvaluator,
+    LoopConfig,
     LoopPolicy,
     LoopTerminationReason,
+    TopologyConfig,
     behavior_signals,
     create_agent,
 )
@@ -49,14 +52,17 @@ def main() -> None:
         engine, scope="billing-assistant", on_decision=behavior_signals
     )
     agent = create_agent(
-        model=real_model(),
-        tools=[
-            StructuredTool.from_function(fetch_invoice, handle_tool_error=True),
-        ],
-        pattern="react",
-        middleware=[guard],
-        loop_policy=LoopPolicy(max_iterations=3),
-        loop_evaluator=DefaultLoopEvaluator(),
+        AgentConfig(
+            model=real_model(),
+            tools=[
+                StructuredTool.from_function(fetch_invoice, handle_tool_error=True),
+            ],
+            middleware=[guard],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3), evaluator=DefaultLoopEvaluator()
+            ),
+        )
     )
 
     result = agent.invoke_loop(

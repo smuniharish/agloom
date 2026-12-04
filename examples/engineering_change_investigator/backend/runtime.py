@@ -55,11 +55,15 @@ from refresh_engine import (
 
 from agloom import (
     Agent,
+    AgentConfig,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityFilter,
     CapabilityKind,
     DefaultCapabilityRouter,
     ExecutionLimits,
+    ObservabilityConfig,
+    TopologyConfig,
     behavior_signals,
     create_agent,
 )
@@ -76,7 +80,7 @@ from .evidence import (
 from .governance import RELEASE_DECISION, policy_manager, runtime_policy
 from .investigator import SYSTEM_PROMPT, InvestigationRecords, Investigator
 from .mcp_servers import FILESYSTEM, server_targets
-from .observability import Telemetry, build_telemetry
+from .observability import AppTelemetry, start_telemetry
 from .settings import APPLICATION_ID, TENANT_ID, Settings, model_api_key
 from .stores import (
     InvestigationLog,
@@ -123,7 +127,7 @@ class Runtime:
     """A running investigator and the components it owns."""
 
     settings: Settings
-    telemetry: Telemetry
+    telemetry: AppTelemetry
     backends: Backends
     mcp: MCPRuntime
     refresh: RefreshEngine
@@ -198,36 +202,43 @@ def build_agent(
     mcp: MCPRuntime,
     policy: RuntimePolicy,
     explainability: XAIRuntime,
-    telemetry: Telemetry,
+    telemetry: AppTelemetry,
     context_analysis: AnalysisConfig | None = None,
 ) -> Agent:
     """Create the investigator's ReAct agent."""
     return create_agent(
-        model=model,
-        tools=[evidence_search_tool(backends.evidence)],
-        system_prompt=SYSTEM_PROMPT,
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        capabilities={RELEASE_DECISION: backends.release_register},
-        capability_router=DefaultCapabilityRouter(
-            capability_filter=ModelEvidenceFilter(),
-            embeddings=embeddings,
-            retriever=EvidenceRetriever(index=backends.evidence),
-            reranker=EvidenceReranker(),
-            max_results=12,
-        ),
-        mcp=mcp,
-        middleware=[
-            summarizer(model, context_analysis),
-            BehaviorWeaveMiddleware(
-                BehaviorEngine(policies=BEHAVIOR_RULES, state_store=backends.behavior),
-                on_decision=behavior_signals,
+        AgentConfig(
+            model=model,
+            tools=[evidence_search_tool(backends.evidence)],
+            system_prompt=SYSTEM_PROMPT,
+            middleware=[
+                summarizer(model, context_analysis),
+                BehaviorWeaveMiddleware(
+                    BehaviorEngine(
+                        policies=BEHAVIOR_RULES, state_store=backends.behavior
+                    ),
+                    on_decision=behavior_signals,
+                ),
+                ModelCallLimitMiddleware(run_limit=8),
+            ],
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            capabilities=CapabilityConfig(
+                objects={RELEASE_DECISION: backends.release_register},
+                router=DefaultCapabilityRouter(
+                    capability_filter=ModelEvidenceFilter(),
+                    embeddings=embeddings,
+                    retriever=EvidenceRetriever(index=backends.evidence),
+                    reranker=EvidenceReranker(),
+                    max_results=12,
+                ),
+                mcp=mcp,
             ),
-            ModelCallLimitMiddleware(run_limit=8),
-        ],
-        policy=policy_manager(backends.policy, policy),
-        explainability=explainability,
-        observers=telemetry.observers,
+            policy=policy_manager(backends.policy, policy),
+            observability=ObservabilityConfig(
+                explainability=explainability, observers=telemetry.observers
+            ),
+        )
     )
 
 
@@ -239,7 +250,7 @@ async def open_runtime(
     model: BaseChatModel | None,
     embeddings: Embeddings,
     mcp_targets: Mapping[str, Any],
-    telemetry: Telemetry,
+    telemetry: AppTelemetry,
     context_analysis: AnalysisConfig | None = None,
 ) -> AsyncIterator[Runtime]:
     """Start the MCP servers, refresh the evidence index, and build the agent.
@@ -249,13 +260,14 @@ async def open_runtime(
     ContextSage parses the history it summarizes.
     """
     async with AsyncExitStack() as stack:
-        telemetry.start()
         agent: Agent | None = None
 
         def stop_telemetry() -> None:
             # The agent shuts the observers down itself once it exists.
             if agent is None:
                 telemetry.shutdown()
+            else:
+                telemetry.close_providers()
 
         stack.callback(stop_telemetry)
         mcp = await stack.enter_async_context(
@@ -393,7 +405,7 @@ def postgres_backends(settings: Settings, embeddings: Embeddings) -> Backends:
 async def production_runtime() -> AsyncIterator[Runtime]:
     """Run the investigator against PostgreSQL, Ollama, and the npm MCP servers."""
     settings = Settings.from_environment()
-    telemetry = build_telemetry(settings)
+    telemetry = start_telemetry(settings)
     embeddings = OllamaEmbeddings(
         model=settings.embedding_model, base_url=settings.ollama_url
     )

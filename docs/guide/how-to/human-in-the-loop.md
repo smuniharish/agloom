@@ -6,15 +6,15 @@ conversation memory, agents inside another graph, and recovery after a crash.
 
 ## Enable checkpointing
 
-Pauses and resumes need a LangGraph checkpointer and a
-`checkpoint_authorizer`. The authorizer receives the `thread_id` of every
+Pauses and resumes need a `CheckpointConfig` with a LangGraph checkpointer and
+an `authorizer`. The authorizer receives the `thread_id` of every
 invocation, stream, resume, and state read, and returns whether the current
 caller may use it:
 
 ```python
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agloom import create_agent
+from agloom import AgentConfig, CheckpointConfig, create_agent
 
 
 def authorize(thread_id: str) -> bool:
@@ -22,10 +22,11 @@ def authorize(thread_id: str) -> bool:
 
 
 agent = create_agent(
-    model=model,
-    tools=[order_status],
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=authorize,
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        checkpoint=CheckpointConfig(checkpointer=InMemorySaver(), authorizer=authorize),
+    )
 )
 config = {"configurable": {"thread_id": "case-17"}}
 ```
@@ -58,7 +59,7 @@ Your order **A-1002** is in transit and is expected to arrive on **8 October**.
 | Approval | A consequential tool call waiting for a reviewer | `type` [`APPROVAL_INTERRUPT`](../../api/policy.md#agloom.APPROVAL_INTERRUPT) | `agent.resume(config)` after the reviewer decided in agentbarrier |
 | Reconciliation | A consequential tool that raised, so its outcome is unknown | `type` [`RECONCILIATION_INTERRUPT`](../../api/policy.md#agloom.RECONCILIATION_INTERRUPT) | `agent.resume(config)` after an operator reconciled the action in agentbarrier |
 | Tool-call review | LangChain's `HumanInTheLoopMiddleware` in `middleware=` | `action_requests` and `review_configs` | `agent.resume(config, {"decisions": [...]})` |
-| Breakpoint | `interrupt_before` or `interrupt_after` on a topology node | `type` [`BREAKPOINT_INTERRUPT`](../../api/agent.md#agloom.BREAKPOINT_INTERRUPT) | `agent.resume(config)` |
+| Breakpoint | `CheckpointConfig(interrupt_before=...)` or `interrupt_after=` on a topology node | `type` [`BREAKPOINT_INTERRUPT`](../../api/agent.md#agloom.BREAKPOINT_INTERRUPT) | `agent.resume(config)` |
 | Loop pause | Loop Engineering waiting for a human | `type` [`LOOP_INTERRUPT`](../../api/loop.md#agloom.LOOP_INTERRUPT) | `agent.resume(config, "feedback text")` |
 
 `invoke` raises [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused) with the pending
@@ -117,11 +118,12 @@ def restock(sku: str, units: int) -> str:
 
 
 supervised = create_agent(
-    model=model,
-    tools=[restock],
-    middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=authorize,
+    AgentConfig(
+        model=model,
+        tools=[restock],
+        middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
+        checkpoint=CheckpointConfig(checkpointer=InMemorySaver(), authorizer=authorize),
+    )
 )
 config = {"configurable": {"thread_id": "case-19"}}
 try:
@@ -146,8 +148,8 @@ once with an audit trail, use [policy approvals](../concepts/policies.md#approva
 
 Breakpoints are debugging stops: they pause a topology before or after a node
 so that you can inspect the run, then continue it. Node names are topology
-specific, so breakpoints require one explicit `pattern`
-([`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError) otherwise), and recursive
+specific, so breakpoints require one explicit `TopologyConfig(pattern=...)`
+(`AgentConfig` raises Pydantic's `ValidationError` otherwise), and recursive
 children never stop at them. The interrupt payload lists the configured
 breakpoints: `{"type": BREAKPOINT_INTERRUPT, "interrupt_before": [...],
 "interrupt_after": [...]}`. To have a person decide on tool calls before they
@@ -156,15 +158,19 @@ run, use tool-call review or policy approvals instead.
 For example, stop a ReAct run before its `tools` node, inspect it, and continue:
 
 ```python
-from agloom import BREAKPOINT_INTERRUPT, ExecutionPaused
+from agloom import BREAKPOINT_INTERRUPT, ExecutionPaused, TopologyConfig
 
 debugged = create_agent(
-    model=model,
-    tools=[order_status],
-    pattern="react",
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=authorize,
-    interrupt_before=["tools"],
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        topology=TopologyConfig(pattern="react"),
+        checkpoint=CheckpointConfig(
+            checkpointer=InMemorySaver(),
+            authorizer=authorize,
+            interrupt_before=["tools"],
+        ),
+    )
 )
 config = {"configurable": {"thread_id": "case-18"}}
 try:
@@ -234,11 +240,12 @@ from typing_extensions import TypedDict
 
 saver = InMemorySaver()
 agent = create_agent(
-    model=model,
-    tools=[lookup_order, refund_order],
-    policy=policy,  # the policy from "Policies and approvals"
-    checkpointer=saver,
-    checkpoint_authorizer=authorize,
+    AgentConfig(
+        model=model,
+        tools=[lookup_order, refund_order],
+        policy=policy,  # the policy from "Policies and approvals"
+        checkpoint=CheckpointConfig(checkpointer=saver, authorizer=authorize),
+    )
 )
 
 

@@ -41,7 +41,8 @@ auditable reasons.
 
 - **Task-aware execution.** DIRECT or ReAct, Supervisor, Pipeline, Planner,
   Reflection, Swarm, Blackboard, or Hybrid, chosen per request from a
-  structured analysis, or pinned and constrained with `pattern=`.
+  structured analysis, or pinned and constrained with
+  `TopologyConfig(pattern=...)`.
 - **Policy-governed tools.** Allow, deny, or require approval for every tool
   call, judged on the validated arguments the tool actually receives;
   consequential tools execute exactly once per business key, with audit
@@ -65,8 +66,8 @@ auditable reasons.
   [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/).
 - **Production runtime.** Checkpointed resume with thread authorization,
   human-in-the-loop, streaming, cooperative cancellation, bounded recursion,
-  structured output, OpenTelemetry spans and metrics, Prometheus metrics, Langfuse
-  traces, and structured logs.
+  structured output, OpenTelemetry spans and metrics (exported over OTLP to
+  Prometheus or any backend), Langfuse traces, and structured logs.
 
 ## Install
 
@@ -74,7 +75,6 @@ auditable reasons.
 pip install agloom
 pip install "agloom[postgres]"          # PostgreSQL checkpointer and policy store
 pip install "agloom[sqlite]"            # SQLite checkpointer
-pip install "agloom[opentelemetry]"     # OpenTelemetry SDK and OTLP exporter
 ```
 
 Agloom requires Python 3.12 or later. Install the LangChain integration for
@@ -88,7 +88,7 @@ import os
 from langchain_core.tools import tool
 from langchain_openai import ChatOpenAI
 
-from agloom import create_agent
+from agloom import AgentConfig, create_agent
 
 
 @tool
@@ -104,7 +104,7 @@ def order_status(order_id: str) -> str:
 # Any LangChain chat model works. ChatOpenAI reads OPENAI_API_KEY, and
 # OPENAI_BASE_URL for OpenAI-compatible endpoints.
 model = ChatOpenAI(model=os.environ["OPENAI_MODEL"])
-agent = create_agent(model=model, tools=[order_status])
+agent = create_agent(AgentConfig(model=model, tools=[order_status]))
 
 print(agent.invoke("Write a one-line welcome for a new customer.").content)
 print(agent.invoke("Where is order A-1002?").content)
@@ -119,8 +119,9 @@ Order **A-1002** is **in transit** and is expected to arrive on **8 October**.
 
 The greeting runs DIRECT with one answer call; the order question runs the
 ReAct topology, which calls `order_status` once. Pin a topology with
-`pattern="react"` to skip the analysis call, or constrain the choice with an
-allow-list such as `pattern=["react", "reflection"]`.
+`topology=TopologyConfig(pattern="react")` to skip the analysis call, or
+constrain the choice with an allow-list such as
+`TopologyConfig(pattern=["react", "reflection"])`.
 
 ## Policies in brief
 
@@ -141,7 +142,7 @@ from agentbarrier.runtime import (
 )
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agloom import ExecutionPaused, PolicyManager
+from agloom import CheckpointConfig, ExecutionPaused, PolicyManager
 
 
 @tool
@@ -168,11 +169,15 @@ policy = PolicyManager(
     consequential={"refund_order": "request_id"},  # business idempotency key
 )
 support = create_agent(
-    model=model,
-    tools=[order_status, refund_order],
-    policy=policy,
-    checkpointer=InMemorySaver(),
-    checkpoint_authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+    AgentConfig(
+        model=model,
+        tools=[order_status, refund_order],
+        policy=policy,
+        checkpoint=CheckpointConfig(
+            checkpointer=InMemorySaver(),
+            authorizer=lambda thread_id: thread_id.startswith("ticket-"),
+        ),
+    )
 )
 
 config = {"configurable": {"thread_id": "ticket-4711"}}
@@ -208,12 +213,16 @@ against the objective, carries feedback into the next iteration as data, and
 stops with a typed termination reason:
 
 ```python
-from agloom import LoopPolicy
+from agloom import LoopConfig, LoopPolicy
 
 looping = create_agent(
-    model=model,
-    tools=[order_status],
-    loop_policy=LoopPolicy(max_iterations=3, allow_replan=True, max_replans=1),
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        loop=LoopConfig(
+            policy=LoopPolicy(max_iterations=3, allow_replan=True, max_replans=1)
+        ),
+    )
 )
 result = looping.invoke_loop(
     "Report the status of orders A-1001 and A-1002 as a two-row Markdown table."

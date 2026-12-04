@@ -19,13 +19,18 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 
 from agloom import (
     Agent,
+    AgentConfig,
     AgentEvent,
     CancellationError,
+    CheckpointConfig,
     DefaultLoopObserver,
     EventName,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
+    ObservabilityConfig,
     Observer,
+    TopologyConfig,
     create_agent,
 )
 
@@ -75,14 +80,19 @@ class Operator(Observer):
 
 def month_end_agent(saver: SqliteSaver, *observers: Any) -> Agent:
     return create_agent(
-        model=real_model(),
-        tools=[close_next_region],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=5),
-        loop_observer=CloseProgress(),
-        checkpointer=saver,
-        checkpoint_authorizer=lambda thread_id: thread_id.startswith("close-"),
-        observers=[ledger_session, *observers],
+        AgentConfig(
+            model=real_model(),
+            tools=[close_next_region],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                checkpointer=saver,
+                authorizer=lambda thread_id: thread_id.startswith("close-"),
+            ),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=5), observer=CloseProgress()
+            ),
+            observability=ObservabilityConfig(observers=[ledger_session, *observers]),
+        )
     )
 
 

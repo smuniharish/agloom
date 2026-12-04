@@ -4,7 +4,7 @@
     {
       "id": 1,
       "prompt": "support/app.py builds a LangChain agent with create_agent from langchain and three tools: lookup_order, refund, and close_account. Move it to Agloom so simple questions are answered directly, refunds over 100 need human approval, close_account is never allowed, and a refund retried after a crash is not paid twice. Add tests.",
-      "expected_output": "app.py uses agloom.create_agent with a PolicyManager whose RuntimePolicy allows lookup_order, requires approval for refund when amount > 100, allows other refunds, and has no allowing rule for close_account; refund is declared consequential with an idempotency argument; a checkpointer with a checkpoint_authorizer is configured; tests adapted from assets/test_policy_rules.py prove each rule offline.",
+      "expected_output": "app.py uses agloom.create_agent with a PolicyManager whose RuntimePolicy allows lookup_order, requires approval for refund when amount > 100, allows other refunds, and has no allowing rule for close_account; refund is declared consequential with an idempotency argument; a CheckpointConfig with a checkpointer and an authorizer is configured; tests adapted from assets/test_policy_rules.py prove each rule offline.",
       "files": [
         "files/support_agent/app.py"
       ],
@@ -14,19 +14,19 @@
         "A REQUIRE_APPROVAL rule for refund uses ArgumentCondition('amount', ConditionOperator.GT, 100) and comes before the allowing refund rule",
         "close_account has no ALLOW rule (default deny) or an explicit DENY rule",
         "refund is listed in consequential= with an idempotency argument",
-        "A checkpointer and checkpoint_authorizer are configured so approvals can pause and resume",
+        "A CheckpointConfig with a checkpointer and an authorizer is configured so approvals can pause and resume",
         "Tests run offline with a scripted or fake chat model and cover allowed, denied, approval, and replay cases"
       ]
     },
     {
       "id": 2,
-      "prompt": "Our Agloom research agent with loop_policy=LoopPolicy(max_iterations=5) always runs all five iterations even when the first answer is already complete, and every run costs five extra model calls. Why, and how do I make it stop as soon as the report contains a summary, a risk section, and three sources?",
-      "expected_output": "Explains that loops complete only on explicit signals and that, without a custom evaluator, ModelLoopEvaluator judges each iteration with a model call; proposes a deterministic loop evaluator (or a result carrying loop signals) that sets objective_progress or objective_complete when the three required parts are present, passed as loop_evaluator=, with a test.",
+      "prompt": "Our Agloom research agent with loop=LoopConfig(policy=LoopPolicy(max_iterations=5)) always runs all five iterations even when the first answer is already complete, and every run costs five extra model calls. Why, and how do I make it stop as soon as the report contains a summary, a risk section, and three sources?",
+      "expected_output": "Explains that loops complete only on explicit signals and that, without a custom evaluator, ModelLoopEvaluator judges each iteration with a model call; proposes a deterministic loop evaluator (or a result carrying loop signals) that sets objective_progress or objective_complete when the three required parts are present, passed as LoopConfig(evaluator=...), with a test.",
       "files": [],
       "assertions": [
         "Identifies that completion needs objective_complete, validation_passed, or objective_progress 1.0",
         "Notes that the default ModelLoopEvaluator makes one structured model call per iteration",
-        "Proposes a deterministic evaluator passed as loop_evaluator= that checks the summary, risk section, and three sources",
+        "Proposes a deterministic evaluator passed as LoopConfig(evaluator=...) that checks the summary, risk section, and three sources",
         "Does not simply lower max_iterations to 1 as the fix",
         "Includes a test that runs offline"
       ]
@@ -39,20 +39,20 @@
       "assertions": [
         "Uses runtime.register(RegisterServerRequest(...)) instead of register_mcp",
         "Passes refresh=RefreshPolicy(on_register=True) or calls runtime.refresh() after registering",
-        "Mentions that agents with mcp= must use ainvoke or other async methods",
+        "Mentions that agents with CapabilityConfig(mcp=...) must use ainvoke or other async methods",
         "Mentions that policy rules must use the <server_id>__<tool> names"
       ]
     },
     {
       "id": 4,
       "prompt": "We want Langfuse traces for our Agloom agent in production. Adding LangfuseObserver() fails at startup with ConfigurationError. Set it up correctly.",
-      "expected_output": "Installs the agloom[langfuse] extra, configures LangfuseObserver from LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, and LANGFUSE_BASE_URL environment variables, passes it in observers=, and calls agent.flush()/agent.shutdown() at shutdown; no keys are hard-coded.",
+      "expected_output": "Installs the agloom[langfuse] extra, configures LangfuseObserver from LANGFUSE_PUBLIC_KEY, LANGFUSE_SECRET_KEY, and LANGFUSE_BASE_URL environment variables, passes it in ObservabilityConfig(observers=[...]), and calls agent.close() at shutdown; no keys are hard-coded.",
       "files": [],
       "assertions": [
         "Explains that Langfuse support needs pip install \"agloom[langfuse]\"",
         "Credentials come from environment variables or a secret store, never literals in code",
-        "The observer is passed with observers=[...]",
-        "agent.flush() or agent.shutdown() is called on application shutdown"
+        "The observer is passed with ObservabilityConfig(observers=[...])",
+        "agent.close() (or agent.flush()) is called on application shutdown"
       ]
     }
   ]

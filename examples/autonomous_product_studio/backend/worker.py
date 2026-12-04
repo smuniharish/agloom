@@ -45,7 +45,7 @@ async def serve() -> None:
         raise RuntimeError(
             "VALIDATION_EXECUTOR_URL must configure an isolated validator"
         )
-    async with open_services(settings, run_agents=True) as services:
+    async with open_services(settings, run_agents=True, component="worker") as services:
         await run_worker(services)
 
 

@@ -1,8 +1,8 @@
 # Models
 
 Immutable configuration and execution-selection models, plus the extension
-points used by [`create_agent`](agent.md#agloom.create_agent) (`strategy=` and
-`compiler=`).
+points used by [`create_agent`](agent.md#agloom.create_agent) (`TopologyConfig(strategy=...)` and
+`TopologyConfig(compiler=...)`).
 
 ## Configuration
 

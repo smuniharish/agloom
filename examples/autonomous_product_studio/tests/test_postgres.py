@@ -21,6 +21,7 @@ import psycopg
 import pytest
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from procrastinate import PsycopgConnector
 from psycopg_pool import AsyncConnectionPool
 
@@ -28,7 +29,7 @@ from backend.app import create_app
 from backend.auth import Principal, StaticAuthenticator
 from backend.jobs import JobQueue, job_app, recover_stalled_runs
 from backend.models import ProjectCreate, TaskCreate
-from backend.observability import JobQueueCollector
+from backend.observability import start_telemetry
 from backend.safety import RunWorkspace
 from backend.services import StudioServices, open_services
 from backend.settings import APP_ROOT, StudioSettings
@@ -503,23 +504,35 @@ async def test_hard_killed_worker_resumes_from_its_checkpoint(
 
 
 @pytest.mark.anyio
-async def test_queue_metrics_report_job_states(database_url: str) -> None:
+async def test_queue_metrics_report_job_states(
+    database_url: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
     async with AsyncConnectionPool(
         database_url, open=False, check=AsyncConnectionPool.check_connection
     ) as pool:
         with job_app.replace_connector(PsycopgConnector()):
             async with job_app.open_async(pool=pool):
                 await JobQueue(job_app).enqueue_run(uuid4(), TEST_PRINCIPAL)
-    families = {
-        family.name: family for family in JobQueueCollector(database_url).collect()
+    monkeypatch.setenv("AGLOOM_OBSERVABILITY_ENABLED", "true")
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("LANGFUSE_PUBLIC_KEY", raising=False)
+    monkeypatch.delenv("LANGFUSE_SECRET_KEY", raising=False)
+    reader = InMemoryMetricReader()
+    telemetry = start_telemetry(database_url=database_url, metric_readers=[reader])
+    try:
+        data = reader.get_metrics_data()
+    finally:
+        telemetry.shutdown()
+    gauges = {
+        metric.name: [
+            (dict(point.attributes or {}), point.value)
+            for point in metric.data.data_points
+        ]
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
     }
-    jobs = families["agloom_autonomous_product_studio_jobs"]
-    assert [(sample.labels, sample.value) for sample in jobs.samples] == [
-        ({"status": "todo"}, 1.0)
-    ]
-    assert (
-        families["agloom_autonomous_product_studio_oldest_queued_job_seconds"]
-        .samples[0]
-        .value
-        >= 0
-    )
+    assert gauges["autonomous_product_studio.jobs"] == [({"status": "todo"}, 1)]
+    [(attributes, age)] = gauges["autonomous_product_studio.queue.oldest_job_age"]
+    assert attributes == {}
+    assert age >= 0

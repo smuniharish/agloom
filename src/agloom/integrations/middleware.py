@@ -42,7 +42,7 @@ def context_middleware(
     Before a model call whose history reaches `trigger`, older messages are
     summarized with `model`, keeping the latest `keep` messages verbatim;
     contextsage verifies that must-keep facts (IDs, numbers, addresses)
-    survive the summary. Pass the result in `create_agent(middleware=...)`.
+    survive the summary. Pass the result in `AgentConfig(middleware=...)`.
 
     Args:
         model: The chat model that writes summaries.

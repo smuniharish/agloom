@@ -49,21 +49,22 @@ from xstructured import XStructuredError
 
 from agloom import (
     Agent,
+    AgentConfig,
     AgloomError,
     ExecutionLimits,
+    ObservabilityConfig,
     Observer,
     PolicyManager,
+    TopologyConfig,
     behavior_signals,
     create_agent,
 )
-from backend.observability import Telemetry, observability_status, start_telemetry
+from backend.observability import AppTelemetry, observability_status, start_telemetry
 from backend.store import Order, Policy, Store
 
 log = logging.getLogger(__name__)
 SERVICE_ID = "qa-customer-chatbot"
 TENANT_ID = "demo-customer-care"
-METRICS_NAMESPACE = "qa_customer_chatbot"
-METRICS_PORT = 9465
 GUARDRAIL = "stop-repeated-lookup"
 ORDER_ID = re.compile(r"\bORD-\d+\b", re.IGNORECASE)
 ORDER_TOPIC = re.compile(
@@ -273,14 +274,16 @@ def make_drafter(
         BehaviorEngine(policies=[GUARDRAIL_RULE]), on_decision=record_behavior
     )
     agent = create_agent(
-        model=chat_model(),
-        tools=support_tools(store),
-        system_prompt=SYSTEM_PROMPT,
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        middleware=[guardrail],
-        policy=policy,
-        observers=observers,
+        AgentConfig(
+            model=chat_model(),
+            tools=support_tools(store),
+            system_prompt=SYSTEM_PROMPT,
+            middleware=[guardrail],
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            policy=policy,
+            observability=ObservabilityConfig(observers=observers),
+        )
     )
     return StructuredDrafter(agent)
 
@@ -357,7 +360,7 @@ def create_app(
     drafter_factory: DrafterFactory = make_drafter,
 ) -> FastAPI:
     data = store if store is not None else Store()
-    telemetry = Telemetry()
+    telemetry = AppTelemetry()
     policy: PolicyManager | None = None
     feedback_manager: FeedbackManager | None = None
     drafter: Drafter | None = None
@@ -366,8 +369,6 @@ def create_app(
     async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
         nonlocal drafter, feedback_manager, policy, telemetry
         telemetry = start_telemetry(
-            METRICS_NAMESPACE,
-            default_metrics_port=METRICS_PORT,
             metadata={"application_id": SERVICE_ID, "tenant_id": TENANT_ID},
         )
         policy = tool_policy()
@@ -377,12 +378,13 @@ def create_app(
         finally:
             if drafter is not None:
                 drafter.close()
+                telemetry.shutdown_providers()
             else:
                 telemetry.shutdown()
             policy.store.close()
             await feedback_manager.aclose()
             drafter, feedback_manager, policy = None, None, None
-            telemetry = Telemetry()
+            telemetry = AppTelemetry()
 
     app = FastAPI(
         title="QA Customer Chatbot",
@@ -429,7 +431,7 @@ def create_app(
                 "feedback",
                 "conversation_context",
             ],
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.get("/api/governance")
@@ -441,7 +443,7 @@ def create_app(
             "guardrail_policy": GUARDRAIL,
             "feedback_review_required": True,
             "customer_scope_enforced": True,
-            "observability": observability_status(METRICS_PORT),
+            "observability": observability_status(),
         }
 
     @app.post("/api/chat", response_model=ChatResponse)

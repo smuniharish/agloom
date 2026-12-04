@@ -16,10 +16,16 @@ from uuid import UUID
 from agentbarrier.runtime import RuntimePolicy, RuntimeStore
 from agloom import (
     Agent,
+    AgentConfig,
     AgentEvent,
+    CapabilityConfig,
+    CheckpointConfig,
     ExecutionLimits,
+    LoopConfig,
     LoopPolicy,
+    ObservabilityConfig,
     Observer,
+    TopologyConfig,
     create_agent,
 )
 from contextsage import (
@@ -372,42 +378,47 @@ def build_agent(
         return json.dumps(release)
 
     return create_agent(
-        model=model,
-        tools=[
-            inspect_workspace,
-            read_workspace_file,
-            write_workspace_file,
-            run_allowlisted_check,
-            read_validation_feedback,
-            validate_preview,
-            publish_release,
-        ],
-        system_prompt=SYSTEM_PROMPT.format(preview_url=preview_url),
-        pattern="react",
-        limits=ExecutionLimits(max_depth=0),
-        mcp=mcp,
-        middleware=[
-            ModelCallLimitMiddleware(run_limit=MODEL_CALLS_PER_ITERATION),
-            summarizer(model),
-            ReleaseGate(validator, scope),
-        ],
-        policy=policy_manager(
-            policy=policy,
-            store=policy_store,
-            principal=scope.principal,
-            run_id=run_id,
-            workspace=workspace,
-        ),
-        checkpointer=checkpointer,
-        checkpoint_authorizer=TenantRunAuthorizer(store, run_id),
-        loop_policy=LOOP_POLICY,
-        loop_observer=ValidationLoopObserver(
-            validator,
-            store,
-            run_id,
-            scope.project.acceptance_criteria,
-            workspace,
-            on_iteration=on_iteration,
-        ),
-        observers=observers,
+        AgentConfig(
+            model=model,
+            tools=[
+                inspect_workspace,
+                read_workspace_file,
+                write_workspace_file,
+                run_allowlisted_check,
+                read_validation_feedback,
+                validate_preview,
+                publish_release,
+            ],
+            system_prompt=SYSTEM_PROMPT.format(preview_url=preview_url),
+            middleware=[
+                ModelCallLimitMiddleware(run_limit=MODEL_CALLS_PER_ITERATION),
+                summarizer(model),
+                ReleaseGate(validator, scope),
+            ],
+            topology=TopologyConfig(pattern="react"),
+            limits=ExecutionLimits(max_depth=0),
+            capabilities=CapabilityConfig(mcp=mcp),
+            policy=policy_manager(
+                policy=policy,
+                store=policy_store,
+                principal=scope.principal,
+                run_id=run_id,
+                workspace=workspace,
+            ),
+            checkpoint=CheckpointConfig(
+                checkpointer=checkpointer, authorizer=TenantRunAuthorizer(store, run_id)
+            ),
+            loop=LoopConfig(
+                policy=LOOP_POLICY,
+                observer=ValidationLoopObserver(
+                    validator,
+                    store,
+                    run_id,
+                    scope.project.acceptance_criteria,
+                    workspace,
+                    on_iteration=on_iteration,
+                ),
+            ),
+            observability=ObservabilityConfig(observers=observers),
+        )
     )

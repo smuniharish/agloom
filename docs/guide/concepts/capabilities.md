@@ -14,9 +14,9 @@ so task analysis, the model, and policies all see the same, focused inventory.
 |---|---|---|---|---|
 | LangChain tools and annotated functions | `tools=[...]` | `tool` | `langchain` | Yes |
 | Tools contributed by middleware | `middleware=[...]` | `tool` | `middleware` | Yes |
-| Application services | `capabilities={"name": service}` | `application` | `application` | No; call it from code |
-| MCP tools | `mcp=runtime` | `mcp` | `mcp-capability-router` | Yes |
-| MCP resources and prompts | `mcp=runtime` | `mcp` | `mcp-capability-router` | No; read or render from code |
+| Application services | `CapabilityConfig(objects={"name": service})` | `application` | `application` | No; call it from code |
+| MCP tools | `CapabilityConfig(mcp=runtime)` | `mcp` | `mcp-capability-router` | Yes |
+| MCP resources and prompts | `CapabilityConfig(mcp=runtime)` | `mcp` | `mcp-capability-router` | No; read or render from code |
 
 Each entry is a [`CapabilityDescriptor`](../../api/capabilities.md#agloom.CapabilityDescriptor) with a
 unique name, a description used for routing and analysis, its kind and
@@ -37,15 +37,25 @@ policy still applies. An application capability is any object with a
 `description` and an `invoke` method (or a plain callable):
 
 ```python
+from agloom import AgentConfig, CapabilityConfig, create_agent
+
+
 class PolicyStore:
     description = "Support policies for returns, refunds, and damaged goods."
 
     def invoke(self, request: dict) -> dict:
-        return {"topic": request["topic"], "policy": "Damaged goods are refunded in full."}
+        return {
+            "topic": request["topic"],
+            "policy": "Damaged goods are refunded in full.",
+        }
 
 
 agent = create_agent(
-    model=model, tools=[order_status], capabilities={"policy_store": PolicyStore()}
+    AgentConfig(
+        model=model,
+        tools=[order_status],
+        capabilities=CapabilityConfig(objects={"policy_store": PolicyStore()}),
+    )
 )
 print(agent.route_capabilities("Find the refund policy for damaged goods.").names)
 print(agent.execute_capability("policy_store", {"topic": "damaged goods"}))
@@ -70,7 +80,13 @@ Each request is routed before analysis and execution by a
    (default 20) are selected.
 
 ```python
-from agloom import CapabilityFilter, DefaultCapabilityRouter, create_agent
+from agloom import (
+    AgentConfig,
+    CapabilityConfig,
+    CapabilityFilter,
+    DefaultCapabilityRouter,
+    create_agent,
+)
 
 
 class TenantCapabilities(CapabilityFilter):
@@ -86,7 +102,9 @@ router = DefaultCapabilityRouter(
     embeddings=embeddings,  # any LangChain Embeddings
     max_results=8,
 )
-agent = create_agent(model=model, tools=tools, capability_router=router)
+agent = create_agent(
+    AgentConfig(model=model, tools=tools, capabilities=CapabilityConfig(router=router))
+)
 ```
 
 The model sees only the routed tools, and routing is enforced at execution
@@ -132,7 +150,7 @@ import asyncio
 from fastmcp import FastMCP
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
-from agloom import create_agent
+from agloom import AgentConfig, CapabilityConfig, create_agent
 
 inventory = FastMCP("inventory")
 
@@ -152,7 +170,9 @@ async def main() -> None:
                 refresh=RefreshPolicy(on_register=True),
             )
         )
-        agent = create_agent(model=model, mcp=runtime)
+        agent = create_agent(
+            AgentConfig(model=model, capabilities=CapabilityConfig(mcp=runtime))
+        )
         answer = await agent.ainvoke("How many units of SKU-1 are in stock?")
         print(answer.content)
 
@@ -202,7 +222,7 @@ asyncio.run(main())
   `inventory__stock_level`), with unsupported characters replaced by `_` and
   names longer than 64 characters shortened with a stable digest. Use these
   names in policies. Resources and prompts are named `mcp:<capability_id>`.
-- **Async only.** Agents with `mcp=` use `ainvoke`, `ainvoke_loop`,
+- **Async only.** Agents with `CapabilityConfig(mcp=...)` use `ainvoke`, `ainvoke_loop`,
   `astream`, `aresume`, `aroute_capabilities`, and `aexecute_capability`.
 
 ??? example "examples/13_mcp.py"

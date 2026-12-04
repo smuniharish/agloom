@@ -15,6 +15,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 from langchain_core.messages import BaseMessage
 from langchain_openai import ChatOpenAI
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 if isinstance(sys.stdout, io.TextIOWrapper):
@@ -62,3 +63,18 @@ def verified_text(answer: object, *facts: str | tuple[str, ...]) -> str:
     if missing:
         raise AssertionError(f"the answer does not state {missing}:\n{text}")
     return text
+
+
+def metric_points(reader: InMemoryMetricReader, name: str) -> list[dict[str, object]]:
+    """Return the attributes of every data point of an OpenTelemetry metric."""
+    data = reader.get_metrics_data()
+    if data is None:
+        return []
+    return [
+        dict(point.attributes or {})
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == name
+        for point in metric.data.data_points
+    ]

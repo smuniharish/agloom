@@ -57,17 +57,26 @@ class ExecutionLimits(BaseModel):
         max_handoffs: Maximum delegations in one Supervisor or Swarm run.
         max_execution_time: Wall-clock limit in seconds for recursive work,
             measured from the start of the first child execution.
+        worker_timeout: Wall-clock limit in seconds for one Supervisor, Swarm,
+            or Blackboard worker execution, or `None` for no limit. Async
+            workers are cancelled at the deadline; sync workers stop at their
+            next cooperative check (model or tool boundary).
         allowed_nested_topologies: Topologies that recursive children may select.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     max_depth: int = Field(default=0, ge=0, le=8)
     max_children: int = Field(default=16, ge=1, le=256)
     max_workers: int = Field(default=4, ge=1, le=32)
     max_plan_steps: int = Field(default=8, ge=1, le=64)
     max_handoffs: int = Field(default=8, ge=1, le=64)
-    max_execution_time: float = Field(default=120.0, gt=0, le=3_600)
+    max_execution_time: float = Field(
+        default=120.0, gt=0, le=3_600, allow_inf_nan=False
+    )
+    worker_timeout: float | None = Field(
+        default=None, gt=0, le=3_600, allow_inf_nan=False
+    )
     allowed_nested_topologies: tuple[TopologyName, ...] = TOPOLOGY_NAMES
 
     @field_validator("allowed_nested_topologies")
@@ -96,7 +105,7 @@ class WorkerSpec(BaseModel):
         instructions: Additional instructions for the worker.
     """
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, extra="forbid")
 
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=500)
@@ -124,11 +133,13 @@ class PipelineStage(BaseModel):
         transform: Optional function applied to the stage's text output.
     """
 
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
 
     name: str = Field(min_length=1, max_length=80)
     instruction: str = Field(min_length=1, max_length=4_000)
-    transform: Callable[[str], str] | None = None
+    transform: Callable[[str], str] | None = Field(
+        default=None, exclude=True, repr=False
+    )
 
     @field_validator("name", "instruction")
     @classmethod

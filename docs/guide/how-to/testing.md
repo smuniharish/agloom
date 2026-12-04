@@ -66,7 +66,15 @@ from agentbarrier.runtime import (
 )
 from langchain_core.tools import tool
 
-from agloom import EventName, PolicyManager, PolicyViolationError, create_agent
+from agloom import (
+    AgentConfig,
+    EventName,
+    ObservabilityConfig,
+    PolicyManager,
+    PolicyViolationError,
+    TopologyConfig,
+    create_agent,
+)
 
 refunds: list[str] = []
 
@@ -86,7 +94,11 @@ def test_tool_runs_exactly_once():
             AIMessage(content="Refunded order A-1."),
         ]
     )
-    agent = create_agent(model=model, tools=[refund_order], pattern="react")
+    agent = create_agent(
+        AgentConfig(
+            model=model, tools=[refund_order], topology=TopologyConfig(pattern="react")
+        )
+    )
 
     assert agent.invoke("Refund 20 for order A-1.").content == "Refunded order A-1."
     assert refunds == ["A-1"]
@@ -100,10 +112,18 @@ def test_simple_requests_run_direct():
             AIMessage(content="Hello!"),
         ]
     )
-    agent = create_agent(model=model, tools=[refund_order], observers=[events.append])
+    agent = create_agent(
+        AgentConfig(
+            model=model,
+            tools=[refund_order],
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
+    )
 
     assert agent.invoke("Hi").content == "Hello!"
-    selected = next(event for event in events if event.name == EventName.TOPOLOGY_SELECTED)
+    selected = next(
+        event for event in events if event.name == EventName.TOPOLOGY_SELECTED
+    )
     assert selected.payload["mode"] == "direct"
 
 
@@ -117,7 +137,9 @@ def test_policy_blocks_large_refunds(tmp_path):
                     "deny large refunds",
                     PolicyEffect.DENY,
                     tool="refund_order",
-                    conditions=(ArgumentCondition("amount", ConditionOperator.GT, 1000),),
+                    conditions=(
+                        ArgumentCondition("amount", ConditionOperator.GT, 1000),
+                    ),
                 ),
                 PolicyRule("allow refunds", PolicyEffect.ALLOW, tool="refund_order"),
             ),
@@ -125,7 +147,14 @@ def test_policy_blocks_large_refunds(tmp_path):
         store=SQLiteRuntimeStore(str(tmp_path / "agentbarrier.db")),
     )
     model = ScriptedModel(responses=[call("refund_order", order_id="A-1", amount=5000)])
-    agent = create_agent(model=model, tools=[refund_order], pattern="react", policy=policy)
+    agent = create_agent(
+        AgentConfig(
+            model=model,
+            tools=[refund_order],
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+        )
+    )
 
     with pytest.raises(PolicyViolationError):
         agent.invoke("Refund 5000 for order A-1.")
@@ -136,7 +165,7 @@ Useful assertions:
 
 - **Tool calls**: record calls inside your tools, or inspect the messages of
   `agent.invoke({"messages": [...]})`.
-- **Decisions**: collect events with `observers=[events.append]` and assert on
+- **Decisions**: collect events with `ObservabilityConfig(observers=[events.append])` and assert on
   `TopologySelected`, `ToolCallDenied`, or `LoopIterationCompleted` payloads.
 - **Prompts**: `model.prompts` shows exactly what the model received, for
   example that loop feedback arrives as data in the user turn.
@@ -190,7 +219,7 @@ example a `dev` and a `ci` profile selected by an environment variable.
 
 ## Integration tests
 
-- Use `InMemorySaver` with a permissive `checkpoint_authorizer` to test pauses
+- Use `InMemorySaver` with a permissive `CheckpointConfig(authorizer=...)` to test pauses
   and resumes, and an agentbarrier `SQLiteRuntimeStore` in a temporary
   directory to test approvals: `store.decide(...)`, then `agent.resume(config)`.
 - Set `LANGGRAPH_STRICT_MSGPACK=true` so that checkpoint serialization issues

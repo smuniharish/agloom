@@ -44,8 +44,11 @@ from agloom import (
     APPROVAL_INTERRUPT,
     RECONCILIATION_INTERRUPT,
     Agent,
+    AgentConfig,
+    CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 
@@ -158,18 +161,22 @@ def main() -> None:
         )
     store = PostgresRuntimeStore(url, schema=SCHEMA, create_schema=True, migrate=True)
     agent = create_agent(
-        model=real_model(),
-        tools=[send_wire],
-        pattern="react",
-        policy=PolicyManager(
-            policy=TREASURY_POLICY,
-            store=store,
-            consequential={"send_wire": "transfer_id"},
-            namespace="treasury",
-            organization_id="acme",
-        ),
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=lambda thread_id: thread_id.startswith("treasury-"),
+        AgentConfig(
+            model=real_model(),
+            tools=[send_wire],
+            topology=TopologyConfig(pattern="react"),
+            policy=PolicyManager(
+                policy=TREASURY_POLICY,
+                store=store,
+                consequential={"send_wire": "transfer_id"},
+                namespace="treasury",
+                organization_id="acme",
+            ),
+            checkpoint=CheckpointConfig(
+                checkpointer=InMemorySaver(),
+                authorizer=lambda thread_id: thread_id.startswith("treasury-"),
+            ),
+        )
     )
 
     approve_a_large_wire(agent, store, url)

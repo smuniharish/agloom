@@ -14,6 +14,7 @@ AgloomError
 ├── PolicyViolationError
 ├── HarnessError
 │   ├── ExecutionError
+│   │   └── WorkerTimeoutError
 │   └── CancellationError
 ├── RecursionLimitError
 ├── TopologyError
@@ -32,11 +33,12 @@ AgloomError
 
 | Error | Raised when | Typical response |
 |---|---|---|
-| [`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError) | `create_agent` arguments or an invocation input are invalid, for example a checkpointer without `checkpoint_authorizer`, a governed tool whose arguments the policy cannot judge, an unauthorized thread, or system messages in the input | Fix the configuration or reject the request |
+| [`ConfigurationError`](../../api/errors.md#agloom.ConfigurationError) | `create_agent` or an invocation input is invalid, for example duplicate tool names, a governed tool whose arguments the policy cannot judge, an unauthorized thread, or system messages in the input | Fix the configuration or reject the request |
 | [`PolicyConfigurationError`](../../api/errors.md#agloom.PolicyConfigurationError) | A policy decision cannot be enforced, for example an approval rule for a tool that is not declared consequential, or an idempotency key that a direct `execute` call or a key selector cannot provide | Fix the policy or the `consequential=` mapping |
 | [`ExecutionPaused`](../../api/errors.md#agloom.ExecutionPaused) | `invoke` stopped at an interrupt: an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(config)` |
 | [`PolicyViolationError`](../../api/errors.md#agloom.PolicyViolationError) | The policy denied a tool call (`.tool_name`, `.rule`) | Report the denial; do not retry blindly |
 | [`ExecutionError`](../../api/errors.md#agloom.ExecutionError) | An execution failed, for example because a model or tool raised or a Planner plan was still invalid after its correction round; an original non-Agloom exception is chained as `__cause__` | Inspect the cause; retry transient failures |
+| [`WorkerTimeoutError`](../../api/errors.md#agloom.WorkerTimeoutError) | A Supervisor, Swarm, or Blackboard worker exceeded `ExecutionLimits.worker_timeout`; an `ExecutionError` | Raise the timeout or narrow the worker's task |
 | [`CancellationError`](../../api/errors.md#agloom.CancellationError) | `agent.stop()` cancelled the run | Treat as an intentional stop |
 | [`RecursionLimitError`](../../api/errors.md#agloom.RecursionLimitError) | A recursion depth, child, or time limit was exhausted | Raise the limit or simplify the task |
 | [`TopologySelectionError`](../../api/errors.md#agloom.TopologySelectionError) | Task analysis was invalid, or the selected topology cannot run (for example, no workers) | Configure workers or stages, or pin a topology |

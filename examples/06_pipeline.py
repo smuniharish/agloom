@@ -11,7 +11,7 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import PipelineStage, create_agent
+from agloom import AgentConfig, PipelineStage, TopologyConfig, create_agent
 
 
 def as_report(text: str) -> str:
@@ -21,23 +21,27 @@ def as_report(text: str) -> str:
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="pipeline",
-        stages=[
-            PipelineStage(
-                name="extract",
-                instruction="List the quantities stated in the request.",
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(
+                pattern="pipeline",
+                stages=[
+                    PipelineStage(
+                        name="extract",
+                        instruction="List the quantities stated in the request.",
+                    ),
+                    PipelineStage(
+                        name="compute",
+                        instruction="Compute the total and show the arithmetic.",
+                    ),
+                    PipelineStage(
+                        name="summarize",
+                        instruction="State the final total in one plain sentence.",
+                        transform=as_report,
+                    ),
+                ],
             ),
-            PipelineStage(
-                name="compute",
-                instruction="Compute the total and show the arithmetic.",
-            ),
-            PipelineStage(
-                name="summarize",
-                instruction="State the final total in one plain sentence.",
-                transform=as_report,
-            ),
-        ],
+        )
     )
 
     answer = agent.invoke(

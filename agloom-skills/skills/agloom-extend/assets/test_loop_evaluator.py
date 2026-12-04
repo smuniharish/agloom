@@ -6,7 +6,14 @@ import pytest
 from loop_evaluator_template import RequiredFactsEvaluator
 from scripted_model import ScriptedChatModel
 
-from agloom import LoopPolicy, LoopTerminationReason, create_agent
+from agloom import (
+    AgentConfig,
+    LoopConfig,
+    LoopPolicy,
+    LoopTerminationReason,
+    TopologyConfig,
+    create_agent,
+)
 
 PARTIAL = "Order A-1001 shipped yesterday."
 COMPLETE = "Order A-1001 shipped yesterday; A-1002 arrives on 8 October."
@@ -14,10 +21,14 @@ COMPLETE = "Order A-1001 shipped yesterday; A-1002 arrives on 8 October."
 
 def agent_for(model: ScriptedChatModel, iterations: int = 3):
     return create_agent(
-        model=model,
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=iterations),
-        loop_evaluator=RequiredFactsEvaluator("A-1001", "A-1002", "8 October"),
+        AgentConfig(
+            model=model,
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=iterations),
+                evaluator=RequiredFactsEvaluator("A-1001", "A-1002", "8 October"),
+            ),
+        )
     )
 
 

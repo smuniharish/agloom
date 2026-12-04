@@ -36,9 +36,12 @@ class EventName(StrEnum):
     LOOP_COMPLETED = "LoopCompleted"
     LOOP_TERMINATED = "LoopTerminated"
     WORKER_STARTED = "WorkerStarted"
+    WORKER_PAUSED = "WorkerPaused"
+    WORKER_RESUMED = "WorkerResumed"
     WORKER_COMPLETED = "WorkerCompleted"
     WORKER_FAILED = "WorkerFailed"
     WORKER_CANCELLED = "WorkerCancelled"
+    WORKER_TIMED_OUT = "WorkerTimedOut"
 
 
 @dataclass(frozen=True, slots=True)

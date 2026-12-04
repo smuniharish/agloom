@@ -26,13 +26,17 @@ from refresh_engine import (
 )
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     DefaultLoopObserver,
     EventName,
     LoopAction,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
+    ObservabilityConfig,
+    TopologyConfig,
     TopologyName,
     create_agent,
 )
@@ -100,13 +104,17 @@ async def main() -> None:
         POLICIES["returns"] = "Returns are accepted within 45 days of delivery."
 
         agent = create_agent(
-            model=real_model(),
-            tools=[search_policies],
-            pattern="react",
-            refresh=engine,
-            loop_policy=LoopPolicy(max_iterations=3, allow_refresh=True),
-            loop_observer=FreshnessProbe(),
-            observers=[events.append],
+            AgentConfig(
+                model=real_model(),
+                tools=[search_policies],
+                topology=TopologyConfig(pattern="react"),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=3, allow_refresh=True),
+                    observer=FreshnessProbe(),
+                ),
+                refresh=engine,
+                observability=ObservabilityConfig(observers=[events.append]),
+            )
         )
         result = await agent.ainvoke_loop(
             "Look up the returns policy: how many days do customers have to "

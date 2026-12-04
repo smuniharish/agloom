@@ -24,7 +24,7 @@ procrastinate worker(s) ──────────────────�
        ├─ PolicyManager ───────── agentbarrier: publish_release needs approval
        └─ ValidationLoopObserver  objective evidence after every iteration
 
-Ollama/all-minilm ── embeddings     EXPLABS_* ── ChatOpenAI     Prometheus + Langfuse ── observers
+Ollama/all-minilm ── embeddings     EXPLABS_* ── ChatOpenAI     OTLP + Langfuse ── observers
 ```
 
 - **API** (`backend/app.py`): authenticates every request, creates projects
@@ -261,19 +261,31 @@ reload.
 ## Observability
 
 `backend/observability.py` turns on Agloom's observers when
-`AGLOOM_OBSERVABILITY_ENABLED=true`: structured logging, Prometheus metrics
-with the `agloom_autonomous_product_studio_` prefix on
-`AGLOOM_METRICS_PORT` (9469), and Langfuse tracing (installed through the
-`agloom[langfuse]` extra) when both Langfuse keys are
-set (`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`; the server is
-`LANGFUSE_BASE_URL`). Besides execution, policy
-(`policy_actions_total{tool,outcome}`), and loop metrics, the API and worker
-export the queue state: `agloom_autonomous_product_studio_jobs{status}` and
-`agloom_autonomous_product_studio_oldest_queued_job_seconds`.
+`AGLOOM_OBSERVABILITY_ENABLED=true`: structured logging, OpenTelemetry spans
+and metrics through `agloom.Telemetry`, and Langfuse tracing (installed through
+the `agloom[langfuse]` extra) when both Langfuse keys are set
+(`LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`; the server is
+`LANGFUSE_BASE_URL`). Spans and metrics are exported over OTLP gRPC to
+`OTEL_EXPORTER_OTLP_ENDPOINT` (set `OTEL_EXPORTER_OTLP_INSECURE=true` for a
+plaintext Collector); without an endpoint nothing is exported. The service name
+is `autonomous-product-studio` (override with `OTEL_SERVICE_NAME`), and
+`service.instance.id` is `<hostname>/api` or `<hostname>/worker`, so API and
+worker series stay distinct under one Prometheus `job`.
+
+Besides Agloom's execution (`agloom.executions`, `agloom.execution.duration`),
+policy (`agloom.policy.actions{agloom.policy.outcome}`), and loop
+(`agloom.loop.iterations`, `agloom.loop.decisions`, `agloom.loop.terminations`)
+instruments, the API and worker report the queue state as observable gauges:
+`autonomous_product_studio.jobs{status}` and
+`autonomous_product_studio.queue.oldest_job_age` (seconds). Through the
+Collector's Prometheus exporter they appear as `agloom_executions_total`,
+`agloom_policy_actions_total`, `autonomous_product_studio_jobs`, and
+`autonomous_product_studio_queue_oldest_job_age_seconds`.
 
 In Compose, the API and worker join the shared observability stack's external
 `agloom-observability_default` network as `autonomous-product-studio-api` and
-`autonomous-product-studio-worker`, where its Prometheus scrapes port 9469.
+`autonomous-product-studio-worker` and send OTLP to
+`http://otel-collector:4317`.
 
 ## Database schema and migrations
 

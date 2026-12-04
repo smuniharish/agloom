@@ -1,9 +1,10 @@
 """OpenTelemetry traces and metrics for normalized Agloom runtime events.
 
-The observer uses the OpenTelemetry API only. Install the optional
-``opentelemetry`` extra for an SDK and exporters; otherwise the API's no-op
-providers keep this observer inert. Providers are always owned by the host
-application: this module never installs, replaces, flushes, or shuts them down.
+OpenTelemetry is Agloom's only instrumentation layer: Prometheus, Grafana,
+Langfuse, and OTLP backends receive Agloom telemetry through OpenTelemetry
+exporters or a Collector. The observer uses the OpenTelemetry API only and never
+installs, replaces, flushes, or shuts down a provider; `Telemetry` builds
+application-owned SDK providers when the host has none.
 """
 
 from __future__ import annotations
@@ -17,6 +18,7 @@ from opentelemetry import metrics, trace
 from opentelemetry.metrics import Meter, MeterProvider
 from opentelemetry.trace import Span, Status, StatusCode, Tracer, TracerProvider
 
+from agloom.loop.models import LoopAction, LoopTerminationReason, ProgressStatus
 from agloom.observability.base import Observer
 from agloom.observability.events import AgentEvent, EventName
 
@@ -41,10 +43,19 @@ _WORKER_OUTCOMES: dict[str, str] = {
     EventName.WORKER_COMPLETED: "completed",
     EventName.WORKER_FAILED: "failed",
     EventName.WORKER_CANCELLED: "cancelled",
+    EventName.WORKER_TIMED_OUT: "timed_out",
 }
+_LOOP_FINISHED = frozenset({EventName.LOOP_COMPLETED, EventName.LOOP_TERMINATED})
+_PROGRESS = frozenset(ProgressStatus)
+_ACTIONS = frozenset(LoopAction)
+_TERMINATIONS = frozenset(LoopTerminationReason)
 _MAX_ATTRIBUTE_LENGTH = 256
 _MAX_TRACKED_RUNS = 10_000
+# Agent runs and workers take seconds to minutes; the SDK default buckets
+# (0 to 10 000) are sized for milliseconds.
+_DURATION_BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800)
 _PENDING = "pending"
+_UNKNOWN = "unknown"
 
 
 @dataclass(slots=True)
@@ -75,7 +86,10 @@ class OpenTelemetryObserver(Observer):
       ``agloom.execution.duration`` histogram in seconds
     - ``agloom.executions.active``
     - ``agloom.policy.actions{agloom.policy.outcome}``
-    - ``agloom.loop.iterations{agloom.topology}``
+    - ``agloom.loop.iterations{agloom.loop.progress,agloom.topology}``,
+      ``agloom.loop.decisions{agloom.loop.action}``, and
+      ``agloom.loop.terminations{agloom.loop.termination_reason}``; values
+      outside the Loop Engineering enums are recorded as ``unknown``
     - ``agloom.workers{agloom.worker.status,agloom.topology}`` and the
       ``agloom.worker.duration`` histogram in seconds; worker names are
       excluded because analysis can generate them
@@ -126,7 +140,10 @@ class OpenTelemetryObserver(Observer):
             description="Finished executions.",
         )
         self._duration = meter.create_histogram(
-            "agloom.execution.duration", unit="s", description="Execution duration."
+            "agloom.execution.duration",
+            unit="s",
+            description="Execution duration.",
+            explicit_bucket_boundaries_advisory=_DURATION_BUCKETS,
         )
         self._active = meter.create_up_down_counter(
             "agloom.executions.active",
@@ -143,13 +160,26 @@ class OpenTelemetryObserver(Observer):
             unit="{iteration}",
             description="Completed Loop Engineering iterations.",
         )
+        self._loop_decisions = meter.create_counter(
+            "agloom.loop.decisions",
+            unit="{decision}",
+            description="Loop Engineering decisions.",
+        )
+        self._loop_terminations = meter.create_counter(
+            "agloom.loop.terminations",
+            unit="{loop}",
+            description="Finished Loop Engineering loops.",
+        )
         self._workers = meter.create_counter(
             "agloom.workers",
             unit="{worker}",
             description="Finished worker executions.",
         )
         self._worker_duration = meter.create_histogram(
-            "agloom.worker.duration", unit="s", description="Worker execution duration."
+            "agloom.worker.duration",
+            unit="s",
+            description="Worker execution duration.",
+            explicit_bucket_boundaries_advisory=_DURATION_BUCKETS,
         )
         self._runs: OrderedDict[str, _Run] = OrderedDict()
         self._lock = threading.Lock()
@@ -163,7 +193,15 @@ class OpenTelemetryObserver(Observer):
         if (outcome := _POLICY_OUTCOMES.get(event.name)) is not None:
             self._policy_actions.add(1, {"agloom.policy.outcome": outcome})
         if event.name == EventName.LOOP_ITERATION_COMPLETED:
-            self._loop_iterations.add(1, {"agloom.topology": topology})
+            progress = _allowed(event.payload.get("progress_status"), _PROGRESS)
+            self._loop_iterations.add(
+                1, {"agloom.loop.progress": progress, "agloom.topology": topology}
+            )
+            action = _allowed(event.payload.get("action"), _ACTIONS)
+            self._loop_decisions.add(1, {"agloom.loop.action": action})
+        if event.name in _LOOP_FINISHED:
+            reason = _allowed(event.payload.get("termination_reason"), _TERMINATIONS)
+            self._loop_terminations.add(1, {"agloom.loop.termination_reason": reason})
         if (status := _WORKER_OUTCOMES.get(event.name)) is not None:
             labels = {"agloom.worker.status": status, "agloom.topology": topology}
             self._workers.add(1, labels)
@@ -270,3 +308,7 @@ def _nanoseconds(event: AgentEvent) -> int:
 
 def _bounded(value: str) -> str:
     return value[:_MAX_ATTRIBUTE_LENGTH]
+
+
+def _allowed(value: object, allowed: frozenset[str]) -> str:
+    return value if isinstance(value, str) and value in allowed else _UNKNOWN

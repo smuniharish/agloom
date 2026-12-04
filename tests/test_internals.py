@@ -14,11 +14,13 @@ from langchain_core.messages import AIMessage, HumanMessage
 from langchain_core.tools import tool
 
 from agloom import (
+    AgentConfig,
     CancellationError,
     ConfigurationError,
     ExecutionLimits,
     LoopBudgetExceededError,
     RecursionLimitError,
+    TopologyConfig,
     create_agent,
 )
 from agloom._runtime import (
@@ -196,7 +198,9 @@ async def test_withheld_tools_are_rejected_asynchronously(
             return call.last.text
         return tool_call("write_todos", {"todos": []})
 
-    agent = create_agent(model=model(respond), middleware=[TodoListMiddleware()])
+    agent = create_agent(
+        AgentConfig(model=model(respond), middleware=[TodoListMiddleware()])
+    )
     answer = await agent.ainvoke("Hi")
     assert "not available" in answer.text
 
@@ -214,7 +218,9 @@ def test_human_feedback_shapes() -> None:
 def test_loop_graphs_require_an_agent_run(
     model: Callable[..., ScriptedChatModel],
 ) -> None:
-    agent = create_agent(model=model(None, "x"), pattern="pipeline")
+    agent = create_agent(
+        AgentConfig(model=model(None, "x"), topology=TopologyConfig(pattern="pipeline"))
+    )
     with pytest.raises(ConfigurationError, match="through an Agloom agent"):
         agent._runner.graph.invoke(
             {"task": "t", "messages": [HumanMessage(content="t")]}

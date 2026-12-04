@@ -51,7 +51,7 @@ from .models import (
     Source,
     Synthesis,
 )
-from .observability import QUALITY, RUNS, Telemetry
+from .observability import AppTelemetry
 from .policy import (
     NAMESPACE,
     PUBLISH_TOOL,
@@ -161,7 +161,7 @@ class RunServices:
     checkpointer: BaseCheckpointSaver[Any]
     barrier: RuntimeStore
     policy: RuntimePolicy
-    telemetry: Telemetry
+    telemetry: AppTelemetry
     model_factory: Callable[[], BaseChatModel]
     mcp: MCPRuntime | None = None
     refresh_source: WorkspaceRefreshSource | None = None
@@ -459,8 +459,8 @@ class EvidenceRunner:
         await store.await_approval(run_id, synthesis, accuracy, approval)
         await recorder.flush()
         view = await store.get_run(run_id)
-        RUNS.labels("awaiting_approval").inc()
-        QUALITY.set(accuracy.quality)
+        self.services.telemetry.metrics.runs.add(1, {"status": "awaiting_approval"})
+        self.services.telemetry.metrics.quality.set(accuracy.quality)
         recorder.publish(
             "awaiting_approval",
             {
@@ -494,7 +494,7 @@ class EvidenceRunner:
         )
         view = await store.get_run(run_id)
         status = view.status if view else "unvalidated"
-        RUNS.labels(status).inc()
+        self.services.telemetry.metrics.runs.add(1, {"status": status})
         recorder.publish(
             "completed",
             {
@@ -522,7 +522,7 @@ class EvidenceRunner:
             error=None if termination is None else message,
         )
         view = await store.get_run(run_id)
-        RUNS.labels("rejected").inc()
+        self.services.telemetry.metrics.runs.add(1, {"status": "rejected"})
         recorder.publish(
             "completed",
             {"message": message, "run": view.model_dump(mode="json") if view else None},
@@ -541,7 +541,7 @@ class EvidenceRunner:
         store = self.services.store
         await store.fail_run(run_id, detail, termination=termination)
         view = await store.get_run(run_id)
-        RUNS.labels("failed").inc()
+        self.services.telemetry.metrics.runs.add(1, {"status": "failed"})
         recorder.publish(
             "failed",
             {"message": detail, "run": view.model_dump(mode="json") if view else None},
@@ -557,7 +557,7 @@ class EvidenceRunner:
         if final:
             await store.fail_run(run_id, detail)
             view = await store.get_run(run_id)
-            RUNS.labels("failed").inc()
+            self.services.telemetry.metrics.runs.add(1, {"status": "failed"})
             await store.append_event(
                 run_id,
                 "failed",
@@ -575,7 +575,7 @@ class EvidenceRunner:
         store = self.services.store
         await store.cancel_run(run_id, "cancelled by the user")
         view = await store.get_run(run_id)
-        RUNS.labels("cancelled").inc()
+        self.services.telemetry.metrics.runs.add(1, {"status": "cancelled"})
         await store.append_event(
             run_id,
             "cancelled",

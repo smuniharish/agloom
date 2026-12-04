@@ -13,7 +13,7 @@
     "inner-outer-loop": "8d055bc2a439a6c8c579b26212d59bdbf05cf9815dd289d30d01ec2fb8b9686c",
     "loop-state-machine": "ee19ee519e8d1c8a9cbb95b888f4713f8d73ee34d7efb556b408f9f267df3729",
     "middleware-pipeline": "29d7500833a74116fd596c001bf7bab49b76cf6c0f04a93ce51654b5a3bec07c",
-    "observability-flow": "387a878a6a30822e7a970e527f0575da39285731ddeff3c18ad3f793f3526a4f",
+    "observability-flow": "01cfc72ada9ae4c1938d2f626a70761ee4cf961eff458bd4f490d2f5db2a1896",
     "policy-enforcement": "cc340c35118d4731d7a145b9b697423de64f1bc87710c93a9936772556592aaa",
     "recursion-bounds": "a006bdfa7fb2713cc27f508119a5cfdcbf0a9f7a06332e27774b04acd374fc72",
     "request-lifecycle": "5cb371a51b8b1ad4460036a422cd9e24adf610889f56ca5e4e98914e60322a96",

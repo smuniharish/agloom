@@ -3,21 +3,24 @@
 from __future__ import annotations
 
 import sys
-import urllib.request
 from collections.abc import Callable
 from typing import Any
 
 import pytest
-from prometheus_client import CollectorRegistry
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from agloom import (
+    AgentConfig,
     AgentEvent,
     ConfigurationError,
     EventName,
     LangfuseObserver,
     LoggingObserver,
+    ObservabilityConfig,
     Observer,
-    PrometheusObserver,
+    Telemetry,
+    TelemetryConfig,
+    TopologyConfig,
     create_agent,
 )
 from agloom.observability.base import CompositeObserver, compose_observers
@@ -87,100 +90,32 @@ def test_logging_observer_levels() -> None:
     LoggingObserver().on_event(event(EventName.AGENT_CREATED))
 
 
-class TestPrometheus:
-    def observer(self) -> tuple[PrometheusObserver, CollectorRegistry]:
-        registry = CollectorRegistry()
-        return PrometheusObserver(registry=registry, namespace="test"), registry
-
-    def test_execution_policy_and_loop_metrics(self) -> None:
-        observer, registry = self.observer()
-        for item in (
-            event(EventName.EXECUTION_STARTED, run_id="r1"),
-            event(EventName.TOPOLOGY_SELECTED, run_id="r1", topology="planner"),
-            event(EventName.ACTION_EXECUTED, run_id="r1", tool="refund"),
-            event(
-                EventName.LOOP_ITERATION_COMPLETED,
-                run_id="r1",
-                progress_status="progress",
-                action="continue",
-            ),
-            event(
-                EventName.LOOP_COMPLETED,
-                run_id="r1",
-                termination_reason="objective_satisfied",
-            ),
-            event(EventName.EXECUTION_COMPLETED, run_id="r1"),
-            event(EventName.EXECUTION_STARTED, run_id="r2"),
-            event(EventName.DIRECT_EXECUTION_STARTED, run_id="r2"),
-            event(EventName.EXECUTION_FAILED, run_id="r2", error="ValueError"),
-            event(EventName.EXECUTION_COMPLETED, run_id="unknown"),
-        ):
-            observer.on_event(item)
-        value = registry.get_sample_value
-        assert (
-            value(
-                "test_executions_total", {"status": "completed", "topology": "planner"}
-            )
-            == 1
-        )
-        assert (
-            value("test_executions_total", {"status": "failed", "topology": "direct"})
-            == 1
-        )
-        assert value("test_active_executions") == 0
-        assert (
-            value(
-                "test_policy_actions_total", {"tool": "refund", "outcome": "executed"}
-            )
-            == 1
-        )
-        assert (
-            value(
-                "test_loop_iterations_total",
-                {"progress": "progress", "topology": "pending"},
-            )
-            == 1
-        )
-        assert value("test_loop_decisions_total", {"action": "continue"}) == 1
-        assert (
-            value("test_loop_terminations_total", {"reason": "objective_satisfied"})
-            == 1
-        )
-
-    def test_metrics_endpoint(self) -> None:
-        observer, _ = self.observer()
-        assert observer.server_port is None
-        observer.shutdown()
-        observer.start_http_server(0)
-        try:
-            with pytest.raises(RuntimeError, match="already running"):
-                observer.start_http_server(0)
-            port = observer.server_port
-            assert port
-            observer.on_event(event(EventName.AGENT_CREATED))
-            with urllib.request.urlopen(
-                f"http://127.0.0.1:{port}/metrics", timeout=5
-            ) as response:
-                body = response.read().decode()
-            assert "test_events_total" in body
-        finally:
-            observer.shutdown()
-        assert observer.server_port is None
-
-    def test_agent_metrics_are_labeled_with_the_topology(
-        self, model: Callable[..., ScriptedChatModel]
-    ) -> None:
-        observer, registry = self.observer()
+def test_agent_metrics_are_labeled_with_the_topology(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    reader = InMemoryMetricReader()
+    with Telemetry(TelemetryConfig(metric_readers=(reader,))) as telemetry:
         agent = create_agent(
-            model=model(None, "ok"), pattern="react", observers=[observer]
+            AgentConfig(
+                model=model(None, "ok"),
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[telemetry.observer()]),
+            )
         )
         agent.invoke("hi")
-        assert (
-            registry.get_sample_value(
-                "test_executions_total", {"status": "completed", "topology": "react"}
-            )
-            == 1
-        )
+        data = reader.get_metrics_data()
+    assert data is not None
+    points = [
+        dict(point.attributes or {})
+        for resource in data.resource_metrics
+        for scope in resource.scope_metrics
+        for metric in scope.metrics
+        if metric.name == "agloom.executions"
+        for point in metric.data.data_points
+    ]
+    assert points == [
+        {"agloom.execution.status": "completed", "agloom.topology": "react"}
+    ]
 
 
 class FakeLangfuse:
@@ -256,25 +191,14 @@ def test_agent_events_reach_custom_observers(
     def respond(call: Call) -> Any:
         return analysis() if call.wants("TaskAnalysis") else "hello"
 
-    create_agent(model=model(respond), observers=[Recorder()]).invoke("hi")
+    create_agent(
+        AgentConfig(
+            model=model(respond),
+            observability=ObservabilityConfig(observers=[Recorder()]),
+        )
+    ).invoke("hi")
     names = [item.name for item in received]
     assert names[0] == EventName.AGENT_CREATED
     assert names[-1] == EventName.EXECUTION_COMPLETED
     run_ids = {item.run_id for item in received[1:]}
     assert len(run_ids) == 1
-
-
-def test_prometheus_tracking_is_bounded(monkeypatch: pytest.MonkeyPatch) -> None:
-    import agloom.observability.prometheus as prometheus
-
-    monkeypatch.setattr(prometheus, "_MAX_TRACKED_RUNS", 1)
-    registry = CollectorRegistry()
-    observer = PrometheusObserver(registry=registry, namespace="bounded")
-    observer.on_event(event(EventName.EXECUTION_STARTED, run_id="first"))
-    observer.on_event(event(EventName.EXECUTION_STARTED, run_id="second"))
-    observer.on_event(event(EventName.EXECUTION_COMPLETED, run_id="first"))
-    observer.on_event(event(EventName.EXECUTION_COMPLETED, run_id="second"))
-    completed = registry.get_sample_value(
-        "bounded_executions_total", {"status": "completed", "topology": "pending"}
-    )
-    assert completed == 1

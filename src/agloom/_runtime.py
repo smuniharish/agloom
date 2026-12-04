@@ -10,6 +10,7 @@ values.
 from __future__ import annotations
 
 import threading
+import time
 from collections.abc import Awaitable, Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -20,12 +21,18 @@ from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
 from langgraph.config import get_config, get_stream_writer
 
-from agloom.errors import CancellationError, LoopBudgetExceededError
+from agloom.errors import (
+    CancellationError,
+    LoopBudgetExceededError,
+    WorkerTimeoutError,
+)
 
 if TYPE_CHECKING:
     from agloom.agent._recursion import RecursionSession
 
 RUN_KEY = "__agloom_run__"
+# `RunContext.scratch` key of the worker nodes paused in the current run.
+PAUSED_WORKERS = "paused_workers"
 
 Emit = Callable[[str, Mapping[str, Any]], None]
 
@@ -85,13 +92,24 @@ class RunContext:
     depth: int = 0
     recursion: RecursionSession | None = None
     child: ChildRunner | None = None
+    worker_timeout: float | None = None
+    resumed_nodes: frozenset[str] = frozenset()
+    deadline: float | None = None
     errors: dict[int, BaseException] = field(default_factory=dict, compare=False)
     scratch: dict[str, Any] = field(default_factory=dict, compare=False)
 
     def check_cancelled(self) -> None:
-        """Raise when the owning agent requested cooperative cancellation."""
+        """Raise when the run was cancelled or the current worker's deadline passed."""
         if self.cancel_event.is_set():
             raise CancellationError("execution was cooperatively cancelled")
+        if self.expired():
+            raise WorkerTimeoutError(
+                f"worker exceeded its {self.worker_timeout}s timeout"
+            )
+
+    def expired(self) -> bool:
+        """Whether the current worker's deadline has passed."""
+        return self.deadline is not None and time.monotonic() >= self.deadline
 
     def derive(self, **changes: Any) -> RunContext:
         """Return a copy with selected fields replaced."""

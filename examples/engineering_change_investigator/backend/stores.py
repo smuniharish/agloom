@@ -48,6 +48,7 @@ from mcp_capability_router import (
     CapabilityType,
     Prompt,
     PromptArgument,
+    RegistryListRequest,
     Resource,
     ResourceTemplate,
     Tool,
@@ -479,20 +480,18 @@ class PostgresCapabilityRegistry(CapabilityRegistry):
         return {row.capability_id: row for row in rows}
 
     async def list(
-        self,
-        *,
-        server_id: str | None = None,
-        type: CapabilityType | None = None,  # noqa: A002 - registry contract name
+        self, request: RegistryListRequest | None = None
     ) -> Sequence[Capability]:
         """Return the stored capabilities, optionally filtered."""
+        request = request or RegistryListRequest()
         clauses: list[str] = []
         values: list[str] = []
-        if server_id is not None:
+        if request.server_id is not None:
             clauses.append("server_id = %s")
-            values.append(server_id)
-        if type is not None:
+            values.append(request.server_id)
+        if request.type is not None:
             clauses.append("capability_type = %s")
-            values.append(CapabilityType(type).value)
+            values.append(CapabilityType(request.type).value)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         return await asyncio.to_thread(self._select, where, tuple(values))
 

@@ -18,11 +18,16 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 from agloom import (
     LOOP_INTERRUPT,
+    AgentConfig,
     AgentEvent,
+    CheckpointConfig,
     DefaultLoopObserver,
     EventName,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
+    ObservabilityConfig,
+    TopologyConfig,
     create_agent,
 )
 
@@ -51,14 +56,20 @@ class FinanceSignOff(DefaultLoopObserver):
 def main() -> None:
     events: list[AgentEvent] = []
     agent = create_agent(
-        model=real_model(),
-        tools=[draft_refund],
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=3, allow_human_intervention=True),
-        loop_observer=FinanceSignOff(),
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=lambda thread_id: thread_id.startswith("refund-"),
-        observers=[events.append],
+        AgentConfig(
+            model=real_model(),
+            tools=[draft_refund],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                checkpointer=InMemorySaver(),
+                authorizer=lambda thread_id: thread_id.startswith("refund-"),
+            ),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3, allow_human_intervention=True),
+                observer=FinanceSignOff(),
+            ),
+            observability=ObservabilityConfig(observers=[events.append]),
+        )
     )
     config = {"configurable": {"thread_id": "refund-A-2002"}}
 

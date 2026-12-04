@@ -10,6 +10,26 @@ All notable changes to Agloom are documented in this file. The format follows
 
 ### Breaking
 
+- `create_agent` takes a single `AgentConfig`. Its sections group the former
+  keyword arguments: `TopologyConfig` (`pattern`, `composition`, `workers`,
+  `stages`, `max_reflections`, `strategy`, `compiler`), `CapabilityConfig`
+  (`objects`, formerly `capabilities`, plus `registry`, `router`, `mcp`),
+  `CheckpointConfig` (`checkpointer`, `authorizer`, `interrupt_before`,
+  `interrupt_after`), `LoopConfig` (`policy`, `observer`, `evaluator`,
+  `controller`), and `ObservabilityConfig` (`observers`, `explainability`).
+  Configurations are frozen, reject unknown fields, and validate
+  contradictions when they are built (raising Pydantic's `ValidationError`);
+  runtime objects such as models and checkpointers are excluded from
+  serialization and `repr`. `WorkerSpec`, `PipelineStage`, and `LoopPolicy`
+  reject unknown fields too.
+- `PrometheusObserver` and the `prometheus-client` dependency are removed.
+  OpenTelemetry is the only instrumentation: export OTLP to an OpenTelemetry
+  Collector and let Prometheus scrape it. Metric names and labels follow the
+  OpenTelemetry instruments, for example `agloom_executions_total{agloom_execution_status}`,
+  and policy metrics no longer carry the unbounded `tool` label.
+- The `opentelemetry` extra is removed: `opentelemetry-api`,
+  `opentelemetry-sdk`, and `opentelemetry-exporter-otlp-proto-grpc` are core
+  dependencies.
 - A2A requests from unauthenticated callers are rejected. Mount the handler
   behind authentication middleware, pass `A2AUser` in in-process contexts, or
   opt out with `allow_anonymous=True`.
@@ -26,14 +46,21 @@ All notable changes to Agloom are documented in this file. The format follows
   senders, and SDK plugins, and `A2AUser` identifies in-process callers. HTTP
   interoperability, caller isolation, and W3C trace propagation are tested with
   the SDK client and Starlette routes.
+- `Telemetry` and `TelemetryConfig` build application-owned OpenTelemetry
+  tracer and meter providers (service resource, OTLP gRPC export with secret
+  headers, sampling ratio, extra readers and processors) without installing
+  them globally; `telemetry.observer()` can be shared by many agents, and
+  `force_flush()` and an idempotent `shutdown()` release the exporters.
 - An OpenTelemetry observer with `agloom.execution` spans that nest under the
   host's current span, payload-free `agloom.event` child spans, and run,
   event, policy, loop, and worker metrics, without configuring or shutting
   down host-owned providers.
-- Worker lifecycle events (`WorkerStarted`, `WorkerCompleted`,
-  `WorkerFailed`, `WorkerCancelled`) for Supervisor, Swarm, and Blackboard
-  workers, with the `agloom.workers` counter and `agloom.worker.duration`
-  histogram.
+- Worker lifecycle events (`WorkerStarted`, `WorkerPaused`,
+  `WorkerResumed`, `WorkerCompleted`, `WorkerFailed`, `WorkerCancelled`,
+  `WorkerTimedOut`) for Supervisor, Swarm, and Blackboard workers, with the
+  `agloom.workers` counter and `agloom.worker.duration` histogram. Every
+  worker execution ends in exactly one terminal or paused event, and
+  `ExecutionLimits.worker_timeout` bounds each worker's wall-clock time.
 - A crash-recovery test that kills the process mid-run and resumes the
   thread from a SQLite checkpoint in a new process, sync and async, without
   repeating completed tool calls.
@@ -57,9 +84,25 @@ All notable changes to Agloom are documented in this file. The format follows
   applications no longer build it from a local checkout.
 - The package is built with `uv_build` instead of Hatchling.
 - Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
-  1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and NumPy 2.5.5 or newer.
+  1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and OpenTelemetry 1.45.3 or newer;
+  NumPy is no longer a direct dependency.
+- The reference observability stack routes metrics through an OpenTelemetry
+  Collector, and its alerts and Grafana dashboard use the OpenTelemetry metric
+  names, with new worker panels and a worker-timeout alert.
 - The `postgres` extra installs psycopg's bundled libpq; the separate
   `postgres-binary` extra is removed.
+- `agloom.execution.duration` and `agloom.worker.duration` advise
+  second-scale histogram buckets (0.1 s to 30 min) instead of the SDK defaults.
+
+### Fixed
+
+- Policy argument checks accept tools whose arguments contain nested Pydantic
+  models; nested values are judged by their raw field values, so a JSON-only
+  serializer cannot hide them from the policy.
+- The engineering investigator's PostgreSQL capability registry implements the
+  mcp-capability-router 3.0 `list(RegistryListRequest)` contract.
+- The product studio's 0004 downgrade drops every procrastinate type,
+  including types added by newer procrastinate releases.
 
 ## [1.0.1] - 2026-10-06
 

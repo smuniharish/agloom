@@ -25,7 +25,7 @@ from feedback_manager import (
     SubmitFeedbackRequest,
 )
 
-from agloom import create_agent
+from agloom import AgentConfig, TopologyConfig, create_agent
 
 
 def support_hours() -> str:
@@ -36,7 +36,12 @@ def support_hours() -> str:
 async def main() -> None:
     manager = FeedbackManager()
     agent = create_agent(
-        model=real_model(), tools=[support_hours], pattern="react", feedback=manager
+        AgentConfig(
+            model=real_model(),
+            tools=[support_hours],
+            topology=TopologyConfig(pattern="react"),
+            feedback=manager,
+        )
     )
     config = {"configurable": {"thread_id": "support-desk-42"}}
     question = "When does customer support close today? Answer in one sentence."

@@ -12,7 +12,7 @@ real-world use.
   matches into the question it sends to the agent. Retrieval is lexical, not
   embeddings: it requires shared terms and can miss synonyms.
 - **Agent.** An Agloom agent with the fixed **ReAct** topology
-  (`create_agent(pattern="react")`) runs on a real OpenAI-compatible
+  (`create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))`) runs on a real OpenAI-compatible
   `ChatOpenAI` model. Recursive child runs are disabled with
   `ExecutionLimits(max_depth=0)`. The agent is called with `await agent.ainvoke(...)`.
 - **Tools.** `search_knowledge` and `read_passage` let the agent inspect
@@ -25,8 +25,8 @@ real-world use.
   assistance, not authoritative policy interpretation.
 - **Telemetry.** `backend/observability.py` creates Agloom observers from the
   environment at startup; see [Observability](#observability). On shutdown the
-  service calls `agent.close()`, which flushes telemetry and stops the
-  observers.
+  service calls `agent.close()`, which stops the observers, and then
+  shuts down the OpenTelemetry providers, which flushes pending spans and metrics.
 
 ## Tool policy
 
@@ -126,12 +126,25 @@ Telemetry is off by default. Set `AGLOOM_OBSERVABILITY_ENABLED=true` to turn
 it on. At startup the service then:
 
 - logs every Agloom event with structlog;
-- serves Prometheus metrics on `AGLOOM_METRICS_HOST:AGLOOM_METRICS_PORT`
-  (default `127.0.0.1:9464`) with the prefix
-  `agloom_enterprise_knowledge_assistant_`;
+- records OpenTelemetry spans and metrics with the service name
+  `enterprise-knowledge-assistant` (override it with `OTEL_SERVICE_NAME`) and the
+  `service.instance.id` resource attribute `<hostname>/api`;
+- exports them over OTLP gRPC to `OTEL_EXPORTER_OTLP_ENDPOINT`, such as the
+  shared OpenTelemetry Collector at `http://otel-collector:4317`. Set
+  `OTEL_EXPORTER_OTLP_INSECURE=true` for plaintext gRPC. Without an endpoint,
+  nothing is exported;
 - traces runs in Langfuse when both `LANGFUSE_PUBLIC_KEY` and
   `LANGFUSE_SECRET_KEY` are set. The Langfuse SDK also reads
   `LANGFUSE_BASE_URL`. Events carry `application_id` and `tenant_id` metadata.
+
+The Agloom metrics include `agloom.executions` (labelled
+`agloom.execution.status` and `agloom.topology`), `agloom.execution.duration`,
+`agloom.executions.active`, `agloom.events`, and `agloom.policy.actions`
+(labelled `agloom.policy.outcome`). When the Collector exports to Prometheus,
+they appear as `agloom_executions_total`, `agloom_policy_actions_total`, and so
+on, with `job="enterprise-knowledge-assistant"`. The `observability` object in `/api/health` and
+`/api/governance` reports `enabled`, `otlp` (an endpoint is configured), and
+`langfuse`; it never includes the endpoint or credentials.
 
 ## Tests
 

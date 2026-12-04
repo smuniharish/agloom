@@ -22,7 +22,15 @@ from _support import real_model, verified_text
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langgraph.checkpoint.memory import InMemorySaver
 
-from agloom import BREAKPOINT_INTERRUPT, Agent, ExecutionPaused, create_agent
+from agloom import (
+    BREAKPOINT_INTERRUPT,
+    Agent,
+    AgentConfig,
+    CheckpointConfig,
+    ExecutionPaused,
+    TopologyConfig,
+    create_agent,
+)
 
 orders: list[tuple[str, int]] = []
 
@@ -51,12 +59,15 @@ def pending_review(agent: Agent, thread_id: str, request: str) -> dict[str, Any]
 
 def review_tool_calls() -> None:
     agent = create_agent(
-        model=real_model(),
-        tools=[restock],
-        pattern="react",
-        middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=authorize,
+        AgentConfig(
+            model=real_model(),
+            tools=[restock],
+            middleware=[HumanInTheLoopMiddleware(interrupt_on={"restock": True})],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(
+                checkpointer=InMemorySaver(), authorizer=authorize
+            ),
+        )
     )
 
     pending_review(agent, "hitl-approve", "Restock 40 units of SKU-778.")
@@ -94,11 +105,15 @@ def review_tool_calls() -> None:
 
 def debug_with_a_breakpoint() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="reflection",
-        interrupt_after=["draft"],
-        checkpointer=InMemorySaver(),
-        checkpoint_authorizer=authorize,
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(pattern="reflection"),
+            checkpoint=CheckpointConfig(
+                interrupt_after=["draft"],
+                checkpointer=InMemorySaver(),
+                authorizer=authorize,
+            ),
+        )
     )
     config = {"configurable": {"thread_id": "hitl-announcement"}}
 

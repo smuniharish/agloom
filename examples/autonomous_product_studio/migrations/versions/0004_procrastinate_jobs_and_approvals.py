@@ -87,8 +87,18 @@ def downgrade() -> None:
     op.execute("""DROP TABLE IF EXISTS procrastinate_events,
         procrastinate_periodic_defers, procrastinate_jobs, procrastinate_workers
         CASCADE""")
-    op.execute("""DROP TYPE IF EXISTS procrastinate_job_to_defer_v1,
-        procrastinate_job_event_type, procrastinate_job_status CASCADE""")
+    op.execute("""DO $$
+        DECLARE item record;
+        BEGIN
+          FOR item IN
+            SELECT t.oid::regtype AS name
+            FROM pg_type t JOIN pg_namespace n ON n.oid = t.typnamespace
+            WHERE n.nspname = current_schema() AND t.typtype IN ('c', 'e')
+              AND starts_with(t.typname, 'procrastinate')
+          LOOP
+            EXECUTE 'DROP TYPE IF EXISTS ' || item.name || ' CASCADE';
+          END LOOP;
+        END $$""")
     op.execute("""CREATE TABLE studio_jobs (
             id UUID PRIMARY KEY,
             run_id UUID NOT NULL UNIQUE,

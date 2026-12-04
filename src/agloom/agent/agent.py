@@ -38,6 +38,7 @@ from pydantic import ValidationError
 from typing_extensions import TypedDict
 
 from agloom._runtime import (
+    PAUSED_WORKERS,
     RunContext,
     configured_run,
     scoped,
@@ -110,6 +111,7 @@ if TYPE_CHECKING:
 
 _GRAPH_CACHE_SIZE = 64
 BREAKPOINT_INTERRUPT = "agloom.breakpoint"
+_PAUSED_THREADS = 1_024
 
 
 @dataclass(frozen=True)
@@ -261,6 +263,7 @@ class Agent(Runnable[Any, Any]):
         self._graph_lock = threading.Lock()
         self._active: set[threading.Event] = set()
         self._active_lock = threading.Lock()
+        self._paused_workers: OrderedDict[str, frozenset[str]] = OrderedDict()
         self._runner = LoopRunner(
             policy=settings.loop_policy,
             machine=LoopMachine(
@@ -699,6 +702,10 @@ class Agent(Runnable[Any, Any]):
             cancel_event=event,
             emit=self._emitter(run_id),
             pausable=self._settings.checkpointer is not None,
+            worker_timeout=self._settings.limits.worker_timeout,
+            resumed_nodes=self._paused_workers_of(resolved)
+            if input is None or isinstance(input, Command)
+            else frozenset(),
             recursion=RecursionSession(self._settings.limits)
             if self._settings.limits.recursion_enabled
             else None,
@@ -725,7 +732,7 @@ class Agent(Runnable[Any, Any]):
         if not interrupts and "state" not in value:
             interrupts = (self._breakpoint(),)
         if interrupts:
-            run.emit(EventName.EXECUTION_PAUSED, {"interrupts": len(interrupts)})
+            self._paused(prepared, len(interrupts))
             return LoopResult(
                 result=None,
                 state=_waiting(run.scratch.get("state")),
@@ -762,9 +769,9 @@ class Agent(Runnable[Any, Any]):
         if isinstance(error, GraphInterrupt):
             # Inside an enclosing graph, a pause propagates as LangGraph's interrupt.
             pending = {interrupt.id for interrupt in error.args[0]}
-            run.emit(EventName.EXECUTION_PAUSED, {"interrupts": max(1, len(pending))})
+            self._paused(prepared, max(1, len(pending)))
         elif isinstance(error, GraphDrained):
-            run.emit(EventName.EXECUTION_PAUSED, {"interrupts": 0})
+            self._paused(prepared, 0)
         elif isinstance(
             error, CancellationError | GeneratorExit | asyncio.CancelledError
         ):
@@ -779,12 +786,26 @@ class Agent(Runnable[Any, Any]):
     ) -> None:
         state = snapshot(prepared.config) if snapshot is not None else None
         if state is not None and (state.interrupts or state.next):
-            prepared.run.emit(
-                EventName.EXECUTION_PAUSED,
-                {"interrupts": max(1, len(state.interrupts))},
-            )
+            self._paused(prepared, max(1, len(state.interrupts)))
         else:
             prepared.run.emit(EventName.EXECUTION_COMPLETED, {})
+
+    def _paused(self, prepared: _Prepared, interrupts: int) -> None:
+        """Report a pause and remember which workers of the thread paused."""
+        workers = frozenset(prepared.run.scratch.get(PAUSED_WORKERS, ()))
+        thread_id = _thread_id(prepared.config)
+        if thread_id and workers:
+            with self._active_lock:
+                self._paused_workers[thread_id] = workers
+                self._paused_workers.move_to_end(thread_id)
+                while len(self._paused_workers) > _PAUSED_THREADS:
+                    self._paused_workers.popitem(last=False)
+        prepared.run.emit(EventName.EXECUTION_PAUSED, {"interrupts": interrupts})
+
+    def _paused_workers_of(self, config: RunnableConfig) -> frozenset[str]:
+        """Return and forget the workers that paused in the thread being resumed."""
+        with self._active_lock:
+            return self._paused_workers.pop(_thread_id(config), frozenset())
 
     def _unregister(self, run: RunContext) -> None:
         with self._active_lock:
@@ -1511,6 +1532,10 @@ def _loop_error(run: RunContext, state: LoopState) -> BaseException | None:
     if observation is None or observation.success:
         return None
     return run.errors.get(state.iteration)
+
+
+def _thread_id(config: RunnableConfig) -> str:
+    return str((config.get("configurable") or {}).get("thread_id") or "")
 
 
 def _resume_input(snapshot: StateSnapshot, value: Any) -> Command[Any] | None:

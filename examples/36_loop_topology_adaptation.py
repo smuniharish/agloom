@@ -16,11 +16,14 @@ from typing import Any
 from _support import real_model, verified_text
 
 from agloom import (
+    AgentConfig,
     DefaultLoopObserver,
     LoopAction,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
+    TopologyConfig,
     TopologyName,
     create_agent,
 )
@@ -52,11 +55,15 @@ class ComplianceCheck(DefaultLoopObserver):
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        tools=[fund_performance],
-        pattern=["react", "reflection"],
-        loop_policy=LoopPolicy(max_iterations=3, allow_topology_change=True),
-        loop_observer=ComplianceCheck(),
+        AgentConfig(
+            model=real_model(),
+            tools=[fund_performance],
+            topology=TopologyConfig(pattern=["react", "reflection"]),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3, allow_topology_change=True),
+                observer=ComplianceCheck(),
+            ),
+        )
     )
 
     result = agent.invoke_loop(

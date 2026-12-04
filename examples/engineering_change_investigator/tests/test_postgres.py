@@ -28,7 +28,7 @@ from backend.app import create_app
 from backend.evidence import EvidenceIndex, IndexOperation, WorkspaceSource
 from backend.governance import RELEASE_DECISION, policy_manager, runtime_policy
 from backend.models import Investigation, ReleaseDecision
-from backend.observability import build_telemetry
+from backend.observability import start_telemetry
 from backend.runtime import Runtime, open_runtime, postgres_backends
 from backend.settings import Settings
 from backend.stores import (
@@ -69,12 +69,13 @@ from mcp_capability_router import (
     MCPRuntime,
     RefreshPolicy,
     RegisterServerRequest,
+    RegistryListRequest,
     RuntimeConfig,
 )
 from psycopg_pool import ConnectionPool
 from refresh_engine import RefreshEngine, RefreshEngineConfig, RefreshRequest
 
-from agloom import create_agent
+from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
 
 from .conftest import APP_ROOT, DOCUMENTS, TARGET_SITE
 from .doubles import (
@@ -238,12 +239,14 @@ async def test_capability_registry_persists_mcp_discovery(pool: ConnectionPool) 
     prompt = await registry.get("engineering-everything:prompt:simple-prompt")
     assert prompt is not None
     assert prompt.type is CapabilityType.PROMPT
-    resources = await registry.list(type=CapabilityType.RESOURCE)
+    resources = await registry.list(RegistryListRequest(type=CapabilityType.RESOURCE))
     assert [item.uri for item in resources] == [
         "demo://resource/static/document/architecture.md"
     ]
     tools = await registry.list(
-        server_id="engineering-filesystem", type=CapabilityType.TOOL
+        RegistryListRequest(
+            server_id="engineering-filesystem", type=CapabilityType.TOOL
+        )
     )
     assert {tool.name for tool in tools} == {
         "list_directory",
@@ -310,9 +313,11 @@ async def test_provenance_store_records_an_explained_agent_run(
     registry.register(ProvenanceStoreContract, store)
     explainability = XAIRuntime(registry=registry, application_id="eci", tenant_id="t")
     agent = create_agent(
-        model=ScriptedChatModel(responder=lambda call: "The pool is too small."),
-        pattern="react",
-        explainability=explainability,
+        AgentConfig(
+            model=ScriptedChatModel(responder=lambda call: "The pool is too small."),
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(explainability=explainability),
+        )
     )
     try:
         await agent.ainvoke("Summarize the release risk.")
@@ -466,7 +471,7 @@ def test_production_wiring_persists_an_investigation(
                 model=ScriptedChatModel(responder=investigating(report("go"))),
                 embeddings=embeddings,
                 mcp_targets=FakeServers().targets(),
-                telemetry=build_telemetry(settings, environ={}),
+                telemetry=start_telemetry(settings, environ={}),
                 context_analysis=AnalysisConfig(
                     parsing=ParsingOptions(code_detector=None)
                 ),

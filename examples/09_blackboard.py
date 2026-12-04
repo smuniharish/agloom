@@ -11,23 +11,27 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import WorkerSpec, create_agent
+from agloom import AgentConfig, TopologyConfig, WorkerSpec, create_agent
 
 
 def main() -> None:
     agent = create_agent(
-        model=real_model(),
-        pattern="blackboard",
-        workers=[
-            WorkerSpec(
-                name="latency_analyst",
-                description="Assesses only the latency figures provided.",
+        AgentConfig(
+            model=real_model(),
+            topology=TopologyConfig(
+                pattern="blackboard",
+                workers=[
+                    WorkerSpec(
+                        name="latency_analyst",
+                        description="Assesses only the latency figures provided.",
+                    ),
+                    WorkerSpec(
+                        name="cost_analyst",
+                        description="Assesses only the per-request costs provided.",
+                    ),
+                ],
             ),
-            WorkerSpec(
-                name="cost_analyst",
-                description="Assesses only the per-request costs provided.",
-            ),
-        ],
+        )
     )
 
     answer = agent.invoke(

@@ -44,10 +44,10 @@ REQUIRED: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "langchain-core": ((1, 9, 0), (2,)),
     "langgraph": ((1, 2, 25), (2,)),
     "mcp-capability-router": ((3, 0, 0), (4,)),
-    "numpy": ((2, 5, 5), (3,)),
     "opentelemetry-api": ((1, 45, 3), (2,)),
+    "opentelemetry-exporter-otlp-proto-grpc": ((1, 45, 3), (2,)),
+    "opentelemetry-sdk": ((1, 45, 3), (2,)),
     "parsefabric": ((2, 0, 0), (3,)),
-    "prometheus-client": ((0, 26, 0), (1,)),
     "pydantic": ((2, 14, 4), (3,)),
     "refresh-engine": ((2, 0, 0), (3,)),
     "resourcera": ((0, 5, 0), (0, 6)),
@@ -175,7 +175,13 @@ def _calls_then_answers(tool: str, args: dict[str, Any]) -> Callable[[list[Any]]
 
 
 def check_react_run() -> Check:
-    from agloom import EventName, create_agent
+    from agloom import (
+        AgentConfig,
+        EventName,
+        ObservabilityConfig,
+        TopologyConfig,
+        create_agent,
+    )
 
     def order_status(order_id: str) -> str:
         """Return the delivery status of an order."""
@@ -183,10 +189,16 @@ def check_react_run() -> Check:
 
     names: list[str] = []
     agent = create_agent(
-        model=_scripted_model(_calls_then_answers("order_status", {"order_id": "A-1"})),
-        tools=[order_status],
-        pattern="react",
-        observers=[lambda event: names.append(str(event.name))],
+        AgentConfig(
+            model=_scripted_model(
+                _calls_then_answers("order_status", {"order_id": "A-1"})
+            ),
+            tools=[order_status],
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(
+                observers=[lambda event: names.append(str(event.name))]
+            ),
+        )
     )
     answer = agent.invoke("Where is order A-1?")
     ok = (
@@ -209,7 +221,13 @@ def check_policy() -> Check:
         SQLiteRuntimeStore,
     )
 
-    from agloom import PolicyManager, PolicyViolationError, create_agent
+    from agloom import (
+        AgentConfig,
+        PolicyManager,
+        PolicyViolationError,
+        TopologyConfig,
+        create_agent,
+    )
 
     def lookup_order(order_id: str) -> str:
         """Look up an order."""
@@ -237,10 +255,12 @@ def check_policy() -> Check:
                 store=store,
             )
             agent = create_agent(
-                model=_scripted_model(lambda _: "unused"),
-                tools=[lookup_order],
-                policy=policy,
-                pattern="react",
+                AgentConfig(
+                    model=_scripted_model(lambda _: "unused"),
+                    tools=[lookup_order],
+                    policy=policy,
+                    topology=TopologyConfig(pattern="react"),
+                )
             )
             allowed = (
                 agent.execute_capability("lookup_order", {"order_id": "A-1"}) == "A-1"
@@ -264,9 +284,12 @@ def check_loop() -> Check:
     from langchain_core.messages import AIMessage
 
     from agloom import (
+        AgentConfig,
         DefaultLoopEvaluator,
+        LoopConfig,
         LoopPolicy,
         LoopTerminationReason,
+        TopologyConfig,
         create_agent,
     )
 
@@ -276,10 +299,13 @@ def check_loop() -> Check:
         additional_kwargs={"loop": {"objective_complete": True}},
     )
     agent = create_agent(
-        model=_scripted_model(lambda _: done),
-        pattern="react",
-        loop_policy=LoopPolicy(max_iterations=3),
-        loop_evaluator=DefaultLoopEvaluator(),
+        AgentConfig(
+            model=_scripted_model(lambda _: done),
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3), evaluator=DefaultLoopEvaluator()
+            ),
+        )
     )
     state = agent.invoke_loop("Write the report").state
     ok = (

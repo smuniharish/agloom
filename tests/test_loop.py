@@ -19,6 +19,8 @@ from refresh_engine import RefreshRequest
 
 from agloom import (
     LOOP_INTERRUPT,
+    AgentConfig,
+    CheckpointConfig,
     ConfigurationError,
     DefaultLoopController,
     DefaultLoopEvaluator,
@@ -29,6 +31,7 @@ from agloom import (
     LoopAction,
     LoopAssessment,
     LoopBudgetExceededError,
+    LoopConfig,
     LoopDecision,
     LoopDecisionError,
     LoopEvaluation,
@@ -42,8 +45,10 @@ from agloom import (
     LoopTerminationReason,
     ModelLoopEvaluator,
     ObjectiveStatus,
+    ObservabilityConfig,
     PipelineStage,
     ProgressStatus,
+    TopologyConfig,
     TopologyName,
     behavior_signals,
     create_agent,
@@ -749,7 +754,11 @@ class TestLoopExecution:
         self, model: Callable[..., ScriptedChatModel], events: EventLog
     ) -> None:
         scripted = model(direct("Hello."))
-        result = create_agent(model=scripted, observers=[events]).invoke_loop("Hi")
+        result = create_agent(
+            AgentConfig(
+                model=scripted, observability=ObservabilityConfig(observers=[events])
+            )
+        ).invoke_loop("Hi")
         assert result.result.text == "Hello."
         assert result.state.termination_reason is Reason.ONE_SHOT_COMPLETE
         assert result.state.phase is LoopPhase.COMPLETED
@@ -765,7 +774,11 @@ class TestLoopExecution:
             return assessment(False, 0.4, feedback=["Add a title."])
 
         scripted = model(direct("first draft", "second draft", judge=judge))
-        agent = create_agent(model=scripted, loop_policy=LoopPolicy(max_iterations=3))
+        agent = create_agent(
+            AgentConfig(
+                model=scripted, loop=LoopConfig(policy=LoopPolicy(max_iterations=3))
+            )
+        )
         result = agent.invoke_loop("Write a note")
         assert result.result.text == "second draft"
         assert result.state.iteration == 2
@@ -796,11 +809,17 @@ class TestLoopExecution:
             )
         )
         agent = create_agent(
-            model=scripted,
-            tools=[fetch],
-            pattern="react",
-            loop_policy=LoopPolicy(max_iterations=2, allow_retry=True, max_retries=1),
-            loop_evaluator=DefaultLoopEvaluator(),
+            AgentConfig(
+                model=scripted,
+                tools=[fetch],
+                topology=TopologyConfig(pattern="react"),
+                loop=LoopConfig(
+                    policy=LoopPolicy(
+                        max_iterations=2, allow_retry=True, max_retries=1
+                    ),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         result = agent.invoke_loop("Fetch")
         assert result.state.iteration == 2
@@ -812,23 +831,33 @@ class TestLoopExecution:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         replanning = create_agent(
-            model=model(
-                direct(
-                    signals("v1", replan_required=True),
-                    signals("v2", objective_complete=True),
-                )
-            ),
-            loop_policy=LoopPolicy(max_iterations=3, allow_replan=True, max_replans=1),
-            loop_evaluator=DefaultLoopEvaluator(),
+            AgentConfig(
+                model=model(
+                    direct(
+                        signals("v1", replan_required=True),
+                        signals("v2", objective_complete=True),
+                    )
+                ),
+                loop=LoopConfig(
+                    policy=LoopPolicy(
+                        max_iterations=3, allow_replan=True, max_replans=1
+                    ),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         replanned = replanning.invoke_loop("Design")
         assert replanned.state.budget.replans == 1
         assert replanned.result.text == "v2"
 
         stalling = create_agent(
-            model=model(direct("same", "same", "same", "same")),
-            loop_policy=LoopPolicy(max_iterations=5, stagnation_threshold=2),
-            loop_evaluator=DefaultLoopEvaluator(),
+            AgentConfig(
+                model=model(direct("same", "same", "same", "same")),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=5, stagnation_threshold=2),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         stalled = stalling.invoke_loop("Improve")
         assert stalled.state.termination_reason is Reason.STAGNATION
@@ -848,11 +877,16 @@ class TestLoopExecution:
             )
         )
         agent = create_agent(
-            model=scripted,
-            loop_policy=LoopPolicy(max_iterations=3, allow_human_intervention=True),
-            loop_evaluator=DefaultLoopEvaluator(),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=scripted,
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=3, allow_human_intervention=True),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         config = {"configurable": {"thread_id": "human"}}
         paused = agent.invoke_loop("Draft a plan", config)
@@ -874,10 +908,13 @@ class TestLoopExecution:
         self, model: Callable[..., ScriptedChatModel], saver: Any
     ) -> None:
         agent = create_agent(
-            model=model(direct(signals("draft", human_intervention_required=True))),
-            loop_policy=LoopPolicy(allow_human_intervention=True),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(direct(signals("draft", human_intervention_required=True))),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                loop=LoopConfig(policy=LoopPolicy(allow_human_intervention=True)),
+            )
         )
         config = {"configurable": {"thread_id": "limit"}}
         assert agent.invoke_loop("Draft", config).paused
@@ -891,13 +928,15 @@ class TestLoopExecution:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(
-            model=model(
-                direct(
-                    signals("draft", human_intervention_required=True),
-                    signals("draft", human_intervention_required=True),
-                )
-            ),
-            loop_policy=LoopPolicy(allow_human_intervention=True),
+            AgentConfig(
+                model=model(
+                    direct(
+                        signals("draft", human_intervention_required=True),
+                        signals("draft", human_intervention_required=True),
+                    )
+                ),
+                loop=LoopConfig(policy=LoopPolicy(allow_human_intervention=True)),
+            )
         )
         result = agent.invoke_loop("Draft")
         assert result.state.phase is LoopPhase.WAITING
@@ -919,9 +958,13 @@ class TestLoopExecution:
             return signals("direct", requested_topology="planner")
 
         agent = create_agent(
-            model=model(respond),
-            loop_policy=LoopPolicy(max_iterations=2, allow_topology_change=True),
-            loop_evaluator=DefaultLoopEvaluator(),
+            AgentConfig(
+                model=model(respond),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=2, allow_topology_change=True),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         result = agent.invoke_loop("Do it")
         assert result.state.history[0].decision.next_topology is TopologyName.PLANNER
@@ -935,10 +978,12 @@ class TestLoopExecution:
             return "pong"
 
         agent = create_agent(
-            model=model(lambda call: tool_call("ping", {})),
-            tools=[ping],
-            pattern="react",
-            loop_policy=LoopPolicy(max_tool_calls=0),
+            AgentConfig(
+                model=model(lambda call: tool_call("ping", {})),
+                tools=[ping],
+                topology=TopologyConfig(pattern="react"),
+                loop=LoopConfig(policy=LoopPolicy(max_tool_calls=0)),
+            )
         )
         result = agent.invoke_loop("Ping")
         assert result.state.termination_reason is Reason.TOOL_CALL_LIMIT
@@ -961,13 +1006,15 @@ class TestLoopExecution:
             return "acted"
 
         agent = create_agent(
-            model=model(
-                lambda call: (
-                    "done" if call.last.type == "tool" else tool_call("act", {})
-                )
-            ),
-            tools=[act],
-            pattern="react",
+            AgentConfig(
+                model=model(
+                    lambda call: (
+                        "done" if call.last.type == "tool" else tool_call("act", {})
+                    )
+                ),
+                tools=[act],
+                topology=TopologyConfig(pattern="react"),
+            )
         )
         result = agent.invoke_loop("Act")
         assert result.state.termination_reason is Reason.BEHAVIOR_INTERVENTION
@@ -980,11 +1027,13 @@ class TestLoopExecution:
             def evaluate(self, *args: Any) -> Any:
                 raise RuntimeError("judge down")
 
-        failing = create_agent(model=model(direct("x")), loop_evaluator=Failing())
+        failing = create_agent(
+            AgentConfig(model=model(direct("x")), loop=LoopConfig(evaluator=Failing()))
+        )
         with pytest.raises(LoopEvaluationError, match="evaluation failed"):
             failing.invoke("Hi")
         malformed = create_agent(
-            model=model(direct(signals("x", objective_progress="most")))
+            AgentConfig(model=model(direct(signals("x", objective_progress="most"))))
         )
         with pytest.raises(LoopEvaluationError, match="observation failed"):
             malformed.invoke("Hi")
@@ -1026,10 +1075,14 @@ class TestLoopExecution:
 
         scripted = model(direct("stale", "fresh", judge=judge))
         agent = create_agent(
-            model=scripted,
-            loop_policy=LoopPolicy(max_iterations=3, allow_refresh=True),
-            refresh=Refresh(),  # type: ignore[arg-type]
-            feedback=Feedback(),  # type: ignore[arg-type]
+            AgentConfig(
+                model=scripted,
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=3, allow_refresh=True)
+                ),
+                feedback=Feedback(),
+                refresh=Refresh(),
+            )
         )
         result = await agent.ainvoke_loop(
             "Report", {"configurable": {"thread_id": "async-thread"}}
@@ -1057,10 +1110,14 @@ class TestLoopExecution:
                 return LoopDecision(action=LoopAction.REFRESH, reason="custom")
 
         agent = create_agent(
-            model=model(direct("a", "b")),
-            loop_policy=LoopPolicy(max_iterations=2),
-            loop_controller=Refreshing(),
-            loop_evaluator=DefaultLoopEvaluator(),
+            AgentConfig(
+                model=model(direct("a", "b")),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=2),
+                    controller=Refreshing(),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         with pytest.raises(ConfigurationError, match="without a refresh engine"):
             await agent.ainvoke_loop("Go")
@@ -1184,11 +1241,17 @@ class TestLoopEdgeCases:
                 raise LoopEvaluationError("strict observer")
 
         with pytest.raises(LoopEvaluationError, match="strict evaluator"):
-            create_agent(model=model(direct("x")), loop_evaluator=Strict()).invoke("go")
+            create_agent(
+                AgentConfig(
+                    model=model(direct("x")), loop=LoopConfig(evaluator=Strict())
+                )
+            ).invoke("go")
         with pytest.raises(LoopEvaluationError, match="strict observer"):
-            create_agent(model=model(direct("x")), loop_observer=Observer()).invoke(
-                "go"
-            )
+            create_agent(
+                AgentConfig(
+                    model=model(direct("x")), loop=LoopConfig(observer=Observer())
+                )
+            ).invoke("go")
 
     async def test_async_evaluator_errors(
         self, model: Callable[..., ScriptedChatModel]
@@ -1206,27 +1269,36 @@ class TestLoopEdgeCases:
 
         with pytest.raises(LoopEvaluationError, match="async strict"):
             await create_agent(
-                model=model(direct("x")), loop_evaluator=Strict()
+                AgentConfig(
+                    model=model(direct("x")), loop=LoopConfig(evaluator=Strict())
+                )
             ).ainvoke("go")
         with pytest.raises(LoopEvaluationError, match="evaluation failed"):
             await create_agent(
-                model=model(direct("x")), loop_evaluator=Broken()
+                AgentConfig(
+                    model=model(direct("x")), loop=LoopConfig(evaluator=Broken())
+                )
             ).ainvoke("go")
 
     async def test_async_human_pause_and_resume(
         self, model: Callable[..., ScriptedChatModel], saver: Any
     ) -> None:
         agent = create_agent(
-            model=model(
-                direct(
-                    signals("draft", human_intervention_required=True),
-                    signals("final", objective_complete=True),
-                )
-            ),
-            loop_policy=LoopPolicy(max_iterations=2, allow_human_intervention=True),
-            loop_evaluator=DefaultLoopEvaluator(),
-            checkpointer=saver,
-            checkpoint_authorizer=allow_threads,
+            AgentConfig(
+                model=model(
+                    direct(
+                        signals("draft", human_intervention_required=True),
+                        signals("final", objective_complete=True),
+                    )
+                ),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                loop=LoopConfig(
+                    policy=LoopPolicy(max_iterations=2, allow_human_intervention=True),
+                    evaluator=DefaultLoopEvaluator(),
+                ),
+            )
         )
         config = {"configurable": {"thread_id": "async-human"}}
         assert (await agent.ainvoke_loop("Draft", config)).paused
@@ -1261,9 +1333,11 @@ class TestLoopEdgeCases:
             return assessment(True, 1.0, feedback=["Fine."])
 
         agent = create_agent(
-            model=model(direct("a", "b", judge=judge)),
-            loop_policy=LoopPolicy(max_iterations=2),
-            feedback=Feedback(),  # type: ignore[arg-type]
+            AgentConfig(
+                model=model(direct("a", "b", judge=judge)),
+                loop=LoopConfig(policy=LoopPolicy(max_iterations=2)),
+                feedback=Feedback(),
+            )
         )
         assert (await agent.ainvoke("no thread")).text == "a"
         assert queried == []
@@ -1287,10 +1361,11 @@ async def test_async_resume_at_the_iteration_limit(
     model: Callable[..., ScriptedChatModel], saver: Any
 ) -> None:
     agent = create_agent(
-        model=model(direct(signals("draft", human_intervention_required=True))),
-        loop_policy=LoopPolicy(allow_human_intervention=True),
-        checkpointer=saver,
-        checkpoint_authorizer=allow_threads,
+        AgentConfig(
+            model=model(direct(signals("draft", human_intervention_required=True))),
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=allow_threads),
+            loop=LoopConfig(policy=LoopPolicy(allow_human_intervention=True)),
+        )
     )
     config = {"configurable": {"thread_id": "async-limit"}}
     assert (await agent.ainvoke_loop("Draft", config)).paused
@@ -1307,8 +1382,10 @@ async def test_async_loop_continues_between_iterations(
         return assessment(False, 0.5, feedback=["Expand it."])
 
     agent = create_agent(
-        model=model(direct("first", "second", judge=judge)),
-        loop_policy=LoopPolicy(max_iterations=3),
+        AgentConfig(
+            model=model(direct("first", "second", judge=judge)),
+            loop=LoopConfig(policy=LoopPolicy(max_iterations=3)),
+        )
     )
     result = await agent.ainvoke_loop("Write")
     assert result.state.iteration == 2
@@ -1319,17 +1396,21 @@ async def test_async_loop_continues_between_iterations(
 def test_topologies_preserve_answer_signals(
     model: Callable[..., ScriptedChatModel], pattern: str
 ) -> None:
-    options: dict[str, Any] = (
-        {"stages": [PipelineStage(name="only", instruction="Do it.")]}
+    topology = (
+        TopologyConfig(
+            pattern=pattern, stages=[PipelineStage(name="only", instruction="Do it.")]
+        )
         if pattern == "pipeline"
-        else {"composition": ["react", "pipeline"]}
+        else TopologyConfig(pattern=pattern, composition=["react", "pipeline"])
     )
     agent = create_agent(
-        model=model(lambda call: signals("done", objective_complete=True)),
-        pattern=pattern,
-        loop_policy=LoopPolicy(max_iterations=3),
-        loop_evaluator=DefaultLoopEvaluator(),
-        **options,
+        AgentConfig(
+            model=model(lambda call: signals("done", objective_complete=True)),
+            topology=topology,
+            loop=LoopConfig(
+                policy=LoopPolicy(max_iterations=3), evaluator=DefaultLoopEvaluator()
+            ),
+        )
     )
     result = agent.invoke_loop("go")
     assert result.state.iteration == 1

@@ -17,11 +17,14 @@ from typing import Any
 from _support import real_model
 
 from agloom import (
+    AgentConfig,
     DefaultLoopObserver,
+    LoopConfig,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
     ProgressStatus,
+    TopologyConfig,
     create_agent,
 )
 
@@ -51,11 +54,12 @@ class TrackingProgress(DefaultLoopObserver):
 def main() -> None:
     policy = LoopPolicy(max_iterations=6, stagnation_threshold=2)
     agent = create_agent(
-        model=real_model(),
-        tools=[shipment_status],
-        pattern="react",
-        loop_policy=policy,
-        loop_observer=TrackingProgress(),
+        AgentConfig(
+            model=real_model(),
+            tools=[shipment_status],
+            topology=TopologyConfig(pattern="react"),
+            loop=LoopConfig(policy=policy, observer=TrackingProgress()),
+        )
     )
 
     result = agent.invoke_loop("Get the carrier tracking number for order A-2040.")

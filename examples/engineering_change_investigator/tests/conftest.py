@@ -13,7 +13,7 @@ import pytest
 from agentbarrier.runtime import SQLiteRuntimeStore
 from agxai import InMemoryProvenanceStore
 from backend.app import create_app
-from backend.observability import build_telemetry
+from backend.observability import start_telemetry
 from backend.runtime import Backends, Runtime, open_runtime
 from backend.settings import Settings
 from behaviorweave import InMemoryBehaviorStateStore
@@ -22,6 +22,7 @@ from fastapi import FastAPI
 from feedback_manager.storage import InMemoryFeedbackStore
 from langchain_core.messages import AIMessage
 from mcp_capability_router import InMemoryRegistry
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from refresh_engine import InMemoryStateStore
 
 from .doubles import (
@@ -35,6 +36,7 @@ from .doubles import (
     ScriptedChatModel,
     copy_workspace,
     investigating,
+    metric_value,
     report,
 )
 
@@ -60,6 +62,7 @@ class Harness:
     servers: FakeServers = field(default_factory=FakeServers)
     events: EventLog = field(default_factory=EventLog)
     model: ScriptedChatModel | None = None
+    metrics: InMemoryMetricReader | None = None
 
     def __post_init__(self) -> None:
         if self.responder is not None:
@@ -82,7 +85,10 @@ class Harness:
 
     @asynccontextmanager
     async def runtime(self) -> AsyncIterator[Runtime]:
-        telemetry = build_telemetry(self.settings, environ={})
+        self.metrics = InMemoryMetricReader()
+        telemetry = start_telemetry(
+            self.settings, environ={}, metric_readers=(self.metrics,)
+        )
         telemetry = dataclasses.replace(
             telemetry, observers=(*telemetry.observers, self.events)
         )
@@ -100,6 +106,10 @@ class Harness:
 
     def app(self) -> FastAPI:
         return create_app(self.runtime)
+
+    def metric(self, name: str, **attributes: str) -> float:
+        assert self.metrics is not None
+        return metric_value(self.metrics, name, attributes)
 
 
 HarnessFactory = Callable[..., Harness]
@@ -123,6 +133,7 @@ def make_harness(tmp_path: Path) -> Iterator[HarnessFactory]:
                 "WORKSPACE_DIR": str(workspace),
                 "BROWSER_OUTPUT_DIR": str(tmp_path / "browser"),
                 "APPROVAL_TTL_SECONDS": "3600",
+                "METRICS_ENABLED": "true",
             }
         )
         store = SQLiteRuntimeStore(tmp_path / f"agentbarrier-{len(stores)}.db")

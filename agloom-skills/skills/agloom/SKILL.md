@@ -48,15 +48,15 @@ Copy this checklist and keep it current:
    the Python version, the agloom release, every core dependency range, and
    a ReAct run, a policy decision, and a loop with a scripted model. Add
    `--json` for one JSON object.
-2. Read the application's `create_agent()` call and note `model`, `tools`,
-   `pattern`, `limits`, `policy`, `checkpointer`, and `loop_policy`. Start new
+2. Read the application's `AgentConfig` and note `model`, `tools`,
+   `topology`, `limits`, `policy`, `checkpoint`, and `loop`. Start new
    work from the closest runnable example in the
    [examples directory](https://github.com/smuniharish/agloom/tree/master/examples).
 
    ```python
-   from agloom import create_agent
+   from agloom import AgentConfig, create_agent
 
-   agent = create_agent(model=model, tools=[search_orders])
+   agent = create_agent(AgentConfig(model=model, tools=[search_orders]))
    answer = agent.invoke("Which orders shipped late this week?")
    print(answer.text)
    ```
@@ -67,28 +67,46 @@ Copy this checklist and keep it current:
 
    ```python
    from agentbarrier.runtime import (
-       ArgumentCondition, ConditionOperator, PolicyEffect, PolicyRule,
-       RuntimePolicy, SQLiteRuntimeStore,
+       ArgumentCondition,
+       ConditionOperator,
+       PolicyEffect,
+       PolicyRule,
+       RuntimePolicy,
+       SQLiteRuntimeStore,
    )
-   from agloom import PolicyManager
+   from agloom import CheckpointConfig, PolicyManager
 
    policy = PolicyManager(
-       policy=RuntimePolicy(version="support-v1", rules=(
-           PolicyRule("review large refunds", PolicyEffect.REQUIRE_APPROVAL, tool="refund",
-                      conditions=(ArgumentCondition("amount", ConditionOperator.GT, 100),)),
-           PolicyRule("allow refunds", PolicyEffect.ALLOW, tool="refund"),
-           PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_*"),
-       )),
+       policy=RuntimePolicy(
+           version="support-v1",
+           rules=(
+               PolicyRule(
+                   "review large refunds",
+                   PolicyEffect.REQUIRE_APPROVAL,
+                   tool="refund",
+                   conditions=(ArgumentCondition("amount", ConditionOperator.GT, 100),),
+               ),
+               PolicyRule("allow refunds", PolicyEffect.ALLOW, tool="refund"),
+               PolicyRule("allow lookups", PolicyEffect.ALLOW, tool="lookup_*"),
+           ),
+       ),
        store=SQLiteRuntimeStore("agentbarrier.db"),
        consequential={"refund": "request_id"},
    )
-   agent = create_agent(model=model, tools=[refund, lookup_order], policy=policy,
-                        checkpointer=saver, checkpoint_authorizer=owns_thread)
+   agent = create_agent(
+       AgentConfig(
+           model=model,
+           tools=[refund, lookup_order],
+           policy=policy,
+           checkpoint=CheckpointConfig(checkpointer=saver, authorizer=owns_thread),
+       )
+   )
    ```
 
-4. Add only what the task needs: a checkpointer with a
-   `checkpoint_authorizer` for memory, approvals, and resume; a `LoopPolicy`
-   to iterate toward an objective; `observers=` for telemetry.
+4. Add only what the task needs: `CheckpointConfig(checkpointer=...,
+   authorizer=...)` for memory, approvals, and resume;
+   `LoopConfig(policy=LoopPolicy(...))` to iterate toward an objective;
+   `ObservabilityConfig(observers=[...])` for telemetry.
 5. Prove the behavior offline. Copy `assets/test_policy_rules.py` into the
    project's tests and replace its tools and policy with the application's;
    test agents with a scripted LangChain chat model rather than live calls.
@@ -97,6 +115,9 @@ Copy this checklist and keep it current:
    this second run passes.
 
 ## Choose how it executes
+
+All of these are `TopologyConfig` fields, passed as `AgentConfig(topology=...)`,
+except `limits`, which is a top-level `AgentConfig` field.
 
 | Requirement | Configuration |
 |---|---|
@@ -142,14 +163,15 @@ middleware stack.
 
 - Text or message-list input returns an `AIMessage`; mapping input returns a
   mapping with `messages`.
-- Agents with `mcp=`, `feedback=`, or `refresh=` are async only: their sync
+- Agents with `CapabilityConfig(mcp=...)`, `feedback=`, or `refresh=` are async only: their sync
   `invoke`, `invoke_loop`, `stream`, and `resume` raise `ConfigurationError`.
 - Register MCP servers with `RegisterServerRequest(...,
   refresh=RefreshPolicy(on_register=True))`, or no MCP capabilities are
   discovered.
 - A tool the policy denies for every call is never offered, and
   `execute_capability` reports it as not registered.
-- A checkpointer requires `checkpoint_authorizer(thread_id) -> bool`. A pause
+- A checkpointer requires `CheckpointConfig(authorizer=...)`, a
+  `(thread_id) -> bool` callable. A pause
   raises `ExecutionPaused`; `agent.resume(config, value)` answers it.
   Completed tools and loop iterations are not repeated.
 - Loops are off by default. With more than one iteration and no custom
@@ -160,6 +182,7 @@ middleware stack.
 - A2A handlers reject unauthenticated callers. Mount them behind
   authentication middleware, pass `A2AUser` in in-process contexts, or set
   `allow_anonymous=True` only for trusted private deployments.
-- `interrupt_before` and `interrupt_after` need exactly one explicit `pattern`.
+- `CheckpointConfig(interrupt_before=..., interrupt_after=...)` needs a
+  checkpointer and exactly one explicit `TopologyConfig(pattern=...)`.
 
 Full documentation: <https://agloom.readthedocs.io/en/latest/>

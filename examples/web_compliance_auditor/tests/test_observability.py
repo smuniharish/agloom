@@ -1,76 +1,98 @@
-"""Application telemetry built from Agloom observers."""
+"""Application telemetry built from Agloom observers and OpenTelemetry."""
 
 from __future__ import annotations
 
-import dataclasses
+import socket
 
-import httpx
 import pytest
-from backend.observability import METRICS_NAMESPACE, build_telemetry
+from backend.observability import AUDITS_METRIC, SERVICE_NAME, start_telemetry
 from backend.settings import Settings
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
-from agloom import AgentEvent, LangfuseObserver, LoggingObserver, PrometheusObserver
+from agloom import AgentEvent, LangfuseObserver, LoggingObserver, OpenTelemetryObserver
 
-SETTINGS = Settings.from_environment({"DATABASE_URL": "postgresql://db.invalid/x"})
+from .doubles import metric_value
+
+BASE = {"DATABASE_URL": "postgresql://db.invalid/x"}
+DISABLED = Settings.from_environment(BASE)
+ENABLED = Settings.from_environment({**BASE, "METRICS_ENABLED": "true"})
 
 
-def test_logs_and_metrics_are_always_observed() -> None:
-    telemetry = build_telemetry(SETTINGS, environ={})
+def test_telemetry_is_disabled_by_default() -> None:
+    telemetry = start_telemetry(DISABLED, environ={})
 
+    assert telemetry.observers == ()
+    assert telemetry.telemetry is None
+    assert telemetry.status() == {"enabled": False, "otlp": False, "langfuse": False}
+    telemetry.audits.add(1, {"verdict": "fail"})
+    telemetry.shutdown()
+    telemetry.shutdown()
+
+
+def test_agloom_and_audit_metrics_are_recorded() -> None:
+    reader = InMemoryMetricReader()
+    telemetry = start_telemetry(ENABLED, environ={}, metric_readers=(reader,))
     assert [type(observer) for observer in telemetry.observers] == [
         LoggingObserver,
-        PrometheusObserver,
+        OpenTelemetryObserver,
     ]
-    assert telemetry.status()["langfuse"] is False
-
-
-def test_metric_names_match_the_shared_dashboard() -> None:
-    telemetry = build_telemetry(SETTINGS, environ={})
     for name in ("ExecutionStarted", "TopologySelected", "ExecutionFailed"):
-        telemetry.prometheus.on_event(
+        telemetry.observers[1].on_event(
             AgentEvent(name=name, agent_id="a", run_id="r", topology="react")
         )
-    telemetry.audits.labels("fail").inc()
-    registry = telemetry.registry
+    telemetry.audits.add(1, {"verdict": "fail"})
 
-    assert (
-        registry.get_sample_value(
-            f"{METRICS_NAMESPACE}_executions_total",
-            {"status": "failed", "topology": "react"},
-        )
-        == 1
-    )
-    assert registry.get_sample_value(f"{METRICS_NAMESPACE}_active_executions") == 0
-    assert (
-        registry.get_sample_value(
-            f"{METRICS_NAMESPACE}_audits_total", {"verdict": "fail"}
-        )
-        == 1
-    )
+    failed = {"agloom.execution.status": "failed", "agloom.topology": "react"}
+    assert metric_value(reader, "agloom.executions", failed) == 1
+    assert metric_value(reader, "agloom.executions.active", {}) == 0
+    assert metric_value(reader, AUDITS_METRIC, {"verdict": "fail"}) == 1
+    assert telemetry.status() == {"enabled": True, "otlp": False, "langfuse": False}
+    data = reader.get_metrics_data()
+    assert data is not None
+    resource = data.resource_metrics[0].resource
+    assert resource.attributes["service.name"] == SERVICE_NAME
+    assert resource.attributes["service.instance.id"] == f"{socket.gethostname()}/api"
+    telemetry.shutdown()
+    telemetry.shutdown()
 
 
-def test_metrics_endpoint_serves_the_application_registry() -> None:
-    telemetry = dataclasses.replace(
-        build_telemetry(SETTINGS, environ={}), metrics_enabled=True, metrics_port=0
-    )
-    telemetry.start()
+@pytest.mark.parametrize(
+    ("endpoint", "insecure", "expected"),
+    [
+        ("http://otel-collector:4317", "true", True),
+        ("http://otel-collector:4317", None, True),
+        ("https://collector.example:4317", "false", False),
+    ],
+)
+def test_the_otlp_endpoint_configures_the_exporter(
+    endpoint: str, insecure: str | None, expected: bool
+) -> None:
+    environ = {"OTEL_EXPORTER_OTLP_ENDPOINT": endpoint, "OTEL_SERVICE_NAME": "auditor"}
+    if insecure is not None:
+        environ["OTEL_EXPORTER_OTLP_INSECURE"] = insecure
+    telemetry = start_telemetry(ENABLED, environ=environ)
     try:
-        port = telemetry.prometheus.server_port
-        assert port is not None
-        body = httpx.get(f"http://127.0.0.1:{port}/metrics", timeout=10).text
+        assert telemetry.telemetry is not None
+        config = telemetry.telemetry.config
+        assert config.otlp_endpoint == endpoint
+        assert config.otlp_insecure is expected
+        assert config.service_name == "auditor"
+        assert telemetry.status()["otlp"] is True
     finally:
         telemetry.shutdown()
 
-    assert f"{METRICS_NAMESPACE}_active_executions" in body
-    assert f"{METRICS_NAMESPACE}_audits_total" in body
+
+def test_an_invalid_otlp_insecure_flag_is_rejected() -> None:
+    with pytest.raises(ValueError, match="OTEL_EXPORTER_OTLP_INSECURE"):
+        start_telemetry(ENABLED, environ={"OTEL_EXPORTER_OTLP_INSECURE": "maybe"})
 
 
 def test_langfuse_is_enabled_by_a_complete_key_pair(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("LANGFUSE_TRACING_ENABLED", "false")
-    telemetry = build_telemetry(
-        SETTINGS,
+    telemetry = start_telemetry(
+        ENABLED,
         environ={
             "LANGFUSE_PUBLIC_KEY": "pk-lf-test",
             "LANGFUSE_SECRET_KEY": "sk-lf-test",
@@ -79,10 +101,12 @@ def test_langfuse_is_enabled_by_a_complete_key_pair(
     )
     try:
         assert isinstance(telemetry.langfuse, LangfuseObserver)
+        assert telemetry.observers[-1] is telemetry.langfuse
+        assert telemetry.status()["langfuse"] is True
     finally:
         telemetry.shutdown()
 
 
 def test_a_single_langfuse_key_is_a_configuration_error() -> None:
     with pytest.raises(ValueError, match="configured together"):
-        build_telemetry(SETTINGS, environ={"LANGFUSE_SECRET_KEY": "sk-lf-test"})
+        start_telemetry(ENABLED, environ={"LANGFUSE_SECRET_KEY": "sk-lf-test"})

@@ -17,10 +17,14 @@ from fastmcp import FastMCP
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
 from agloom import (
+    AgentConfig,
+    CapabilityConfig,
     CapabilityKind,
     CapabilityResolutionError,
     ConfigurationError,
+    ObservabilityConfig,
     PolicyManager,
+    TopologyConfig,
     create_agent,
 )
 from agloom.capabilities.providers import MCPCapability, mcp_descriptors
@@ -102,7 +106,13 @@ async def test_agent_routes_and_calls_mcp_tools(
     runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
 ) -> None:
     scripted = model(calling("ops__service_status", {"service": "billing"}))
-    agent = create_agent(model=scripted, pattern="react", mcp=runtime)
+    agent = create_agent(
+        AgentConfig(
+            model=scripted,
+            topology=TopologyConfig(pattern="react"),
+            capabilities=CapabilityConfig(mcp=runtime),
+        )
+    )
     selection = await agent.aroute_capabilities("check billing")
     assert "ops__service_status" in selection.tool_names
     answer = await agent.ainvoke("Check billing status.")
@@ -115,7 +125,9 @@ async def test_agent_routes_and_calls_mcp_tools(
 async def test_execute_mcp_capabilities(
     runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
 ) -> None:
-    agent = create_agent(model=model(), mcp=runtime)
+    agent = create_agent(
+        AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=runtime))
+    )
     status = await agent.aexecute_capability("ops__service_status", {"service": "api"})
     assert "api is healthy" in str(status)
     resource = await agent.aexecute_capability("mcp:ops:resource:docs://runbook")
@@ -155,7 +167,12 @@ async def test_mcp_tools_under_policy(
         )
         scripted = model(calling("ops__restart", {"service": "api"}))
         agent = create_agent(
-            model=scripted, pattern="react", mcp=runtime, policy=policy
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="react"),
+                capabilities=CapabilityConfig(mcp=runtime),
+                policy=policy,
+            )
         )
         names = (await agent.aroute_capabilities("anything")).names
         assert "ops__wipe_disk" not in names
@@ -187,11 +204,13 @@ async def test_explainability_keeps_routed_tools(
     try:
         scripted = model(lambda call: "done")
         agent = create_agent(
-            model=scripted,
-            tools=[local_lookup],
-            pattern="react",
-            mcp=runtime,
-            explainability=xai,
+            AgentConfig(
+                model=scripted,
+                tools=[local_lookup],
+                topology=TopologyConfig(pattern="react"),
+                capabilities=CapabilityConfig(mcp=runtime),
+                observability=ObservabilityConfig(explainability=xai),
+            )
         )
         await agent.ainvoke("Check the billing service status.")
         assert {"local_lookup", "ops__service_status"} <= set(scripted.calls[0].tools)

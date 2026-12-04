@@ -12,7 +12,13 @@ Run:
 
 from _support import real_model, verified_text
 
-from agloom import LoopPolicy, LoopTerminationReason, create_agent
+from agloom import (
+    AgentConfig,
+    LoopConfig,
+    LoopPolicy,
+    LoopTerminationReason,
+    create_agent,
+)
 
 OBJECTIVE = "List exactly three benefits of code review as a numbered list."
 
@@ -20,12 +26,14 @@ OBJECTIVE = "List exactly three benefits of code review as a numbered list."
 def main() -> None:
     model = real_model()
 
-    one_shot = create_agent(model=model).invoke_loop(OBJECTIVE)
+    one_shot = create_agent(AgentConfig(model=model)).invoke_loop(OBJECTIVE)
     assert one_shot.state.iteration == 1
     assert one_shot.state.termination_reason is LoopTerminationReason.ONE_SHOT_COMPLETE
     print(f"Default policy: {one_shot.state.termination_reason} after 1 iteration")
 
-    agent = create_agent(model=model, loop_policy=LoopPolicy(max_iterations=4))
+    agent = create_agent(
+        AgentConfig(model=model, loop=LoopConfig(policy=LoopPolicy(max_iterations=4)))
+    )
     result = agent.invoke_loop(OBJECTIVE)
 
     state = result.state

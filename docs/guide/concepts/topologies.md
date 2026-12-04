@@ -52,7 +52,13 @@ Reasoning interleaved with tool calls: LangChain's `create_agent` loop of
 requests that need tools but no further structure.
 
 ```python
-agent = create_agent(model=model, tools=[order_status], pattern="react")
+from agloom import AgentConfig, TopologyConfig, create_agent
+
+agent = create_agent(
+    AgentConfig(
+        model=model, tools=[order_status], topology=TopologyConfig(pattern="react")
+    )
+)
 ```
 
 ??? example "examples/04_react_tools.py"
@@ -74,16 +80,20 @@ assignment and the completed work. The loop ends at `FINISH` or after
 answer from the workers' results when the supervisor did not.
 
 ```python
-from agloom import WorkerSpec, create_agent
+from agloom import AgentConfig, TopologyConfig, WorkerSpec, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=[search_logs, query_metrics],
-    pattern="supervisor",
-    workers=[
-        WorkerSpec(name="logs", description="Investigates application logs."),
-        WorkerSpec(name="metrics", description="Analyzes service metrics."),
-    ],
+    AgentConfig(
+        model=model,
+        tools=[search_logs, query_metrics],
+        topology=TopologyConfig(
+            pattern="supervisor",
+            workers=[
+                WorkerSpec(name="logs", description="Investigates application logs."),
+                WorkerSpec(name="metrics", description="Analyzes service metrics."),
+            ],
+        ),
+    )
 )
 ```
 
@@ -107,16 +117,26 @@ stage runs. Without configured or proposed stages, the stages are analyze,
 draft, and finalize.
 
 ```python
-from agloom import PipelineStage, create_agent
+from agloom import AgentConfig, PipelineStage, TopologyConfig, create_agent
 
 agent = create_agent(
-    model=model,
-    pattern="pipeline",
-    stages=[
-        PipelineStage(name="extract", instruction="Extract every requirement."),
-        PipelineStage(name="draft", instruction="Draft a response meeting them."),
-        PipelineStage(name="polish", instruction="Tighten the wording.", transform=str.strip),
-    ],
+    AgentConfig(
+        model=model,
+        topology=TopologyConfig(
+            pattern="pipeline",
+            stages=[
+                PipelineStage(name="extract", instruction="Extract every requirement."),
+                PipelineStage(
+                    name="draft", instruction="Draft a response meeting them."
+                ),
+                PipelineStage(
+                    name="polish",
+                    instruction="Tighten the wording.",
+                    transform=str.strip,
+                ),
+            ],
+        ),
+    )
 )
 ```
 
@@ -144,13 +164,15 @@ are complete as one **wave**. Steps of a wave run in parallel, bounded by
 next wave; `synthesize` combines all step results into the answer.
 
 ```python
-from agloom import ExecutionLimits, create_agent
+from agloom import AgentConfig, ExecutionLimits, TopologyConfig, create_agent
 
 agent = create_agent(
-    model=model,
-    tools=tools,
-    pattern="planner",
-    limits=ExecutionLimits(max_plan_steps=6, max_workers=3),
+    AgentConfig(
+        model=model,
+        tools=tools,
+        topology=TopologyConfig(pattern="planner"),
+        limits=ExecutionLimits(max_plan_steps=6, max_workers=3),
+    )
 )
 ```
 
@@ -175,7 +197,11 @@ as soon as a review approves the answer, or after `max_reflections`
 review-and-revise rounds (1 to 5).
 
 ```python
-agent = create_agent(model=model, pattern="reflection", max_reflections=2)
+agent = create_agent(
+    AgentConfig(
+        model=model, topology=TopologyConfig(pattern="reflection", max_reflections=2)
+    )
+)
 ```
 
 Reflection improves one answer within one execution. To judge whether a whole
@@ -201,13 +227,17 @@ did. `STOP` is reserved and cannot name a worker.
 
 ```python
 agent = create_agent(
-    model=model,
-    pattern="swarm",
-    workers=[
-        WorkerSpec(name="triage", description="Classifies the request."),
-        WorkerSpec(name="billing", description="Resolves billing questions."),
-        WorkerSpec(name="technical", description="Resolves technical issues."),
-    ],
+    AgentConfig(
+        model=model,
+        topology=TopologyConfig(
+            pattern="swarm",
+            workers=[
+                WorkerSpec(name="triage", description="Classifies the request."),
+                WorkerSpec(name="billing", description="Resolves billing questions."),
+                WorkerSpec(name="technical", description="Resolves technical issues."),
+            ],
+        ),
+    )
 )
 ```
 
@@ -232,13 +262,19 @@ question, such as security, cost, and reliability reviews of a design.
 
 ```python
 agent = create_agent(
-    model=model,
-    pattern="blackboard",
-    workers=[
-        WorkerSpec(name="security", description="Reviews security risks."),
-        WorkerSpec(name="cost", description="Estimates cost impact."),
-        WorkerSpec(name="reliability", description="Assesses reliability risks."),
-    ],
+    AgentConfig(
+        model=model,
+        topology=TopologyConfig(
+            pattern="blackboard",
+            workers=[
+                WorkerSpec(name="security", description="Reviews security risks."),
+                WorkerSpec(name="cost", description="Estimates cost impact."),
+                WorkerSpec(
+                    name="reliability", description="Assesses reliability risks."
+                ),
+            ],
+        ),
+    )
 )
 ```
 
@@ -259,14 +295,15 @@ share the agent's workers, stages, and system prompt.
 
 ```python
 agent = create_agent(
-    model=model,
-    tools=tools,
-    pattern="hybrid",
-    composition=["react", "reflection"],
+    AgentConfig(
+        model=model,
+        tools=tools,
+        topology=TopologyConfig(pattern="hybrid", composition=["react", "reflection"]),
+    )
 )
 ```
 
-`composition=` is valid only when Hybrid can be selected. Breakpoints apply to
+`composition` is valid only when Hybrid can be selected. Breakpoints apply to
 the `child_<i>_<topology>` nodes, not to nodes inside the children.
 
 ??? example "examples/10_hybrid.py"

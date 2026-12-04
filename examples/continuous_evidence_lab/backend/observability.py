@@ -1,25 +1,37 @@
-"""Environment-driven telemetry shared by every agent of one process."""
+"""Environment-driven telemetry shared by every agent of one process.
+
+Spans and metrics go through `agloom.Telemetry` and are exported over OTLP to
+the shared OpenTelemetry Collector when `OTEL_EXPORTER_OTLP_ENDPOINT` is set.
+Next to Agloom's `agloom.*` instruments, the lab records
+`continuous_evidence_lab.runs{status}`, `continuous_evidence_lab.decisions{decision}`,
+and the `continuous_evidence_lab.quality` gauge.
+"""
 
 from __future__ import annotations
 
 import logging
 import os
+import socket
+import threading
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 
-from prometheus_client import Counter, Gauge
+from opentelemetry.metrics import Meter, NoOpMeterProvider
+from opentelemetry.sdk.metrics.export import MetricReader
 
-from agloom import LangfuseObserver, LoggingObserver, Observer, PrometheusObserver
+from agloom import (
+    LangfuseObserver,
+    LoggingObserver,
+    Observer,
+    Telemetry,
+    TelemetryConfig,
+)
 
 from .config import env_flag
 
 APPLICATION_ID = "continuous-evidence-lab"
-METRICS_NAMESPACE = "agloom_continuous_evidence_lab"
-DEFAULT_METRICS_PORT = 9470
-
-RUNS = Counter("continuous_evidence_runs_total", "Evidence runs by outcome", ["status"])
-QUALITY = Gauge("continuous_evidence_quality", "Latest validated evidence quality")
-DECISIONS = Counter(
-    "continuous_evidence_decisions_total", "Reviewer decisions", ["decision"]
-)
+SERVICE_NAME = APPLICATION_ID
+METER_NAME = "continuous_evidence_lab"
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -28,8 +40,8 @@ def observability_enabled() -> bool:
     return env_flag("OBSERVABILITY_ENABLED")
 
 
-def metrics_port() -> int:
-    return int(os.getenv("METRICS_PORT", str(DEFAULT_METRICS_PORT)))
+def otlp_endpoint() -> str | None:
+    return os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip() or None
 
 
 def _langfuse_keys() -> tuple[str | None, str | None]:
@@ -42,44 +54,88 @@ def _langfuse_keys() -> tuple[str | None, str | None]:
     return public_key, secret_key
 
 
-class Telemetry:
-    """Logging, Prometheus, and optional Langfuse observers of one process."""
+def telemetry_config(
+    component: str, *, metric_readers: Sequence[MetricReader] = ()
+) -> TelemetryConfig:
+    """The OpenTelemetry configuration of one process (`api` or `worker`)."""
+    return TelemetryConfig(
+        service_name=os.getenv("OTEL_SERVICE_NAME", "").strip() or SERVICE_NAME,
+        resource_attributes={
+            "service.instance.id": f"{socket.gethostname()}/{component}"
+        },
+        otlp_endpoint=otlp_endpoint(),
+        otlp_insecure=env_flag("OTEL_EXPORTER_OTLP_INSECURE"),
+        metric_readers=tuple(metric_readers),
+    )
 
-    def __init__(self, observers: tuple[Observer, ...] = ()) -> None:
-        self.observers = observers
 
-    def flush(self) -> None:
-        for observer in self.observers:
-            try:
-                observer.flush()
-            except Exception:
-                _LOGGER.exception("telemetry flush failed")
+class LabMetrics:
+    """The lab's own instruments; every attribute value is a bounded status."""
+
+    def __init__(self, meter: Meter) -> None:
+        self.runs = meter.create_counter(
+            f"{METER_NAME}.runs",
+            unit="{run}",
+            description="Evidence runs by outcome.",
+        )
+        self.decisions = meter.create_counter(
+            f"{METER_NAME}.decisions",
+            unit="{decision}",
+            description="Reviewer decisions.",
+        )
+        self.quality = meter.create_gauge(
+            f"{METER_NAME}.quality",
+            unit="1",
+            description="Latest validated evidence quality.",
+        )
+
+
+def _noop_metrics() -> LabMetrics:
+    return LabMetrics(NoOpMeterProvider().get_meter(METER_NAME))
+
+
+@dataclass(frozen=True)
+class AppTelemetry:
+    """Logging, OpenTelemetry, and optional Langfuse observers of one process."""
+
+    observers: tuple[Observer, ...] = ()
+    telemetry: Telemetry | None = None
+    metrics: LabMetrics = field(default_factory=_noop_metrics)
+    _closed: threading.Event = field(
+        default_factory=threading.Event, init=False, repr=False, compare=False
+    )
 
     def shutdown(self) -> None:
+        """Flush and stop observers in reverse order, then the providers.
+
+        One failing observer never blocks the others; later calls do nothing.
+        """
+        if self._closed.is_set():
+            return
+        self._closed.set()
         for observer in reversed(self.observers):
             try:
+                observer.flush()
                 observer.shutdown()
             except Exception:
                 _LOGGER.exception("telemetry shutdown failed")
+        if self.telemetry is not None:
+            self.telemetry.shutdown()
 
 
-_PROCESS_TELEMETRY: Telemetry | None = None
+def start_telemetry(
+    component: str, *, metric_readers: Sequence[MetricReader] = ()
+) -> AppTelemetry:
+    """Create the configured observers and OpenTelemetry providers.
 
-
-def process_telemetry(component: str) -> Telemetry:
-    """Return this process's telemetry, starting the metrics server once."""
-    global _PROCESS_TELEMETRY
-    if _PROCESS_TELEMETRY is not None:
-        return _PROCESS_TELEMETRY
+    Returns no observers unless `OBSERVABILITY_ENABLED` is true; Langfuse is
+    added only when both Langfuse keys are configured.
+    """
     if not observability_enabled():
-        _PROCESS_TELEMETRY = Telemetry()
-        return _PROCESS_TELEMETRY
+        return AppTelemetry()
     public_key, secret_key = _langfuse_keys()
-    prometheus = PrometheusObserver(namespace=METRICS_NAMESPACE)
-    prometheus.start_http_server(
-        metrics_port(), address=os.getenv("METRICS_HOST", "127.0.0.1")
-    )
-    observers: list[Observer] = [LoggingObserver(), prometheus]
+    telemetry = Telemetry(telemetry_config(component, metric_readers=metric_readers))
+    observers: list[Observer] = [LoggingObserver(), telemetry.observer()]
     if public_key and secret_key:
         observers.append(
             LangfuseObserver(
@@ -92,8 +148,27 @@ def process_telemetry(component: str) -> Telemetry:
                 },
             )
         )
-    _PROCESS_TELEMETRY = Telemetry(tuple(observers))
-    return _PROCESS_TELEMETRY
+    return AppTelemetry(
+        observers=tuple(observers),
+        telemetry=telemetry,
+        metrics=LabMetrics(telemetry.meter_provider.get_meter(METER_NAME)),
+    )
+
+
+_PROCESS_TELEMETRY: AppTelemetry | None = None
+_PROCESS_LOCK = threading.Lock()
+
+
+def process_telemetry(component: str) -> AppTelemetry:
+    """Return this process's telemetry, creating it on first use.
+
+    An in-process worker shares the API's telemetry.
+    """
+    global _PROCESS_TELEMETRY
+    with _PROCESS_LOCK:
+        if _PROCESS_TELEMETRY is None:
+            _PROCESS_TELEMETRY = start_telemetry(component)
+        return _PROCESS_TELEMETRY
 
 
 def observability_status() -> dict[str, object]:
@@ -103,7 +178,6 @@ def observability_status() -> dict[str, object]:
     secret_key = os.getenv("LANGFUSE_SECRET_KEY")
     return {
         "enabled": enabled,
-        "prometheus": enabled,
-        "metrics_port": metrics_port(),
+        "otlp": enabled and otlp_endpoint() is not None,
         "langfuse": enabled and bool(public_key) and bool(secret_key),
     }

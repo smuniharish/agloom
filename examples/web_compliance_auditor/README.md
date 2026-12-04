@@ -26,7 +26,7 @@ and stops it in reverse order:
 
 | Component | Role |
 |---|---|
-| `create_agent(pattern="react")` | Writes the audit; it may search the policies with the local `search_policies` tool. |
+| `create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))` | Writes the audit; it may search the policies with the local `search_policies` tool. |
 | `agent.with_structured_output(AuditReport, repair=model)` | xstructured parsing, validation, and one repair attempt. |
 | `MCPRuntime` (mcp-capability-router 3) | Built from a `RuntimeConfig` (at most three concurrent server operations, a 30-second `ResiliencePolicy` timeout). Registers the Playwright, filesystem, and Everything stdio servers in the FastAPI lifespan with `register(RegisterServerRequest(..., refresh=RefreshPolicy(on_register=True)))`, so their tools, resources, and prompts are discovered before the first request; `"keep_alive": false` stops the server processes when the runtime closes. |
 | `DefaultCapabilityRouter` with a local-tools filter | Audited pages are untrusted, so the model gets no browsing or file tools; the application collects that evidence itself. |
@@ -35,7 +35,7 @@ and stops it in reverse order:
 | `PolicyManager` | agentbarrier policy for every tool call and for recording audits (`PostgresRuntimeStore`). |
 | `RefreshEngine` (refresh-engine 2) | Built from a `RefreshEngineConfig` with the `PolicyFileSource` (`ResourceSource`), `IndexOperation` (`RefreshOperation`), and `PostgresRefreshStore` (`StateStore`); keeps the policy index in sync with `data/policies.json`, applying edits and removals incrementally, and stores fingerprints in PostgreSQL. |
 | `FeedbackManager` (feedback-manager 0.3) | Receives `SubmitFeedbackRequest`s and stores reviewer ratings and corrections in PostgreSQL (`PostgresFeedbackStore`, idempotent per tenant). |
-| Observers | Structured logs, Prometheus metrics under `agloom_web_compliance_auditor_*` (including `agloom_web_compliance_auditor_audits_total{verdict}`), and Langfuse traces when keys are configured (`backend/observability.py`; the project installs `agloom[langfuse]`). |
+| Observers | When `METRICS_ENABLED` is set: structured logs, OpenTelemetry spans and metrics from `agloom.Telemetry` exported over OTLP to the shared OpenTelemetry Collector (service `web-compliance-auditor`; Agloom's `agloom.executions`, `agloom.execution.duration`, `agloom.policy.actions{agloom.policy.outcome}`, ... plus the application's `web_compliance_auditor.audits{verdict}`), and Langfuse traces when keys are configured (`backend/observability.py`; the project installs `agloom[langfuse]`). |
 
 ## Audit flow
 
@@ -130,9 +130,12 @@ docker compose up --build
 ```
 
 Open `http://localhost:5176` and audit `http://target-site`. The API is on port
-8003 and metrics on 9467. The backend joins the shared
-`agloom-observability_default` network, so start `examples/observability` first
-(or remove that network from `compose.yaml`). The database image is
+8003. The backend joins the shared `agloom-observability_default` network and
+exports spans and metrics over OTLP to its `otel-collector:4317`, so start
+`examples/observability` first (or remove that network and the
+`OTEL_EXPORTER_OTLP_*` variables from `compose.yaml`). The Collector serves the
+metrics to Prometheus with `job="web-compliance-auditor"`, for example
+`agloom_executions_total` and `web_compliance_auditor_audits_total{verdict}`. The database image is
 `pgvector/pgvector:pg18` (PostgreSQL 18). It keeps its data in
 `/var/lib/postgresql/18/docker`, so the `postgres_data` volume is mounted at
 `/var/lib/postgresql`. A volume from an older PostgreSQL major version is not
@@ -164,7 +167,8 @@ cd frontend; npm install; npm run dev            # http://localhost:5176
 | `WORKSPACE_DIR` | `./workspace` | Filesystem MCP root. |
 | `MCP_SERVER_LAUNCHER` | `npx` | `installed` runs preinstalled server executables. |
 | `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. |
-| `METRICS_ENABLED`, `METRICS_HOST`, `METRICS_PORT` | `false`, `127.0.0.1`, `9467` | Prometheus endpoint. |
+| `METRICS_ENABLED` | `false` | Structured logs, OpenTelemetry, and Langfuse observers. |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_SERVICE_NAME` | unset, `true` for `http://`, `web-compliance-auditor` | OTLP gRPC export to an OpenTelemetry Collector; nothing is exported without an endpoint. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | | Langfuse tracing (both keys or none). |
 | `AUDIT_TIMEOUT_SECONDS`, `APPROVAL_TTL_SECONDS` | `240`, `86400` | Request deadline and approval window. |
 
