@@ -97,6 +97,10 @@ All notable changes to Agloom are documented in this file. The format follows
   `AgentEvent.topology`, matching the `stream_mode="custom"` chunks; for
   example, `TopologySelected` reports `payload["topology"]` for an explicit
   pattern.
+- The package description, keywords, README, and documentation describe
+  Agloom by its capabilities: adaptive execution and orchestration for
+  autonomous AI agents. LangChain and LangGraph are documented as the
+  underlying runtime and integration ecosystem.
 
 ### Fixed
 

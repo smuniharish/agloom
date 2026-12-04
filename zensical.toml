@@ -3,7 +3,7 @@
 
 [project]
 site_name = "Agloom"
-site_description = "Agloom is an agent harness for LangChain and LangGraph: task-aware execution, policy-governed tools, Loop Engineering, MCP, A2A, and OpenTelemetry."
+site_description = "Adaptive execution and orchestration for autonomous AI agent systems: execution topology selection, governed tool use, objective-driven loops, MCP, A2A, and OpenTelemetry."
 site_url = "https://agloom.readthedocs.io/en/latest/"
 site_author = "S Muni Harish"
 repo_name = "smuniharish/agloom"

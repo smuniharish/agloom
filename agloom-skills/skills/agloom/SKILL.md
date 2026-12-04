@@ -25,10 +25,11 @@ metadata:
 
 # Agloom
 
-Agloom turns one `create_agent()` call into an agent that analyzes each task,
-answers simple requests directly, and runs complex work through one of eight
-topologies. It is a LangChain `Runnable` built on LangChain and LangGraph. The
-application owns models, credentials, tools, persistence, and deployment.
+Agloom provides adaptive execution and orchestration for autonomous AI agents.
+One `create_agent()` call returns an agent that analyzes each task, answers
+simple requests directly, and runs complex work through one of eight
+topologies. The agent is a standard LangChain `Runnable`. The application owns
+models, credentials, tools, persistence, and deployment.
 
 ## Workflow
 

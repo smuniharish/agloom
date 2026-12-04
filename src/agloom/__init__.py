@@ -1,4 +1,4 @@
-"""Agloom: task-aware execution, policy-governed tools, and Loop Engineering.
+"""Agloom: intelligent execution for autonomous AI agents.
 
 Build agents with [`create_agent`][agloom.create_agent] from one
 [`AgentConfig`][agloom.AgentConfig].

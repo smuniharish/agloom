@@ -5,22 +5,24 @@ build-backend = "uv_build"
 [project]
 name = "agloom"
 version = "3.0.0"
-description = "Production-grade agent harness for LangChain and LangGraph: DIRECT and eight-topology task-aware execution, policy-governed tools, A2A, OpenTelemetry, and Loop Engineering."
+description = "Adaptive execution and orchestration for autonomous AI agents, including governed tool use and complex multi-step workflows."
 readme = "README.md"
 requires-python = ">=3.12"
 license = "Apache-2.0"
 license-files = ["LICENSE"]
 authors = [{ name = "S Muni Harish", email = "samamuniharish@gmail.com" }]
 keywords = [
-  "agents",
-  "agentbarrier",
+  "a2a",
+  "adaptive-execution",
+  "agent-execution",
+  "agent-orchestration",
+  "ai-agents",
+  "autonomous-agents",
   "langchain",
   "langgraph",
-  "loop-engineering",
   "mcp",
-  "orchestration",
-  "policy",
-  "topology",
+  "multi-agent",
+  "tool-governance",
 ]
 classifiers = [
   "Development Status :: 5 - Production/Stable",

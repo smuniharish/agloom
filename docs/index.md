@@ -7,10 +7,10 @@ hide:
 
 # Agloom
 
-<p class="agloom-tagline">The agent harness for LangChain and LangGraph. Agloom
-chooses the right execution structure for every request, checks every tool call
-against an explicit policy, and keeps working until the <em>objective</em> is
-met, within budgets you set.</p>
+<p class="agloom-tagline">Build and operate autonomous agent systems with adaptive
+execution and orchestration. Agloom chooses the right execution structure for
+every request, checks every tool call against an explicit policy, and keeps
+working until the <em>objective</em> is met, within budgets you set.</p>
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Why Agloom](why-agloom.md){ .md-button }
@@ -20,10 +20,13 @@ met, within budgets you set.</p>
 
 ## What is Agloom?
 
-Agloom is a Python library. You give it a LangChain chat model, your tools, and
-optional policies, budgets, and integrations in one
-[`AgentConfig`](api/agent.md#agloom.AgentConfig); [`create_agent`](api/agent.md#agloom.create_agent)
-returns an agent that is a standard LangChain `Runnable`.
+Agloom is a package for the intelligent execution and orchestration of
+autonomous AI agents. It provides adaptive execution, orchestration, tool
+governance, and operational capabilities for complex agent systems. You
+describe an agent in one [`AgentConfig`](api/agent.md#agloom.AgentConfig): a
+chat model, your tools, and optional policies, budgets, and integrations.
+[`create_agent`](api/agent.md#agloom.create_agent) returns the agent, which is
+a standard LangChain `Runnable` and composes with the code you already have.
 
 ```python
 from agloom import AgentConfig, create_agent
@@ -45,7 +48,7 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
 
 <div class="grid cards" markdown>
 
--   :material-source-branch: **Task-aware execution**
+-   :material-source-branch: **Adaptive execution**
 
     ---
 
@@ -55,7 +58,7 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
 
     [:octicons-arrow-right-24: Execution selection](concepts/execution-selection.md)
 
--   :material-shield-check-outline: **Policy-governed tools**
+-   :material-shield-check-outline: **Tool governance**
 
     ---
 
@@ -64,39 +67,40 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
 
     [:octicons-arrow-right-24: Policies and approvals](concepts/policies.md)
 
--   :material-sync: **Loop Engineering**
+-   :material-sync: **Objective-driven loops**
 
     ---
 
-    An outer loop evaluates the objective, adapts within budgets, and stops
+    Loop Engineering evaluates the objective, adapts within budgets, and stops
     with a typed reason. One-shot by default, at no extra cost.
 
     [:octicons-arrow-right-24: Loop Engineering](concepts/loop-engineering.md)
 
--   :material-transit-connection-variant: **One capability catalog**
+-   :material-transit-connection-variant: **Agent-to-tool interoperability**
 
     ---
 
-    LangChain tools, application services, and MCP tools, resources, and
-    prompts, filtered and ranked for each request.
+    Local tools, application services, and MCP tools, resources, and prompts
+    share one catalog, filtered and ranked for each request.
 
     [:octicons-arrow-right-24: Tools and capabilities](concepts/capabilities.md)
 
--   :material-lan-connect: **Integrations**
+-   :material-lan-connect: **Agent-to-agent interoperability**
 
     ---
 
-    LangChain middleware, MCP, A2A, OpenTelemetry, Langfuse, and the Agloom
-    ecosystem packages.
+    Serve agents over A2A with fail-closed authentication, and call remote
+    agents through a policy-governed tool.
 
-    [:octicons-arrow-right-24: Integrations](integrations/index.md)
+    [:octicons-arrow-right-24: Agent-to-agent communication](integrations/a2a.md)
 
--   :material-server-network: **Production runtime**
+-   :material-server-network: **Reliability and operations**
 
     ---
 
-    Checkpointed resume, human-in-the-loop, streaming, cancellation, bounded
-    recursion, structured output, traces, metrics, and logs.
+    Checkpointed resume, human-in-the-loop, conversation memory, streaming,
+    cancellation, bounded recursion, structured output, traces, metrics, and
+    logs.
 
     [:octicons-arrow-right-24: Deploy to production](guides/production.md)
 
