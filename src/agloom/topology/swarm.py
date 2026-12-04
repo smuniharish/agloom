@@ -136,6 +136,8 @@ class SwarmTopology:
                     lambda state, result, author=worker.name: advance(
                         state, result, author
                     ),
+                    worker=worker.name,
+                    topology=self.name,
                 ),
             )
             builder.add_conditional_edges(

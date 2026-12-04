@@ -82,6 +82,8 @@ class BlackboardTopology:
                     lambda state, result, author=worker.name: {
                         "board": {author: agent_text(result)}
                     },
+                    worker=worker.name,
+                    topology=self.name,
                 ),
             )
             contributors.append(contributor_id)

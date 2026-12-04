@@ -163,6 +163,8 @@ class SupervisorTopology:
                         ],
                         "handoffs": state.get("handoffs", 0) + 1,
                     },
+                    worker=worker.name,
+                    topology=self.name,
                 ),
             )
             builder.add_edge(ids[worker.name], "supervisor")

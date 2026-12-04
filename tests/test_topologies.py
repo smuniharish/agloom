@@ -12,13 +12,16 @@ from hypothesis import given
 from hypothesis import strategies as st
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import tool
+from langgraph.types import interrupt
 
 from agloom import (
     BREAKPOINT_INTERRUPT,
     ArchitectureCompiler,
     ArchitectureSpec,
+    CancellationError,
     CompilationError,
     ConfigurationError,
+    EventName,
     ExecutionError,
     ExecutionLimits,
     ExecutionPaused,
@@ -43,7 +46,7 @@ from agloom.topology._shared import (
 from agloom.topology.planner import PlanStep, ready_steps, validate_plan
 from agloom.topology.supervisor import SupervisorTopology
 from agloom.topology.swarm import SwarmTopology
-from helpers import Call, ScriptedChatModel, allow_threads, tool_call
+from helpers import Call, EventLog, ScriptedChatModel, allow_threads, tool_call
 
 Rule = tuple[Callable[[Call], bool], Any]
 
@@ -261,6 +264,158 @@ class TestSupervisor:
                 pattern="supervisor",
                 workers=[WorkerSpec(name="FINISH", description="x")],
             )
+
+
+class TestWorkerLifecycle:
+    @staticmethod
+    def worker_events(events: EventLog) -> list[tuple[str, str]]:
+        return [
+            (event.name, event.payload["worker"])
+            for event in events
+            if event.name.startswith("Worker")
+        ]
+
+    @staticmethod
+    def supervisor(worker_reply: Callable[[Call], Any]) -> Callable[[Call], Any]:
+        return script(
+            (
+                lambda call: (
+                    call.wants("SupervisorRoute") and "[researcher]" in call.prompt
+                ),
+                tool_call("SupervisorRoute", {"next": "FINISH", "final_answer": "42."}),
+            ),
+            (
+                wants("SupervisorRoute"),
+                tool_call(
+                    "SupervisorRoute", {"next": "researcher", "assignment": "Find it."}
+                ),
+            ),
+            (system_has("You are researcher"), worker_reply),
+        )
+
+    def test_workers_report_start_and_completion_with_topology(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        events = EventLog()
+        agent = create_agent(
+            model=model(self.supervisor(lambda call: "The answer is 42.")),
+            pattern="supervisor",
+            workers=[RESEARCHER, WRITER],
+            observers=[events],
+        )
+        assert agent.invoke("What is the answer?").text == "42."
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_COMPLETED, "researcher"),
+        ]
+        completed = next(e for e in events if e.name == EventName.WORKER_COMPLETED)
+        assert completed.topology == "supervisor"
+        assert completed.payload["node"] == "worker_0_researcher"
+        assert completed.payload["duration_seconds"] >= 0
+
+    def test_parallel_blackboard_workers_each_report(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        events = EventLog()
+        agent = create_agent(
+            model=model(
+                script(
+                    (system_has("Combine the board"), "Combined."),
+                    (anything, "A finding."),
+                )
+            ),
+            pattern="blackboard",
+            workers=[RESEARCHER, WRITER],
+            observers=[events],
+        )
+        assert agent.invoke("Study it").text == "Combined."
+        completed = sorted(
+            worker
+            for name, worker in self.worker_events(events)
+            if name == EventName.WORKER_COMPLETED
+        )
+        assert completed == ["researcher", "writer"]
+
+    def test_failing_workers_report_the_error_type(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def broken(call: Call) -> Any:
+            raise RuntimeError("secret detail")
+
+        events = EventLog()
+        agent = create_agent(
+            model=model(self.supervisor(broken)),
+            pattern="supervisor",
+            workers=[RESEARCHER, WRITER],
+            observers=[events],
+        )
+        with pytest.raises(ExecutionError, match="RuntimeError"):
+            agent.invoke("What is the answer?")
+        failed = [e for e in events if e.name == EventName.WORKER_FAILED]
+        assert failed
+        assert failed[0].payload["error"] == "RuntimeError"
+        assert "secret detail" not in str(dict(failed[0].payload))
+
+    def test_stopped_workers_report_cancellation(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        agents: list[Any] = []
+
+        def stop_then_use_a_tool(call: Call) -> Any:
+            agents[0].stop()
+            return tool_call("add", {"a": 1, "b": 2})
+
+        events = EventLog()
+        agents.append(
+            create_agent(
+                model=model(self.supervisor(stop_then_use_a_tool)),
+                tools=[add],
+                pattern="supervisor",
+                workers=[RESEARCHER, WRITER],
+                observers=[events],
+            )
+        )
+        with pytest.raises(CancellationError):
+            agents[0].invoke("What is the answer?")
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_CANCELLED, "researcher"),
+        ]
+        assert EventName.EXECUTION_CANCELLED in events.names
+
+    def test_paused_workers_restart_on_resume_without_a_terminal_event(
+        self, model: Callable[..., ScriptedChatModel], saver: Any
+    ) -> None:
+        @tool
+        def ask(question: str) -> str:
+            """Ask a human."""
+            return str(interrupt(question))
+
+        def researcher(call: Call) -> Any:
+            if call.last.type == "tool":
+                return f"Human said {call.last.text}."
+            return tool_call("ask", {"question": "Which answer?"})
+
+        events = EventLog()
+        agent = create_agent(
+            model=model(self.supervisor(researcher)),
+            tools=[ask],
+            pattern="supervisor",
+            workers=[RESEARCHER, WRITER],
+            observers=[events],
+            checkpointer=saver,
+            checkpoint_authorizer=allow_threads,
+        )
+        config = {"configurable": {"thread_id": "worker-pause"}}
+        with pytest.raises(ExecutionPaused):
+            agent.invoke("What is the answer?", config)
+        assert self.worker_events(events) == [(EventName.WORKER_STARTED, "researcher")]
+        assert agent.resume(config, "42").text == "42."
+        assert self.worker_events(events) == [
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_STARTED, "researcher"),
+            (EventName.WORKER_COMPLETED, "researcher"),
+        ]
 
 
 class TestSwarm:

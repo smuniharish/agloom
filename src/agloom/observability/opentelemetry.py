@@ -21,7 +21,9 @@ from agloom.observability.base import Observer
 from agloom.observability.events import AgentEvent, EventName
 
 _INSTRUMENTATION = "agloom.observability"
-_ERROR_EVENTS = frozenset({EventName.EXECUTION_FAILED, EventName.ACTION_FAILED})
+_ERROR_EVENTS = frozenset(
+    {EventName.EXECUTION_FAILED, EventName.ACTION_FAILED, EventName.WORKER_FAILED}
+)
 _TERMINAL_STATUS: dict[str, str] = {
     EventName.EXECUTION_COMPLETED: "completed",
     EventName.EXECUTION_FAILED: "failed",
@@ -34,6 +36,11 @@ _POLICY_OUTCOMES: dict[str, str] = {
     EventName.ACTION_EXECUTED: "executed",
     EventName.ACTION_REPLAYED: "replayed",
     EventName.ACTION_FAILED: "failed",
+}
+_WORKER_OUTCOMES: dict[str, str] = {
+    EventName.WORKER_COMPLETED: "completed",
+    EventName.WORKER_FAILED: "failed",
+    EventName.WORKER_CANCELLED: "cancelled",
 }
 _MAX_ATTRIBUTE_LENGTH = 256
 _MAX_TRACKED_RUNS = 10_000
@@ -69,6 +76,9 @@ class OpenTelemetryObserver(Observer):
     - ``agloom.executions.active``
     - ``agloom.policy.actions{agloom.policy.outcome}``
     - ``agloom.loop.iterations{agloom.topology}``
+    - ``agloom.workers{agloom.worker.status,agloom.topology}`` and the
+      ``agloom.worker.duration`` histogram in seconds; worker names are
+      excluded because analysis can generate them
 
     Args:
         tracer: An existing tracer to emit spans through.
@@ -133,6 +143,14 @@ class OpenTelemetryObserver(Observer):
             unit="{iteration}",
             description="Completed Loop Engineering iterations.",
         )
+        self._workers = meter.create_counter(
+            "agloom.workers",
+            unit="{worker}",
+            description="Finished worker executions.",
+        )
+        self._worker_duration = meter.create_histogram(
+            "agloom.worker.duration", unit="s", description="Worker execution duration."
+        )
         self._runs: OrderedDict[str, _Run] = OrderedDict()
         self._lock = threading.Lock()
 
@@ -146,6 +164,12 @@ class OpenTelemetryObserver(Observer):
             self._policy_actions.add(1, {"agloom.policy.outcome": outcome})
         if event.name == EventName.LOOP_ITERATION_COMPLETED:
             self._loop_iterations.add(1, {"agloom.topology": topology})
+        if (status := _WORKER_OUTCOMES.get(event.name)) is not None:
+            labels = {"agloom.worker.status": status, "agloom.topology": topology}
+            self._workers.add(1, labels)
+            duration = event.payload.get("duration_seconds")
+            if isinstance(duration, int | float):
+                self._worker_duration.record(float(duration), labels)
 
         attributes = _span_attributes(event)
         timestamp = _nanoseconds(event)

@@ -70,7 +70,7 @@ agent = create_agent(model=model, observers=[OpenTelemetryObserver()])
   payload-free `agloom.event` children; it nests under the current span.
 - Metrics: `agloom.events`, `agloom.executions`, `agloom.execution.duration`,
   `agloom.executions.active`, `agloom.policy.actions`,
-  `agloom.loop.iterations`.
+  `agloom.loop.iterations`, `agloom.workers`, `agloom.worker.duration`.
 - To join A2A client and server traces, register the SDK's
   `a2a.plugins.otel.OpenTelemetryPlugin` on both sides; the Agloom execution
   span then becomes a child of the A2A server span.

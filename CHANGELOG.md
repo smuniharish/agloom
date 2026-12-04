@@ -28,8 +28,15 @@ All notable changes to Agloom are documented in this file. The format follows
   the SDK client and Starlette routes.
 - An OpenTelemetry observer with `agloom.execution` spans that nest under the
   host's current span, payload-free `agloom.event` child spans, and run,
-  event, policy, and loop metrics, without configuring or shutting down
-  host-owned providers.
+  event, policy, loop, and worker metrics, without configuring or shutting
+  down host-owned providers.
+- Worker lifecycle events (`WorkerStarted`, `WorkerCompleted`,
+  `WorkerFailed`, `WorkerCancelled`) for Supervisor, Swarm, and Blackboard
+  workers, with the `agloom.workers` counter and `agloom.worker.duration`
+  histogram.
+- A crash-recovery test that kills the process mid-run and resumes the
+  thread from a SQLite checkpoint in a new process, sync and async, without
+  repeating completed tool calls.
 - Continuous integration for Python 3.12–3.14: Ruff, Pyrefly, tests with a
   100% coverage gate, a strict documentation build, and a package build.
 - Regression fixes for tool argument validation: raw string normalization,
