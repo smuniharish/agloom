@@ -1,10 +1,10 @@
 # Examples
 
-The repository ships 46 runnable examples and seven reference applications.
-Every example runs against a live model and asserts facts about the result,
-so each one doubles as an end-to-end check of the feature it shows.
+The repository ships 46 runnable example scripts and seven reference
+applications. Every script runs against a live model and asserts facts about
+the result, so each one doubles as an end-to-end check of the feature it shows.
 
-## Run the examples
+## Run the scripts
 
 ```bash
 git clone https://github.com/smuniharish/agloom.git
@@ -14,9 +14,22 @@ cp .env.example .env   # then set EXPLABS_API_KEY, EXPLABS_BASE_URL, EXPLABS_MOD
 uv run python examples/01_direct.py
 ```
 
-The examples read an OpenAI-compatible endpoint from the `EXPLABS_*`
-variables; `.env` is git-ignored. Examples 44 and 47 also need a PostgreSQL
-database.
+`uv sync` installs the default dependency groups, which include everything the
+scripts need (`langchain-openai`, `python-dotenv`, and the `postgres` and
+`sqlite` extras). The scripts read an OpenAI-compatible endpoint that supports
+tool calling and structured output from the `EXPLABS_*` variables in `.env`;
+variables already set in the environment take precedence, and `.env` is
+git-ignored.
+
+| Variable | Needed by |
+|---|---|
+| `EXPLABS_API_KEY`, `EXPLABS_BASE_URL`, `EXPLABS_MODEL` | Every script |
+| `AGLOOM_POSTGRES_URL` | `44_policy_postgres.py` and `47_postgres_checkpointer.py`; a PostgreSQL URL such as `postgresql://agloom@localhost:5432/agloom` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | Optional for `23_observability.py`: exports spans and metrics over OTLP |
+| `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` | Optional for `23_observability.py`: traces to a reachable Langfuse server |
+
+To run every script as a test, use
+`uv run pytest tests/test_examples.py -m network`.
 
 ## Execution
 
@@ -50,7 +63,7 @@ database.
 | [21_checkpoint_resume.py](https://github.com/smuniharish/agloom/blob/master/examples/21_checkpoint_resume.py) | Conversation memory that survives restarts |
 | [22_streaming.py](https://github.com/smuniharish/agloom/blob/master/examples/22_streaming.py) | Model tokens and Agloom events as they happen |
 | [23_observability.py](https://github.com/smuniharish/agloom/blob/master/examples/23_observability.py) | Events to logs, metrics, callables, and Langfuse |
-| [24_complete_configuration.py](https://github.com/smuniharish/agloom/blob/master/examples/24_complete_configuration.py) | Every `create_agent` parameter in a production-style configuration |
+| [24_complete_configuration.py](https://github.com/smuniharish/agloom/blob/master/examples/24_complete_configuration.py) | Every `AgentConfig` field in a production-style configuration |
 
 ## Loop Engineering
 
@@ -86,20 +99,29 @@ database.
 
 ## Reference applications
 
-Complete FastAPI and React applications, each with its own dependencies,
-seeded demonstration data, tests, and container configuration. See each
-application's README to run it.
+Complete FastAPI and React applications, each an independent uv project with
+its own `pyproject.toml`, `uv.lock`, seeded demonstration data, tests,
+`compose.yaml`, and README. Run each one from its own directory as its README
+describes. They read the same `EXPLABS_*` model variables.
 
-| Application | What it demonstrates |
+| Application | What it demonstrates | External services |
+|---|---|---|
+| [Enterprise Knowledge Assistant](https://github.com/smuniharish/agloom/tree/master/examples/enterprise_knowledge_assistant) | Grounded, cited answers over enterprise documents with a pinned ReAct topology and a read-only tool policy | None; `podman compose up --build` runs it in containers |
+| [QA Customer Chatbot](https://github.com/smuniharish/agloom/tree/master/examples/qa_customer_chatbot) | A grounded customer-support agent with structured drafts, feedback, and BehaviorWeave guardrails | None; `podman compose up --build` runs it in containers |
+| [RCA Generator](https://github.com/smuniharish/agloom/tree/master/examples/rca_generator) | Root-cause analysis from incident events, logs, and metrics with the Pipeline topology and structured output | None; `podman compose up --build` runs it in containers |
+| [Web Compliance Auditor](https://github.com/smuniharish/agloom/tree/master/examples/web_compliance_auditor) | Auditing a public URL against policies with MCP browser evidence, pgvector retrieval, and an approval-gated, exactly-once verdict | PostgreSQL with pgvector, Ollama, Node.js MCP servers; Compose file provided |
+| [Engineering Change Investigator](https://github.com/smuniharish/agloom/tree/master/examples/engineering_change_investigator) | Go/no-go release decisions from engineering records and live evidence, published under approval | PostgreSQL with pgvector, Ollama, Node.js MCP servers; Compose file provided |
+| [Autonomous Product Studio](https://github.com/smuniharish/agloom/tree/master/examples/autonomous_product_studio) | Building and validating a product in a private workspace with Loop Engineering, approvals, and durable background jobs | PostgreSQL with pgvector, Keycloak, Ollama, Playwright MCP; Compose file provided |
+| [Continuous Evidence Lab](https://github.com/smuniharish/agloom/tree/master/examples/continuous_evidence_lab) | Keeping cited evidence current with refresh, replanning, human review, and durable background jobs | PostgreSQL with pgvector, Keycloak, Ollama, isolated Playwright browser; Compose file provided |
+
+The Compose files of the last four applications join the network of the shared
+observability stack, so start that stack first (or remove the network from the
+Compose file). Their READMEs use `docker compose`.
+
+## Shared resources
+
+| Directory | Contents |
 |---|---|
-| [Enterprise Knowledge Assistant](https://github.com/smuniharish/agloom/tree/master/examples/enterprise_knowledge_assistant) | Grounded answers with citations over enterprise documents |
-| [QA Customer Chatbot](https://github.com/smuniharish/agloom/tree/master/examples/qa_customer_chatbot) | A grounded customer-support agent with operational tools and behavioral guardrails |
-| [RCA Generator](https://github.com/smuniharish/agloom/tree/master/examples/rca_generator) | Root-cause analysis from incident events, logs, and metrics |
-| [Web Compliance Auditor](https://github.com/smuniharish/agloom/tree/master/examples/web_compliance_auditor) | Auditing a public URL against policies with real MCP servers, PostgreSQL, and pgvector |
-| [Engineering Change Investigator](https://github.com/smuniharish/agloom/tree/master/examples/engineering_change_investigator) | Release-readiness assessment from engineering records, live evidence, and pgvector |
-| [Autonomous Product Studio](https://github.com/smuniharish/agloom/tree/master/examples/autonomous_product_studio) | Iterative construction and validation with Loop Engineering, approvals, and background jobs |
-| [Continuous Evidence Lab](https://github.com/smuniharish/agloom/tree/master/examples/continuous_evidence_lab) | Long-running evidence refresh, claim verification, and adaptive replanning |
-
-The [`examples/observability`](https://github.com/smuniharish/agloom/tree/master/examples/observability)
-directory provides the shared Prometheus, Grafana, and Langfuse stack used by
-the applications.
+| [`examples/observability`](https://github.com/smuniharish/agloom/tree/master/examples/observability) | An OpenTelemetry Collector, Prometheus with alert rules, Grafana with the Agloom Runtime dashboard, and a self-hosted Langfuse. Configure it in the repository's `.env` and start it with `podman compose --env-file .env -f examples/observability/compose.yaml up -d` (or `docker compose`). See [Observability integrations](../integrations/observability.md). |
+| [`examples/keycloak`](https://github.com/smuniharish/agloom/tree/master/examples/keycloak) | The Keycloak realm bootstrap script used by the Compose files of the applications that sign users in. |
+| [`examples/policies`](https://github.com/smuniharish/agloom/tree/master/examples/policies) | The versioned agentbarrier JSON policy loaded by `42_policy_custom_rules.py`. |

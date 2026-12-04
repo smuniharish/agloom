@@ -18,7 +18,7 @@ npx skills add smuniharish/agloom --skill agloom      # one
 ```
 
 Other ways to install are in the
-[documentation](https://agloom.readthedocs.io/en/latest/agent-skills/install/).
+[documentation](https://agloom.readthedocs.io/en/latest/integrations/agent-skills/install/).
 
 ## Layout
 

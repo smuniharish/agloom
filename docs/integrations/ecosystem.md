@@ -1,20 +1,22 @@
 # Ecosystem packages
 
 Agloom builds on a family of focused packages. Every one is a core dependency,
-and each plugs into an existing `create_agent` extension point. The
-application creates and owns each component (engine, manager, sandbox), opens
-it, and closes it when it shuts down. Agloom never closes it.
+and each plugs into an existing `AgentConfig` extension point. This page lists
+them and shows how to use the integrations that are not covered on their own
+pages. The application creates and owns each component (engine, manager,
+sandbox), opens it, and closes it when it shuts down; Agloom never closes it.
 
 | Package | What it adds | How it plugs in |
 | --- | --- | --- |
-| [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([A2A](../guide/concepts/a2a.md)) |
-| [agxai](https://pypi.org/project/agxai/) | Evidence, decisions, and explanations | `ObservabilityConfig(explainability=...)` |
-| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies and exactly-once actions | `policy=` ([Policies](../guide/concepts/policies.md)) |
-| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([Capabilities](../guide/concepts/capabilities.md)) |
-| [feedback-manager](https://pypi.org/project/feedback-manager/) | Human and evaluator feedback for loops | `feedback=` |
-| [refresh-engine](https://pypi.org/project/refresh-engine/) | Reloading stale sources between iterations | `refresh=` |
-| [contextsage](https://pypi.org/project/contextsage/) | Information-aware summarization | `context_middleware` |
-| [behaviorweave](https://pypi.org/project/behaviorweave/) | Behavioral guardrails | `behavior_middleware` |
+| [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([A2A](a2a.md)) |
+| [agxai](https://pypi.org/project/agxai/) | Evidence, decisions, and explanations | `ObservabilityConfig(explainability=...)` ([Observability](../concepts/observability.md#explainability)) |
+| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies and exactly-once actions | `policy=` ([Policies and approvals](../concepts/policies.md)) |
+| [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([MCP](mcp.md)) |
+| [feedback-manager](https://pypi.org/project/feedback-manager/) | Human and evaluator feedback for loops | `feedback=` ([Loop Engineering](../concepts/loop-engineering.md)) |
+| [refresh-engine](https://pypi.org/project/refresh-engine/) | Reloading stale sources between iterations | `refresh=` ([Loop Engineering](../concepts/loop-engineering.md)) |
+| [xstructured](https://pypi.org/project/xstructured/) | Validated, repaired structured answers | `agent.with_structured_output(...)` ([Structured output](../guides/structured-output.md)) |
+| [contextsage](https://pypi.org/project/contextsage/) | Information-aware summarization | `context_middleware` ([LangChain middleware](middleware.md#contextsage)) |
+| [behaviorweave](https://pypi.org/project/behaviorweave/) | Behavioral guardrails | `behavior_middleware` ([LangChain middleware](middleware.md#behaviorweave)) |
 | [agskillmanager](https://pypi.org/project/agskillmanager/) | Per-request skill instructions | `SkillsMiddleware` |
 | [sufficiency-engine](https://pypi.org/project/sufficiency-engine/) | Clarifying questions before work starts | `SufficiencyMiddleware` |
 | [resourcera](https://pypi.org/project/resourcera/) | Admission control for model and tool calls | `ResourceAdmissionMiddleware` |
@@ -45,64 +47,7 @@ use. The engines are asynchronous, so agents that use them run with
 `ResourceAdmissionMiddleware(tools=...)`, lets synchronous calls on the other
 side through.
 
-## Agent-to-agent communication with A2A
-
-Agloom's A2A adapter uses the official `a2a-sdk` message, task, artifact,
-request-handler, and client types. The server adapter currently accepts text
-parts and returns text output. Its default task store is in-memory; pass an
-application-owned `TaskStore` when a different persistence strategy is needed.
-
-Create a policy-bound handler and dispatch a local SDK request through the same
-handler path:
-
-```python
-from a2a.server.context import ServerCallContext
-from a2a.types import Message, Part, Role, SendMessageRequest
-
-from agloom import create_a2a_handler, invoke_in_process
-
-handler = create_a2a_handler(agent, policy, agent_card)
-request = SendMessageRequest(
-    message=Message(role=Role.ROLE_USER, parts=[Part(text="Investigate the alert")])
-)
-response = await invoke_in_process(handler, request, ServerCallContext())
-```
-
-For remote calls, the application creates and owns the official SDK client.
-Adding the tool to `create_agent` routes remote messages through Agloom's normal
-tool policy:
-
-```python
-from a2a.client import ClientCallContext, create_client
-
-from agloom import AgentConfig, a2a_send_message_tool, create_agent
-
-async with await create_client(agent_card_or_url) as client:
-    agent = create_agent(
-        AgentConfig(
-            model=model,
-            tools=[
-                a2a_send_message_tool(
-                    client,
-                    client_context=ClientCallContext(timeout=30),
-                )
-            ],
-            policy=policy,
-        )
-    )
-    answer = await agent.ainvoke("Ask the remote agent to inspect the alert")
-```
-
-`a2a_send_message_tool` supports text messages and returns an SDK `Message` or
-aggregated `Task` as JSON. It bounds request/response sizes, event count, and
-artifact count; it does not close the client. Use asynchronous agent methods.
-Remote network interoperability, authentication, and push-notification flows
-are not validated by these adapters.
-
-The A2A SDK emits a deprecation warning for its legacy tracing when OpenTelemetry
-is installed. Configure its newer `OpenTelemetryPlugin`, or set
-`OTEL_INSTRUMENTATION_A2A_SDK_ENABLED=false` when legacy SDK tracing is not
-desired; Agloom does not change this process-wide SDK setting.
+Serving and calling agents over A2A is covered in [A2A](a2a.md).
 
 ## Skills with agskillmanager
 
@@ -252,9 +197,9 @@ agent = create_agent(
 `context_middleware` builds ContextSage's `IntelligentSummarizationMiddleware`
 from a model and token budgets, and `behavior_middleware` builds a
 `BehaviorWeaveMiddleware` that feeds decisions into
-[Loop Engineering](../guide/concepts/loop-engineering.md) through
+[Loop Engineering](../concepts/loop-engineering.md) through
 `behavior_signals`. Both are shortcuts for the configuration described in
-[LangChain middleware](middleware.md).
+[LangChain middleware](middleware.md); list them in the order described there.
 
 ```python
 from behaviorweave import BehaviorEngine

@@ -19,7 +19,7 @@ compatibility: >-
   needed.
 metadata:
   version: "3.0.0"
-  documentation: "https://agloom.readthedocs.io/en/latest/guide/concepts/"
+  documentation: "https://agloom.readthedocs.io/en/latest/concepts/"
 ---
 
 # Extending Agloom

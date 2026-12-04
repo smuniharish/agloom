@@ -3,13 +3,13 @@ flowchart LR
   start@{ shape: sm-circ }
   subgraph composition ["composition=[&quot;react&quot;, &quot;reflection&quot;] · two to four topologies"]
     direction LR
-    subgraph child0 ["child_0_react"]
+    subgraph child0 ["ReAct"]
       direction TB
       model("model")
       tools[["tools"]]
       model <--> tools
     end
-    subgraph child1 ["child_1_reflection"]
+    subgraph child1 ["Reflection"]
       direction TB
       draft("draft")
       review{{"review"}}

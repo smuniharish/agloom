@@ -1,7 +1,17 @@
 # Installation
 
-Agloom requires **Python 3.12 or later** and supports CPython 3.12, 3.13, and
-3.14 on Linux, macOS, and Windows.
+This page covers the supported Python versions, installing Agloom and a model
+integration with pip or uv, the optional extras, and the credentials the
+examples use.
+
+## Requirements
+
+- CPython 3.12, 3.13, or 3.14 on Linux, macOS, or Windows.
+- A LangChain chat model integration for your provider.
+
+!!! note
+    Python 3.15 is not supported yet: a transitive dependency (`onnxruntime`)
+    does not publish Python 3.15 wheels.
 
 ## Install the package
 
@@ -38,18 +48,28 @@ the provider you use, for example:
 
 | Extra | Installs | Use it for |
 |---|---|---|
-| `agloom[langfuse]` | `langfuse`, `agxai[langfuse]` | The [`LangfuseObserver`](../api/observability.md#agloom.LangfuseObserver) and exporting agxai explainability records to Langfuse |
-| `agloom[postgres]` | `agentbarrier[postgres-binary]`, `langgraph-checkpoint-postgres` | A PostgreSQL policy store and LangGraph checkpointer; includes psycopg's bundled libpq, so no system PostgreSQL client library is needed |
-| `agloom[sqlite]` | `langgraph-checkpoint-sqlite` | A durable SQLite LangGraph checkpointer for single-node deployments |
+| `langfuse` | `langfuse`, `agxai[langfuse]` | The [`LangfuseObserver`](../api/observability.md#agloom.LangfuseObserver) and exporting agxai explainability records to Langfuse |
+| `postgres` | `agentbarrier[postgres-binary]`, `langgraph-checkpoint-postgres` | A PostgreSQL policy store and LangGraph checkpointer. Includes psycopg's bundled libpq, so no system PostgreSQL client library is needed. |
+| `sqlite` | `langgraph-checkpoint-sqlite` | A durable SQLite LangGraph checkpointer for single-node deployments |
 
-```bash
-pip install "agloom[langfuse]"
-pip install "agloom[postgres]"
-pip install "agloom[sqlite]"
-```
+=== "pip"
+
+    ```bash
+    pip install "agloom[postgres]"
+    pip install "agloom[sqlite,langfuse]"
+    ```
+
+=== "uv"
+
+    ```bash
+    uv add "agloom[postgres]"
+    uv add "agloom[sqlite,langfuse]"
+    ```
 
 The agentbarrier SQLite policy store (`agentbarrier.runtime.SQLiteRuntimeStore`)
-and LangGraph's in-memory checkpointer are available without extras.
+and LangGraph's in-memory checkpointer are available without extras. SQLite and
+PostgreSQL are the validated storage backends for policy stores and
+checkpointers.
 
 ## What comes with Agloom
 
@@ -58,18 +78,24 @@ ecosystem packages it integrates with:
 
 | Package | Role in Agloom |
 |---|---|
-| `langchain`, `langgraph` | Agents, middleware, graphs, checkpoints, interrupts, streaming |
+| `langchain`, `langchain-core`, `langgraph` | Agents, middleware, graphs, checkpoints, interrupts, streaming |
+| `pydantic` | Validated, immutable configuration and models |
 | `agentbarrier` | Policy enforcement, approvals, exactly-once consequential tools, audit receipts |
-| `mcp-capability-router` | MCP server registration, discovery, and invocation (FastMCP) |
+| `mcp-capability-router[langchain]` | MCP server registration, discovery, and invocation |
+| `a2a-sdk[http-server]` | Serving agents over A2A and calling remote A2A agents |
 | `behaviorweave` | Behavioral patterns and interventions, as LangChain middleware |
 | `contextsage[langchain]` | Information-aware summarization, as LangChain middleware |
 | `feedback-manager[langchain]` | Human and evaluator feedback for Loop Engineering |
 | `refresh-engine` | Source refresh for Loop Engineering |
 | `agxai[langgraph]` | Opt-in explainability: evidence, decisions, and per-audience explanations |
-| `parsefabric`, `retrievalloom`, `resourcera`, `sufficiency-engine` | Document parsing, retrieval, resource access, and evidence sufficiency used by the ecosystem packages |
+| `agskillmanager` | Agent skills injected by `SkillsMiddleware` |
+| `sufficiency-engine`, `resourcera`, `parsefabric`, `retrievalloom` | `SufficiencyMiddleware`, `ResourceAdmissionMiddleware`, `ToolOutputParsingMiddleware`, and `RetrievalLoomCapabilityRouter` |
+| `isolattice` | The sandboxed command tool, `sandbox_tool` |
 | `xstructured` | Validated structured output |
 | `opentelemetry-api`, `opentelemetry-sdk`, `opentelemetry-exporter-otlp-proto-grpc` | Native traces and metrics, exported over OTLP to a Collector, Prometheus, or any OTLP backend |
-| `structlog` | Structured logs (Langfuse tracing comes with the `langfuse` extra) |
+| `structlog` | Structured logs |
+
+See [Ecosystem packages](../integrations/ecosystem.md) for how to use them.
 
 ## Model requirements
 
@@ -79,8 +105,8 @@ more from the model:
 - **Tool calling** for tools and every tool-capable topology.
 - **Structured output** (`with_structured_output`) for automatic execution
   selection, the Supervisor, Swarm, Planner, and Reflection decisions, and the
-  [`ModelLoopEvaluator`](../api/loop.md#agloom.ModelLoopEvaluator). With a model that lacks it,
-  pin a topology that needs no structured decisions, for example
+  [`ModelLoopEvaluator`](../api/loop.md#agloom.ModelLoopEvaluator). With a model
+  that lacks it, pin a topology that needs no structured decisions, for example
   `TopologyConfig(pattern="react")`.
 
 ## Verify the installation

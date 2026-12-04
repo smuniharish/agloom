@@ -1,3 +1,59 @@
+/* Agloom documentation theme refinements, on top of the Zensical (Material) theme. */
+
+:root {
+  --agloom-radius: 0.6rem;
+  --agloom-gradient: linear-gradient(135deg, rgb(63 81 181 / 11%), rgb(124 77 255 / 9%));
+}
+
+/* A slightly wider reading column on large screens; navigation stays fixed width. */
+@media screen and (min-width: 76.25em) {
+  .md-grid {
+    max-width: 68rem;
+  }
+}
+
+.md-typeset {
+  line-height: 1.7;
+}
+
+.md-typeset h1 {
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.md-typeset h2 {
+  font-weight: 600;
+  margin-top: 2.2em;
+}
+
+/* Home page hero. */
+.md-typeset .agloom-hero {
+  margin: 0 0 2rem;
+  padding: 2.2rem 2rem 1.6rem;
+  border-radius: 0.8rem;
+  background: var(--agloom-gradient);
+}
+
+.md-typeset .agloom-hero h1 {
+  margin: 0 0 0.6rem;
+}
+
+.md-typeset .agloom-tagline {
+  max-width: 46rem;
+  font-size: 1.12rem;
+  line-height: 1.6;
+  color: var(--md-default-fg-color--light);
+}
+
+.md-typeset .agloom-hero .md-button {
+  margin: 0.4rem 0.4rem 0 0;
+}
+
+[data-md-color-scheme="slate"] .md-typeset .agloom-hero .md-button:not(.md-button--primary) {
+  border-color: #b39ddb;
+  color: #d1c4e9;
+}
+
 /* Diagrams ship as light and dark PNG variants selected with #only-light and #only-dark.
    They are rendered at twice their design size, so zoom shows them at that size while
    staying sharp on high-density screens; max-width still fits them to narrow columns. */
@@ -6,7 +62,7 @@
   zoom: 0.5;
   max-width: 100%;
   height: auto;
-  margin: 3rem auto;
+  margin: 2.5rem auto;
   border-radius: 0.8rem;
 }
 
@@ -16,21 +72,47 @@
   display: none;
 }
 
-/* Keep wide comparison and reference tables readable. */
-.md-typeset table:not([class]) th {
-  white-space: nowrap;
+/* Code blocks and program output. */
+.md-typeset pre > code,
+.md-typeset .highlight {
+  border-radius: var(--agloom-radius);
 }
 
-/* Keep identifiers in table cells whole; wide tables scroll within their wrapper. */
+.md-typeset .language-text pre > code {
+  white-space: pre-wrap;
+}
+
+/* Tables: rounded, readable headers, identifiers kept whole; wide tables scroll. */
+.md-typeset table:not([class]) {
+  border-radius: var(--agloom-radius);
+  font-size: 0.74rem;
+}
+
+.md-typeset table:not([class]) th {
+  white-space: nowrap;
+  background: var(--md-default-fg-color--lightest);
+}
+
 .md-typeset table:not([class]) td code {
   word-break: normal;
   overflow-wrap: normal;
 }
 
-.md-typeset .agloom-tagline {
-  font-size: 1.1rem;
-  line-height: 1.6;
-  color: var(--md-default-fg-color--light);
+/* Admonitions and cards. */
+.md-typeset .admonition,
+.md-typeset details {
+  border-radius: var(--agloom-radius);
+}
+
+.md-typeset .grid.cards > ul > li,
+.md-typeset .grid > .card {
+  border-radius: var(--agloom-radius);
+  transition: border-color 125ms, box-shadow 125ms;
+}
+
+.md-typeset .grid.cards > ul > li:hover,
+.md-typeset .grid > .card:hover {
+  border-color: var(--md-accent-fg-color);
 }
 
 /* Space between API reference objects. */
@@ -38,18 +120,13 @@
   margin-bottom: 1.5rem;
 }
 
-.md-typeset .grid.cards > ul > li,
-.md-typeset .grid > .card {
-  border-radius: 0.6rem;
-}
-
-/* "Agentic installation" box on the Agent Skills pages. */
+/* "Agentic installation" box on the coding agent skills pages. */
 .md-typeset .agloom-agentic {
   margin: 1.5rem 0;
   padding: 0.4rem 1.4rem 1rem;
   border: 1px solid var(--md-default-fg-color--lightest);
   border-radius: 0.8rem;
-  background: linear-gradient(135deg, rgb(63 81 181 / 7%), rgb(124 77 255 / 6%));
+  background: var(--agloom-gradient);
 }
 
 .md-typeset .agloom-agentic > h2 {
@@ -63,4 +140,21 @@
 
 .md-typeset .agloom-agentic .tabbed-block {
   padding: 0 0.8rem;
+}
+
+/* Small screens: stacked hero buttons and tighter padding. */
+@media screen and (max-width: 44.9375em) {
+  .md-typeset .agloom-hero {
+    padding: 1.6rem 1.2rem 1.2rem;
+  }
+
+  .md-typeset .agloom-hero .md-button {
+    display: block;
+    margin: 0.5rem 0 0;
+    text-align: center;
+  }
+
+  .md-typeset .agloom-agentic {
+    padding: 0.2rem 0.8rem 0.8rem;
+  }
 }

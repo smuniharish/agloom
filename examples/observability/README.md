@@ -30,8 +30,10 @@ flowchart LR
 2. Start the stack from the repository root:
 
    ```bash
-   docker compose --env-file .env -f examples/observability/compose.yaml up -d
+   podman compose --env-file .env -f examples/observability/compose.yaml up -d
    ```
+
+   Podman is the preferred workflow; `docker compose` accepts the same arguments.
 
 3. Sign in to Langfuse with `LANGFUSE_INIT_USER_EMAIL` and
    `LANGFUSE_INIT_USER_PASSWORD`. The project keys `LANGFUSE_PUBLIC_KEY` and
@@ -42,7 +44,7 @@ QA Customer Chatbot, and RCA Generator backends with OTLP export and Langfuse
 tracing enabled:
 
 ```bash
-docker compose --env-file .env -f examples/observability/compose.yaml --profile apps up -d --build
+podman compose --env-file .env -f examples/observability/compose.yaml --profile apps up -d --build
 ```
 
 The Web Compliance Auditor, Engineering Change Investigator, Autonomous Product

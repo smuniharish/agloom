@@ -42,8 +42,9 @@ Ollama/all-minilm ── embeddings     EXPLABS_* ── ChatOpenAI     OTLP + L
   validation calls the tool with `ExecuteRequest`. The stdio server is
   configured with `"keep_alive": false`, so it stops when the worker closes
   the runtime.
-- **Agent** (`backend/agent.py`): `agloom.create_agent` with the `react`
-  pattern, recursion disabled (`ExecutionLimits(max_depth=0)`), a
+- **Agent** (`backend/agent.py`): `create_agent(AgentConfig(...))` with the
+  ReAct topology pinned (`TopologyConfig(pattern="react")`), recursion
+  disabled (`ExecutionLimits(max_depth=0)`), a
   `LoopPolicy` (5 iterations, 30 minutes of active time, 80 tool calls, 2
   retries, 1 replan), ContextSage summarization and a model-call limit
   (16 calls per iteration) as LangChain middleware, the run's
@@ -153,9 +154,9 @@ approval is bound to the policy version it was requested under.
   `lock` is the run, so a run never executes twice at the same time, and its
   `queueing_lock` prevents duplicate queued jobs.
 - **Checkpoints**: `langgraph-checkpoint-postgres` (`AsyncPostgresSaver`).
-  The checkpoint thread ID is the run ID, and the agent's
-  `checkpoint_authorizer` admits that thread only for the tenant that owns the
-  run.
+  The checkpoint thread ID is the run ID, and the agent's checkpoint
+  authorizer (`CheckpointConfig(authorizer=...)`) admits that thread only for
+  the tenant that owns the run.
 - **Crash recovery**: a worker that dies stops sending procrastinate
   heartbeats. The periodic `studio.recover_stalled_runs` task (every minute)
   requeues its jobs, and the next attempt continues the run from its last
@@ -184,7 +185,8 @@ approval is bound to the policy version it was requested under.
 
 ## Run
 
-Prerequisites: Docker Compose and an Experiential Labs API key.
+Prerequisites: Docker Compose and an API key for the OpenAI-compatible
+endpoint in `EXPLABS_*`.
 The backend image uses the Chromium binary bundled with its pinned Playwright
 base image and installs the pinned Playwright MCP server at build time.
 
@@ -201,10 +203,11 @@ worker, the isolated validation executor, and the UI. Open
 <http://localhost:5178>; API docs are at <http://localhost:8005/docs>. Scale
 workers with `docker compose up --scale worker=3`.
 
-To attach the repository observability stack:
+To attach the repository observability stack (configured in the repository's
+`.env`; see [`../observability`](../observability/README.md)):
 
 ```powershell
-docker compose -f ..\observability\compose.yaml up -d
+docker compose --env-file ..\..\.env -f ..\observability\compose.yaml up -d
 docker compose up --build
 ```
 

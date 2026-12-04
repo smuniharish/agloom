@@ -1,7 +1,7 @@
 # Capabilities
 
 The capability catalog and router shared by task analysis, tool exposure, and
-direct capability execution. See [Capabilities and MCP](../guide/concepts/capabilities.md).
+direct capability execution. See [Capabilities and MCP](../concepts/capabilities.md).
 
 ## Catalog
 

@@ -12,7 +12,7 @@ real-world use.
   matches into the question it sends to the agent. Retrieval is lexical, not
   embeddings: it requires shared terms and can miss synonyms.
 - **Agent.** An Agloom agent with the fixed **ReAct** topology
-  (`create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))`) runs on a real OpenAI-compatible
+  (`create_agent(AgentConfig(model=..., topology=TopologyConfig(pattern="react"), ...))`) runs on a real OpenAI-compatible
   `ChatOpenAI` model. Recursive child runs are disabled with
   `ExecutionLimits(max_depth=0)`. The agent is called with `await agent.ainvoke(...)`.
 - **Tools.** `search_knowledge` and `read_passage` let the agent inspect
@@ -49,7 +49,7 @@ event. `GET /api/governance` publishes the active policy.
 
 ## Requirements
 
-- uv, Python 3.12 or newer, and Node.js 24 or newer.
+- uv, Python 3.12 to 3.14, and Node.js 24 or newer.
 - A valid `EXPLABS_API_KEY` for the configured OpenAI-compatible endpoint.
 - Run the commands below **from this directory**. `uv sync` creates `.venv`,
   installs the locked dependencies, and installs the local Agloom source from

@@ -11,7 +11,7 @@ credentials or reports are persisted.
   with `agent.aexecute_capability(...)`. The bundle passes through the same tool
   policy as the model's own tool calls.
 - **Pipeline.** Agloom's fixed **pipeline** topology
-  (`create_agent(AgentConfig(topology=TopologyConfig(pattern="pipeline", stages=...)))`) runs three stages:
+  (`create_agent(AgentConfig(model=..., topology=TopologyConfig(pattern="pipeline", stages=...), ...))`) runs three stages:
   `hypothesize`, `verify`, and `report`. Recursion is disabled with
   `ExecutionLimits(max_depth=0)`. Every stage can call the scoped evidence
   tools `get_incident`, `get_logs`, and `get_metrics`.
@@ -63,7 +63,7 @@ publishes the active policy.
 Requires:
 
 - uv;
-- Python 3.12 or newer;
+- Python 3.12 to 3.14;
 - Node.js 24 or newer;
 - an OpenAI-compatible chat endpoint;
 - a model that can follow the structured-output envelope instructions.
@@ -72,7 +72,7 @@ From this directory:
 
 ```powershell
 uv sync --frozen
-$env:EXPLABS_API_KEY = "your-token"
+$env:EXPLABS_API_KEY = "<your-api-key>"
 # Optional: $env:EXPLABS_MODEL = "gpt-5.6-luna"
 # Optional: $env:EXPLABS_BASE_URL = "https://api.experientiallabs.ai/v1"
 uv run --frozen uvicorn backend.app:app --host 127.0.0.1 --port 8000

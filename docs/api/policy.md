@@ -2,8 +2,8 @@
 
 [`PolicyManager`](#agloom.PolicyManager) governs every tool call of an agent
 with an [agentbarrier](https://pypi.org/project/agentbarrier/) runtime policy.
-See [Policies and approvals](../guide/concepts/policies.md) and
-[Writing policies](../guide/how-to/writing-policies.md).
+See [Policies and approvals](../concepts/policies.md) and
+[Writing policies](../guides/writing-policies.md).
 
 ::: agloom.PolicyManager
     options:
@@ -54,4 +54,4 @@ the tool raised), `namespace`, and `organization_id`. After an operator
 reconciles the action in agentbarrier, `agent.resume(config)` retries the
 call: a committed result is replayed, a not-committed action runs exactly
 once, and an unreconciled action pauses the run again. See
-[Failures and reconciliation](../guide/concepts/policies.md#failures-and-reconciliation).
+[Failures and reconciliation](../concepts/policies.md#failures-and-reconciliation).

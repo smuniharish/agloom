@@ -1,7 +1,7 @@
 """Checkpoints: conversation memory that survives restarts.
 
 With a LangGraph checkpointer, Agloom keeps each thread's conversation, so
-every turn passes only the new user message. A `checkpoint_authorizer` must
+every turn passes only the new user message. A `CheckpointConfig.authorizer` must
 approve the caller's `thread_id`, which keeps tenants out of each other's
 threads. With a durable checkpointer (SQLite here, PostgreSQL in production,
 see example 47), a new agent instance (after a deploy or a crash) continues

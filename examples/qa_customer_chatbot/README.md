@@ -12,7 +12,7 @@ provides the customer UI.
 ## Architecture
 
 - **Agent.** An Agloom agent with the fixed **ReAct** topology
-  (`create_agent(AgentConfig(topology=TopologyConfig(pattern="react")))`) and recursion disabled
+  (`create_agent(AgentConfig(model=..., topology=TopologyConfig(pattern="react"), ...))`) and recursion disabled
   (`ExecutionLimits(max_depth=0)`). The backend calls it with
   `await agent.ainvoke(...)` and passes the conversation ID as the LangGraph
   `thread_id`.
@@ -67,7 +67,7 @@ reviewer resolutions. Both are API operations, not agent tools.
   creating a duplicate.
 - **Resolutions.** Resolutions require the reviewer token.
 
-## Run locally (uv, Python 3.12+, and Node.js 24+)
+## Run locally (uv, Python 3.12 to 3.14, and Node.js 24+)
 
 From this directory:
 

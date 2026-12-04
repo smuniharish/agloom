@@ -3,7 +3,7 @@
 Every Agloom exception derives from [`AgloomError`](#agloom.AgloomError).
 LangGraph interrupts and agentbarrier runtime exceptions (for example
 `agentbarrier.errors.ApprovalRequired`) are never wrapped. See
-[Errors](../guide/concepts/errors.md) for the hierarchy and handling guidance.
+[Errors](../concepts/errors.md) for the hierarchy and handling guidance.
 
 ::: agloom.AgloomError
 
