@@ -83,6 +83,8 @@ nav = [
     { "Security" = "project/security.md" },
     { "Benchmarks" = "project/benchmarks.md" },
     { "Contributing" = "project/contributing.md" },
+    { "Dependency capabilities" = "project/DEPENDENCY_CAPABILITY_MATRIX.md" },
+    { "Agent skills" = "project/agent-skills.md" },
   ] },
 ]
 

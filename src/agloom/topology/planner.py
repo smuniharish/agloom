@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from graphlib import CycleError, TopologicalSorter
-from typing import Annotated, Any
+from typing import Annotated, Any, TypedDict
 
 from langchain_core.exceptions import OutputParserException
 from langchain_core.messages import AnyMessage, BaseMessage
@@ -12,7 +12,6 @@ from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 from pydantic import BaseModel, Field, ValidationError
-from typing_extensions import TypedDict
 
 from agloom._runtime import current_run
 from agloom.errors import ExecutionError

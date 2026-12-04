@@ -119,6 +119,7 @@ with `uv sync --locked` in its directory.
 | [Autonomous Product Studio](autonomous_product_studio/) | Builds and validates a product in a private workspace with Loop Engineering and exactly-once publishing. |
 | [Continuous Evidence Lab](continuous_evidence_lab/) | Keeps cited evidence current while it changes, with refresh, replanning, and human review. |
 | [A2UI Support Desk](a2ui_support_desk/) | A governed refund desk rendered as A2UI, plus a topology explorer that runs and compares every execution topology. |
+| [AG-UI Incident Console](agui_incident_console/) | An on-call agent streamed over AG-UI, with governed fleet changes and approval as an AG-UI interrupt. |
 
 Shared pieces used by the applications:
 

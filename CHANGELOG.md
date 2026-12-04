@@ -80,6 +80,10 @@ All notable changes to Agloom are documented in this file. The format follows
   interface the agent renders as A2UI v1.0 messages, with approvals,
   cancellation, and a topology explorer that runs a real task with automatic
   selection or any explicit topology and compares the results.
+- The AG-UI Incident Console reference application: an on-call agent whose
+  runs stream to the browser as AG-UI events, with governed fleet changes,
+  approval as an AG-UI interrupt that the client resumes, and a bounded tool
+  budget reported as a run error.
 
 ### Changed
 
@@ -89,7 +93,11 @@ All notable changes to Agloom are documented in this file. The format follows
 - The package is built with `uv_build` instead of Hatchling.
 - Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
   1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and OpenTelemetry 1.45.3 or newer;
-  NumPy is no longer a direct dependency.
+  NumPy is no longer a direct dependency, and `protobuf`, which the A2A
+  adapters import directly, is declared instead of arriving transitively.
+  The reference applications constrain `opentelemetry-api` below 1.46,
+  because FastAPI 0.165's built-in telemetry calls an OpenTelemetry logs API
+  whose signature changed in 1.46.
 - The reference observability stack routes metrics through an OpenTelemetry
   Collector, and its alerts and Grafana dashboard use the OpenTelemetry metric
   names, with new worker panels and a worker-timeout alert.

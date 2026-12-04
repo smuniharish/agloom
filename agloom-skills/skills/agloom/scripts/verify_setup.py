@@ -48,6 +48,7 @@ REQUIRED: dict[str, tuple[tuple[int, ...], tuple[int, ...]]] = {
     "opentelemetry-exporter-otlp-proto-grpc": ((1, 45, 3), (2,)),
     "opentelemetry-sdk": ((1, 45, 3), (2,)),
     "parsefabric": ((2, 0, 0), (3,)),
+    "protobuf": ((7, 36, 2), (8,)),
     "pydantic": ((2, 14, 4), (3,)),
     "refresh-engine": ((2, 0, 0), (3,)),
     "resourcera": ((0, 5, 0), (0, 6)),
