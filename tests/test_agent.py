@@ -204,12 +204,13 @@ class TestCreateAgent:
     def test_invalid_explicit_specs_fail_fast(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
-        with pytest.raises(ConfigurationError, match="requires workers"):
+        with pytest.raises(ConfigurationError) as missing:
             create_agent(
                 AgentConfig(
                     model=model(), topology=TopologyConfig(pattern="supervisor")
                 )
             )
+        assert str(missing.value) == "the supervisor topology requires workers"
         with pytest.raises(CompilationError) as error:
             create_agent(
                 AgentConfig(

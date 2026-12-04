@@ -571,6 +571,8 @@ def _text_input(message: Message) -> str:
     value = "\n".join(text)
     if not value:
         raise InvalidParamsError(message="A2A input text must not be empty")
+    if len(value) > _MAX_REMOTE_MESSAGE_CHARS:
+        raise InvalidParamsError(message="A2A input text exceeds the size limit")
     return value
 
 

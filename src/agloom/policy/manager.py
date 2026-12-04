@@ -13,6 +13,7 @@ from types import MappingProxyType
 from typing import Any, Literal
 
 from agentbarrier.errors import (
+    ActionBindingError,
     ActionInProgress,
     ActionLimitExceeded,
     ActionLimitValueError,
@@ -65,6 +66,8 @@ _PRE_EXECUTION_DENIALS = (
     EmergencyPauseActive,
     ActionLimitExceeded,
     ActionLimitValueError,
+    # The model reused an idempotency key for a different request; nothing ran.
+    ActionBindingError,
 )
 _DEFAULT_RULE = "<default>"
 _FIRST_WAIT_SECONDS = 0.05

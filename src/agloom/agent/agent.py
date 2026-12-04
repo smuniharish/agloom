@@ -1142,9 +1142,10 @@ class Agent(Runnable[Any, Any]):
                 ),
                 system_prompt=settings.system_prompt,
             )
-        except (ValidationError, ValueError) as error:
+        except ValidationError as error:
             raise TopologySelectionError(
-                f"the selected {topology.value} topology cannot run: {error}"
+                f"the selected {topology.value} topology cannot run: "
+                f"{_validation_message(error)}"
             ) from error
 
     def _explicit_spec(self) -> ArchitectureSpec | None:
@@ -1164,7 +1165,7 @@ class Agent(Runnable[Any, Any]):
                 system_prompt=settings.system_prompt,
             )
         except ValidationError as error:
-            raise ConfigurationError(str(error)) from error
+            raise ConfigurationError(_validation_message(error)) from error
 
     def _require_analyzer(self) -> TaskAnalyzer:
         # Explicit patterns without recursion never analyze, so no analyzer exists.
@@ -1495,6 +1496,13 @@ def _planned_request(state: _PlanningState, config: RunnableConfig) -> _PlanRequ
         _require_run(config),
         state["depth"],
         TopologyName(forced) if forced is not None else None,
+    )
+
+
+def _validation_message(error: ValidationError) -> str:
+    """The validator messages of a pydantic error, without its input dump."""
+    return "; ".join(
+        problem["msg"].removeprefix("Value error, ") for problem in error.errors()
     )
 
 

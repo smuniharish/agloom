@@ -76,6 +76,10 @@ All notable changes to Agloom are documented in this file. The format follows
   and the `context_middleware` (contextsage) and `behavior_middleware`
   (behaviorweave) builders. They import their package on first use and are
   async only.
+- The A2UI Support Desk reference application: a governed refund desk whose
+  interface the agent renders as A2UI v1.0 messages, with approvals,
+  cancellation, and a topology explorer that runs a real task with automatic
+  selection or any explicit topology and compares the results.
 
 ### Changed
 
@@ -114,6 +118,16 @@ All notable changes to Agloom are documented in this file. The format follows
 - An `interrupt_before` or `interrupt_after` name that is not a node of the
   pinned topology raises a `CompilationError` that lists the unknown names and
   the topology's valid nodes, instead of a generic compilation failure.
+- An invalid explicit topology, such as a Supervisor without workers, raises a
+  `ConfigurationError` with Pydantic's plain message (for example "the
+  supervisor topology requires workers") instead of the full validation dump.
+- A consequential call that reuses an idempotency key with different arguments
+  (agentbarrier's `ActionBindingError`) is reported as a `ToolCallDenied`
+  event and handled by the configured denial behaviour instead of failing the
+  run.
+- A2A server input text is limited to 32,000 characters, the same limit the
+  remote-client tool applies; longer messages are rejected as invalid
+  parameters.
 
 ## [1.0.1] - 2026-10-06
 
