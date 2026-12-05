@@ -84,6 +84,13 @@ All notable changes to Agloom are documented in this file. The format follows
   runs stream to the browser as AG-UI events, with governed fleet changes,
   approval as an AG-UI interrupt that the client resumes, and a bounded tool
   budget reported as a run error.
+- The OpenUI Analytics Studio reference application: a sales analytics agent
+  that answers with OpenUI Lang programs rendered progressively as charts,
+  tables and follow-ups, with the OpenUI prompt generated from the component
+  library at build time and server-owned history.
+- The OpenUI over AG-UI Analytics Desk reference application: the same
+  OpenUI answers carried over AG-UI events to an `@ag-ui/client` frontend,
+  with follow-up actions sent as forwarded props.
 
 ### Changed
 

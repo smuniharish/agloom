@@ -69,11 +69,15 @@ observability is built on it. Backend-specific integrations stay optional.
 ## UI protocols
 
 A2UI, OpenUI and AG-UI are not Agloom dependencies. The reference
-applications use the official SDKs directly (`a2ui-core` and `@a2ui/react`,
-`ag-ui-protocol` and `@ag-ui/client`) and keep their adapters in the
-application. `ag-ui-langgraph` was evaluated and not used: it wraps a compiled
-LangGraph `StateGraph` and reads its nodes and state, so it cannot wrap an
-Agloom `Agent`.
+applications use the official SDKs directly (`a2ui-core` and `@a2ui/react`;
+`@openuidev/react-lang` and `@openuidev/react-ui`; `ag-ui-protocol` and
+`@ag-ui/client`) and keep their adapters in the application. `ag-ui-langgraph`
+was evaluated and not used: it wraps a compiled LangGraph `StateGraph` and
+reads its nodes and state, so it cannot wrap an Agloom `Agent`. OpenUI's
+`agUIAdapter` was also not used: at 0.20.3 it depends on the pre-1.0
+`@ag-ui/core` 0.0.x line, while the applications use AG-UI 1.x. See
+[`examples/DEPENDENCY_AUDIT.md`](https://github.com/smuniharish/agloom/blob/master/examples/DEPENDENCY_AUDIT.md)
+for the applications' dependencies.
 
 ## Removed overlap
 
