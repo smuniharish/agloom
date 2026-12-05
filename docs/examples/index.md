@@ -1,6 +1,6 @@
 # Examples
 
-The repository ships 46 runnable example scripts and seven reference
+The repository ships 46 runnable example scripts and eleven reference
 applications. Every script runs against a live model and asserts facts about
 the result, so each one doubles as an end-to-end check of the feature it shows.
 
@@ -115,8 +115,11 @@ describes. They read the same `EXPLABS_*` model variables.
 | [Continuous Evidence Lab](https://github.com/smuniharish/agloom/tree/master/examples/continuous_evidence_lab) | Keeping cited evidence current with refresh, replanning, human review, and durable background jobs | PostgreSQL with pgvector, Keycloak, Ollama, isolated Playwright browser; Compose file provided |
 | [A2UI Support Desk](https://github.com/smuniharish/agloom/tree/master/examples/a2ui_support_desk) | A governed refund desk whose interface the agent renders as A2UI, with approvals and cancellation, plus a topology explorer that runs a real task with automatic or explicit selection of every topology | None; `podman compose up --build` runs it in containers |
 | [AG-UI Incident Console](https://github.com/smuniharish/agloom/tree/master/examples/agui_incident_console) | An on-call agent whose runs stream to the browser as AG-UI events, with governed fleet changes and approval as an AG-UI interrupt that the client resumes | None; `podman compose up --build` runs it in containers |
+| [OpenUI Analytics Studio](https://github.com/smuniharish/agloom/tree/master/examples/openui_analytics_studio) | A sales analytics agent that answers with OpenUI Lang programs, rendered progressively as charts, tables, and clickable follow-ups, with the prompt generated from the component library | None; `podman compose up --build` runs it in containers |
+| [OpenUI over AG-UI Analytics Desk](https://github.com/smuniharish/agloom/tree/master/examples/openui_agui_analytics) | The same OpenUI answers carried over AG-UI events to an `@ag-ui/client` frontend, with follow-up actions sent as forwarded props | None; `podman compose up --build` runs it in containers |
 
-The Compose files of the last four applications join the network of the shared
+The Compose files of the Web Compliance Auditor, Engineering Change
+Investigator, Autonomous Product Studio, and Continuous Evidence Lab join the network of the shared
 observability stack, so start that stack first (or remove the network from the
 Compose file). Their READMEs use `podman compose`; `docker compose` accepts the same
 arguments.

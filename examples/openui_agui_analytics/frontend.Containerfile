@@ -1,0 +1,13 @@
+FROM node:24-alpine AS build
+
+WORKDIR /app
+COPY examples/openui_agui_analytics/frontend/package*.json ./
+RUN npm ci
+COPY examples/openui_agui_analytics/frontend/ ./
+RUN npm run build
+
+FROM nginx:1.30-alpine
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1
+COPY examples/openui_agui_analytics/nginx.conf /etc/nginx/templates/default.conf.template
+COPY --from=build /app/dist /usr/share/nginx/html
+EXPOSE 80

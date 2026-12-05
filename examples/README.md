@@ -1,9 +1,14 @@
 # Examples
 
-Runnable examples for every Agloom feature, and seven complete reference
+Runnable examples for every Agloom feature, and eleven complete reference
 applications. Every script runs against a real OpenAI-compatible chat model and
 checks the facts in its answer, so a passing run shows the feature working end
 to end.
+
+[`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) maps every feature to its
+implementation, example, tests and verification evidence.
+[`DEPENDENCY_AUDIT.md`](DEPENDENCY_AUDIT.md) lists the reference applications'
+dependencies and why each one is used.
 
 ## Run the scripts
 
@@ -120,7 +125,8 @@ with `uv sync --locked` in its directory.
 | [Continuous Evidence Lab](continuous_evidence_lab/) | Keeps cited evidence current while it changes, with refresh, replanning, and human review. |
 | [A2UI Support Desk](a2ui_support_desk/) | A governed refund desk rendered as A2UI, plus a topology explorer that runs and compares every execution topology. |
 | [AG-UI Incident Console](agui_incident_console/) | An on-call agent streamed over AG-UI, with governed fleet changes and approval as an AG-UI interrupt. |
-
+| [OpenUI Analytics Studio](openui_analytics_studio/) | Sales analytics answered as OpenUI Lang, rendered as charts, tables, and clickable follow-ups. |
+| [OpenUI over AG-UI Analytics Desk](openui_agui_analytics/) | The same OpenUI answers streamed over AG-UI to an `@ag-ui/client` frontend. |
 Shared pieces used by the applications:
 
 - [`observability/`](observability/): Prometheus, Grafana, and Langfuse for
