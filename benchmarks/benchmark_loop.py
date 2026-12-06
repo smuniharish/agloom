@@ -19,6 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import InMemorySaver
+from langgraph.types import Command
 
 from agloom import (
     Agent,
@@ -89,6 +90,15 @@ CHECKPOINTED = agent(
     lambda step: AIMessage(content="done"),
     CheckpointConfig(checkpointer=InMemorySaver(), authorizer=allow_threads),
 )
+PAUSING = agent(
+    LoopPolicy(max_iterations=2, allow_human_intervention=True),
+    lambda step: (
+        signals("draft", human_intervention_required=True)
+        if step % 2
+        else signals("final", objective_complete=True)
+    ),
+    CheckpointConfig(checkpointer=InMemorySaver(), authorizer=allow_threads),
+)
 
 
 def one_shot() -> None:
@@ -108,6 +118,18 @@ def checkpointed(counter: list[int] = [0]) -> None:  # noqa: B006 - benchmark co
     CHECKPOINTED.invoke("persist", {"configurable": {"thread_id": f"t{counter[0]}"}})
 
 
+def streamed() -> None:
+    for _ in ONE_SHOT.stream("stream once"):
+        pass
+
+
+def pause_and_resume(counter: list[int] = [0]) -> None:  # noqa: B006 - benchmark counter
+    counter[0] += 1
+    config: Any = {"configurable": {"thread_id": f"p{counter[0]}"}}
+    assert PAUSING.invoke_loop("draft, then finish", config).paused
+    assert not PAUSING.invoke_loop(Command(resume="continue"), config).paused
+
+
 def concurrent() -> None:
     with ThreadPoolExecutor(max_workers=8) as pool:
         list(pool.map(lambda _: ONE_SHOT.invoke("parallel"), range(16)))
@@ -118,6 +140,8 @@ CASES: dict[str, Callable[[], None]] = {
     "eight iterations": eight_iterations,
     "bounded replan": bounded_replan,
     "checkpointed": checkpointed,
+    "streamed": streamed,
+    "pause and resume": pause_and_resume,
     "16 concurrent": concurrent,
 }
 

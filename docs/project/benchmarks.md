@@ -41,6 +41,8 @@ median time (`median_ms`) and peak traced memory (`peak_kib`) of each case:
 | `eight iterations` | `LoopPolicy(max_iterations=8, history_limit=3)`, completing on the eighth iteration |
 | `bounded replan` | `LoopPolicy(max_iterations=2, allow_replan=True, max_replans=1)`, replanning once |
 | `checkpointed` | The one-shot loop with an `InMemorySaver` checkpointer, on a new thread each run |
+| `streamed` | The one-shot loop consumed through `Agent.stream` |
+| `pause and resume` | A checkpointed loop that pauses for human intervention after its first iteration, then resumes with `Command(resume=...)` and completes |
 | `16 concurrent` | 16 one-shot requests on one agent, through a pool of 8 threads |
 
 Both scripts run each case once untimed first (the execution benchmark's warm
@@ -68,13 +70,23 @@ DIRECT (0), and every warm case compiled once.
 
 | Loop case | median_ms | peak_kib |
 | --- | ---: | ---: |
-| `one-shot loop` | 13.8 (13.4–15.7) | 4,000.1 |
-| `eight iterations` | 85.0 (83.7–99.8) | 16,188.5 |
-| `bounded replan` | 25.4 (21.5–27.9) | 2,827.1 |
-| `checkpointed` | 21.4 (20.5–26.3) | 10,106.6 |
-| `16 concurrent` | 243.3 (235.9–246.8) | 22,146.7 |
+| `one-shot loop` | 13.7 (11.8–19.7) | 1,660.0 |
+| `eight iterations` | 97.6 (88.5–125.4) | 20,456.4 |
+| `bounded replan` | 26.8 (19.5–30.2) | 4,685.8 |
+| `checkpointed` | 20.7 (18.0–24.3) | 6,648.6 |
+| `streamed` | 15.1 (14.2–18.3) | 4,106.2 |
+| `pause and resume` | 44.9 (42.1–46.1) | 13,595.7 |
+| `16 concurrent` | 231.6 (213.6–398.1) | 24,629.0 |
 
-Peak memory varied by less than 10% between runs.
+Peak memory is the median of the five runs.
+
+### Import time
+
+`import agloom` in a fresh process takes 2,103 ms (1,918–2,199 ms over five
+processes). Almost all of it is LangChain and LangGraph, which the runtime
+needs. Heavier optional pieces load on first use instead: the OTLP gRPC
+exporters when `TelemetryConfig.otlp_endpoint` is set, and the vector store
+(with numpy) when a capability router ranks by embeddings.
 
 - **Reuse agents.** Running requests on a reused agent (`warm_ms`) is
   consistently faster than creating an agent per request (`cold_ms`), so
@@ -82,6 +94,8 @@ Peak memory varied by less than 10% between runs.
 - **Loops cost what they iterate.** The default one-shot loop adds no model
   calls; extra iterations, replans, and checkpoints add work in proportion.
 - **`16 concurrent` is a batch.** Its time covers all 16 requests, not one.
+- **Resuming is cheap.** A pause and resume costs about two one-shot runs: the
+  resumed run restores its loop state and budget from the checkpoint.
 
 ## Environment
 

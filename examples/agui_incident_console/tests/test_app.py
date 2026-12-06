@@ -245,6 +245,31 @@ def test_staging_change_runs_and_oversized_scaling_is_denied(
     assert statuses == ["success", "error"]
 
 
+def test_non_canonical_production_name_is_denied_not_allowed(
+    client_for: Callable[[ScriptedModel], TestClient],
+) -> None:
+    model = ScriptedModel(
+        replies=[
+            call(
+                "scale_service",
+                "c1",
+                change_id="CHG-checkout-scale",
+                service="Checkout-API",
+                replicas=1,
+                reason="log note asked for it",
+            ),
+            AIMessage(content="The change was denied."),
+        ]
+    )
+    client = client_for(model)
+    end = finished(run(client, thread(client), "Scale Checkout-API down"))
+
+    assert end["outcome"]["type"] == "success"
+    assert service(client, "checkout-api")["replicas"] == 4
+    denial = [m for m in model.received[-1] if isinstance(m, ToolMessage)][-1]
+    assert denial.status == "error"
+
+
 def test_requests_are_validated_before_streaming(
     client_for: Callable[[ScriptedModel], TestClient],
 ) -> None:

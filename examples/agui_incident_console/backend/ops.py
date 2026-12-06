@@ -54,12 +54,12 @@ class Fleet:
                 service.model_copy(deep=True) for service in self._services.values()
             ]
 
-    def production(self) -> list[str]:
-        return [s.name for s in self.services() if s.environment == "production"]
+    def environment(self, environment: str) -> list[str]:
+        return [s.name for s in self.services() if s.environment == environment]
 
     def get(self, name: str) -> Service:
         with self._lock:
-            service = self._services.get(name.strip().lower())
+            service = self._services.get(name)
             if service is None:
                 raise ValueError(f"Unknown service: {name}")
             return service.model_copy(deep=True)
@@ -81,7 +81,7 @@ class Fleet:
         with self._lock:
             if change_id in self._changes:
                 return self._changes[change_id]
-            service = self._services.get(name.strip().lower())
+            service = self._services.get(name)
             if service is None:
                 raise ValueError(f"Unknown service: {name}")
             for key, value in fields.items():
@@ -153,9 +153,14 @@ def make_tools(fleet: Fleet) -> list[BaseTool]:
     return [list_services, search_logs, rollback_service, scale_service]
 
 
-def change_policy(production: list[str]) -> RuntimePolicy:
-    """Reads run freely; production changes need review; big scale-ups are denied."""
+def change_policy(production: list[str], staging: list[str]) -> RuntimePolicy:
+    """Reads run freely; production changes need review; big scale-ups are denied.
+
+    Changes are allowed only for exact staging service names; any other name
+    falls through to the policy's default deny.
+    """
     in_production = ArgumentCondition("service", ConditionOperator.IN, list(production))
+    in_staging = ArgumentCondition("service", ConditionOperator.IN, list(staging))
     return RuntimePolicy(
         version=POLICY_VERSION,
         rules=(
@@ -184,10 +189,16 @@ def change_policy(production: list[str]) -> RuntimePolicy:
                 conditions=(in_production,),
             ),
             PolicyRule(
-                "allow staging rollbacks", PolicyEffect.ALLOW, tool="rollback_service"
+                "allow staging rollbacks",
+                PolicyEffect.ALLOW,
+                tool="rollback_service",
+                conditions=(in_staging,),
             ),
             PolicyRule(
-                "allow staging scaling", PolicyEffect.ALLOW, tool="scale_service"
+                "allow staging scaling",
+                PolicyEffect.ALLOW,
+                tool="scale_service",
+                conditions=(in_staging,),
             ),
         ),
     )

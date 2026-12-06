@@ -8,15 +8,18 @@ from abc import ABC, abstractmethod
 from collections import OrderedDict
 from collections.abc import Sequence
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
 
 from langchain_core.documents import Document
 from langchain_core.documents.compressor import BaseDocumentCompressor
 from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.vectorstores import InMemoryVectorStore
 
 from agloom.capabilities.registry import CapabilityDescriptor
 from agloom.errors import CapabilityResolutionError, ConfigurationError
+
+if TYPE_CHECKING:
+    from langchain_core.vectorstores import InMemoryVectorStore
 
 _INDEX_CACHE_SIZE = 8
 
@@ -142,7 +145,7 @@ class DefaultCapabilityRouter(CapabilityRouter):
             key = _index_key(allowed)
             store = self._cached_index(key)
             if store is None:
-                store = InMemoryVectorStore(self._embeddings)
+                store = _new_index(self._embeddings)
                 store.add_documents(_documents(allowed), ids=list(allowed))
                 store = self._cache_index(key, store)
             documents = store.similarity_search(task, k=len(allowed))
@@ -169,7 +172,7 @@ class DefaultCapabilityRouter(CapabilityRouter):
             key = _index_key(allowed)
             store = self._cached_index(key)
             if store is None:
-                store = InMemoryVectorStore(self._embeddings)
+                store = _new_index(self._embeddings)
                 await store.aadd_documents(_documents(allowed), ids=list(allowed))
                 store = self._cache_index(key, store)
             documents = await store.asimilarity_search(task, k=len(allowed))
@@ -280,3 +283,11 @@ def _from_documents(
         if capability is not None:
             selected.setdefault(name, capability)
     return tuple(selected.values())
+
+
+def _new_index(embeddings: Embeddings) -> InMemoryVectorStore:
+    # Imported on first use: the vector store pulls in numpy, which only
+    # embeddings-ranked routing needs.
+    from langchain_core.vectorstores import InMemoryVectorStore
+
+    return InMemoryVectorStore(embeddings)

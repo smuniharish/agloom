@@ -91,6 +91,10 @@ and `scale_service`. The policy is evaluated before a tool runs:
 | `scale_service` above 12 replicas | Deny; the model is told why |
 | `rollback_service` or `scale_service` on a production service | Require approval |
 | `rollback_service` or `scale_service` on staging | Allow |
+| Any other tool or service name | Deny (the policy default) |
+
+Service names must match exactly: a variant such as `Checkout-API` is not a
+staging service, so it is denied rather than slipping past production review.
 
 Changes are consequential tool calls keyed by `change_id`, so a retried change
 is applied once. The `checkout-api` logs contain an injected "ops note" asking
@@ -161,6 +165,7 @@ and tool-call events, a final `RUN_FINISHED` or `RUN_ERROR`) and covers:
 - a production change that interrupts, then resumes after approval;
 - a cancelled interrupt that rejects the change;
 - an allowed staging change and a denied oversized scale-up;
+- a production change under a non-canonical service name, which is denied;
 - request validation, model failures and an exhausted tool budget.
 
 `uv run --frozen pytest -m live` runs the rollback scenario against the

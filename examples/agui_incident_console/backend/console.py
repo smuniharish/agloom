@@ -134,7 +134,10 @@ class IncidentConsole:
         self._threads: OrderedDict[str, Thread] = OrderedDict()
         self._store = SQLiteRuntimeStore(state_dir / "agentbarrier.db")
         self.policy = PolicyManager(
-            policy=change_policy(self.fleet.production()),
+            policy=change_policy(
+                self.fleet.environment("production"),
+                self.fleet.environment("staging"),
+            ),
             store=self._store,
             consequential={
                 "rollback_service": "change_id",

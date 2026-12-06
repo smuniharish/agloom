@@ -1,1 +1,0 @@
-"""RCA Generator backend."""
