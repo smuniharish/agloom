@@ -4,7 +4,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
+import time
 from collections.abc import Callable, Iterator
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +16,7 @@ from backend.app import create_app
 from backend.explorer import (
     ExplorerError,
     ExplorerRequest,
+    ExplorerRun,
     TopologyExplorer,
     catalogue,
 )
@@ -194,3 +198,64 @@ async def test_cancelled_run_releases_its_slot() -> None:
         await task
     assert explorer.active == 0
     explorer.prepare(request).close()
+
+
+def test_concurrent_admission_never_exceeds_the_limit(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    def slow_model() -> ScriptedModel:
+        time.sleep(0.05)
+        return scripted()
+
+    explorer = TopologyExplorer(slow_model, OrderBook(), max_concurrent=2)
+    request = ExplorerRequest(task="x", mode="explicit", topology="react")
+    barrier = threading.Barrier(8)
+
+    refused: list[int] = []
+
+    def admit() -> ExplorerRun | None:
+        barrier.wait()
+        try:
+            return explorer.prepare(request)
+        except ExplorerError as error:
+            refused.append(error.status)
+            return None
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        admitted = [run for run in pool.map(lambda _: admit(), range(8)) if run]
+    assert len(admitted) == 2
+    assert refused == [429] * 6
+    assert explorer.active == 2
+    for run in admitted:
+        run.close()
+        run.close()
+    assert explorer.active == 0
+
+
+def test_runs_that_never_stream_or_fail_to_prepare_release_their_slot(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    explorer = TopologyExplorer(scripted, OrderBook(), max_concurrent=1)
+    invalid = ExplorerRequest(
+        task="x", mode="explicit", topology="supervisor", use_workers=False
+    )
+    with pytest.raises(ExplorerError, match="requires workers"):
+        explorer.prepare(invalid)
+    assert explorer.active == 0
+
+    closed: list[bool] = []
+    admitted = explorer.prepare(
+        ExplorerRequest(task="x", mode="explicit", topology="react")
+    )
+    original = admitted.agent.close
+    admitted.agent.close = lambda: (closed.append(True), original())[1]  # type: ignore[method-assign]
+    admitted.close()
+    assert closed == [True]
+    assert explorer.active == 0
+
+
+def test_streamed_runs_release_their_slot(client: TestClient) -> None:
+    # The app admits three concurrent runs; a leaked slot would refuse the fourth.
+    for _ in range(4):
+        records = run(client, task="Anything", mode="explicit", topology="react")
+        assert records[-1]["type"] == "error"

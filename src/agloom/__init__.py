@@ -81,6 +81,8 @@ from agloom.loop import (
 )
 from agloom.loop.runner import LOOP_INTERRUPT
 from agloom.models import (
+    HYBRID_MAX_TOPOLOGIES,
+    HYBRID_MIN_TOPOLOGIES,
     ArchitectureSpec,
     ExecutionBlueprint,
     ExecutionDecision,
@@ -126,6 +128,8 @@ __version__ = _version("agloom")
 __all__ = [
     "APPROVAL_INTERRUPT",
     "BREAKPOINT_INTERRUPT",
+    "HYBRID_MAX_TOPOLOGIES",
+    "HYBRID_MIN_TOPOLOGIES",
     "LOOP_INTERRUPT",
     "RECONCILIATION_INTERRUPT",
     "A2AUser",

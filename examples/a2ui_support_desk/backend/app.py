@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field
+from starlette.background import BackgroundTask
 
 from backend.a2ui import CATALOG_ID, A2uiProtocolError
 from backend.desk import DeskError, ModelFactory, SupportDesk, state_dir
@@ -184,16 +185,19 @@ def create_app(
     async def explore(request: ExplorerRequest) -> StreamingResponse:
         # Validation and agent creation happen before the stream starts, so an
         # unsupported combination is a 4xx response rather than a stream error.
-        agent = explorer().prepare(request)
+        admitted = explorer().prepare(request)
 
         async def stream() -> AsyncGenerator[str, None]:
-            async for record in explorer().run(request, agent):
+            async for record in explorer().run(request, admitted):
                 yield json.dumps(record, separators=(",", ":")) + "\n"
 
+        # The background task also releases the run when the client disconnects
+        # before the stream starts, so the generator's cleanup never runs.
         return StreamingResponse(
             stream(),
             media_type="application/x-ndjson",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            background=BackgroundTask(admitted.close),
         )
 
     return app

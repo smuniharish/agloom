@@ -14,6 +14,10 @@ points used by [`create_agent`](agent.md#agloom.create_agent) (`TopologyConfig(s
 
 ::: agloom.TopologyName
 
+::: agloom.HYBRID_MIN_TOPOLOGIES
+
+::: agloom.HYBRID_MAX_TOPOLOGIES
+
 ::: agloom.ExecutionMode
 
 ## Task analysis and execution decisions
