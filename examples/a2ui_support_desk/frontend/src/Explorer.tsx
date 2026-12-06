@@ -320,7 +320,7 @@ export default function Explorer() {
           )}
           {hybridPossible && (
             <fieldset className="composition">
-              <legend>Hybrid composition (runs in order, 2–4 steps)</legend>
+              <legend>Hybrid composition (runs in order, {catalogue.hybrid.min}–{catalogue.hybrid.max} steps)</legend>
               {Array.from({ length: catalogue.hybrid.max }, (_, index) => (
                 <select
                   key={index}

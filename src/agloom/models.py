@@ -26,11 +26,20 @@ class TopologyName(StrEnum):
     BLACKBOARD = "blackboard"
     HYBRID = "hybrid"
 
+    @property
+    def requires_workers(self) -> bool:
+        """Whether the topology runs only with `TopologyConfig.workers`."""
+        return self in WORKER_TOPOLOGIES
+
 
 TOPOLOGY_NAMES: tuple[TopologyName, ...] = tuple(TopologyName)
 WORKER_TOPOLOGIES: frozenset[TopologyName] = frozenset(
     {TopologyName.SUPERVISOR, TopologyName.SWARM, TopologyName.BLACKBOARD}
 )
+HYBRID_MIN_TOPOLOGIES = 2
+"""The fewest child topologies a Hybrid composition runs."""
+HYBRID_MAX_TOPOLOGIES = 4
+"""The most child topologies a Hybrid composition runs."""
 
 
 class ExecutionMode(StrEnum):
@@ -308,8 +317,8 @@ class ArchitectureSpec(BaseModel):
             _validate_composition(self.composition)
         elif self.composition:
             raise ValueError("composition is only valid for the Hybrid topology")
-        needs_workers = self.topology in WORKER_TOPOLOGIES or any(
-            child in WORKER_TOPOLOGIES for child in self.composition
+        needs_workers = self.topology.requires_workers or any(
+            child.requires_workers for child in self.composition
         )
         if needs_workers and not self.workers:
             raise ValueError(f"the {self.topology.value} topology requires workers")
@@ -391,8 +400,11 @@ def parse_composition(
 
 
 def _validate_composition(composition: Sequence[TopologyName]) -> None:
-    if not 2 <= len(composition) <= 4:
-        raise ValueError("Hybrid composition requires two to four topologies")
+    if not HYBRID_MIN_TOPOLOGIES <= len(composition) <= HYBRID_MAX_TOPOLOGIES:
+        raise ValueError(
+            f"Hybrid composition requires {HYBRID_MIN_TOPOLOGIES} to "
+            f"{HYBRID_MAX_TOPOLOGIES} topologies"
+        )
     if TopologyName.HYBRID in composition:
         raise ValueError("Hybrid composition cannot contain Hybrid")
     if len(set(composition)) != len(composition):

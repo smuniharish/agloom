@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import AsyncIterator, Callable
 from typing import Any, Literal
@@ -13,6 +14,8 @@ from langchain_core.messages import BaseMessage, ToolMessage
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from agloom import (
+    HYBRID_MAX_TOPOLOGIES,
+    HYBRID_MIN_TOPOLOGIES,
     Agent,
     AgentConfig,
     AgloomError,
@@ -56,7 +59,11 @@ WORKERS = (
 
 
 class TopologyInfo(BaseModel):
-    """What the explorer shows about one topology."""
+    """How the explorer presents one topology.
+
+    Capabilities such as the worker requirement and the Hybrid bounds are read
+    from Agloom when the catalogue is served, not restated here.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -65,7 +72,6 @@ class TopologyInfo(BaseModel):
     summary: str
     best_for: str
     flow: tuple[str, ...]
-    requires_workers: bool = False
     example: str
 
 
@@ -89,7 +95,6 @@ _CATALOGUE: dict[TopologyName, TopologyInfo] = {
             ),
             best_for="Work that splits into specialist roles.",
             flow=("Request", "Supervisor", "Workers", "Supervisor", "Answer"),
-            requires_workers=True,
             example=(
                 "Have the order analyst look up order A-1002, the policy reviewer "
                 "decide whether a full refund needs approval, and the writer draft "
@@ -135,7 +140,6 @@ _CATALOGUE: dict[TopologyName, TopologyInfo] = {
             summary="Peer workers hand control to each other as the task evolves.",
             best_for="Conversations that move between specialists dynamically.",
             flow=("Request", "Worker", "Handoff", "Worker", "Answer"),
-            requires_workers=True,
             example=(
                 "Find Daniel Okafor's orders, then hand off to check the refund "
                 "policy for the largest one, then write a reply."
@@ -150,7 +154,6 @@ _CATALOGUE: dict[TopologyName, TopologyInfo] = {
             ),
             best_for="Independent perspectives on the same problem.",
             flow=("Request", "Workers in parallel", "Shared board", "Answer"),
-            requires_workers=True,
             example=(
                 "Assess order A-1002 from three angles: order facts, refund policy, "
                 "and how to phrase the reply."
@@ -160,8 +163,7 @@ _CATALOGUE: dict[TopologyName, TopologyInfo] = {
             id=TopologyName.HYBRID,
             title="Hybrid",
             summary=(
-                "Runs two to four topologies in sequence, passing each result to "
-                "the next."
+                "Runs several topologies in sequence, passing each result to the next."
             ),
             best_for="Combining strengths, such as tool use followed by review.",
             flow=("Request", "Topology 1", "Topology 2", "Answer"),
@@ -189,11 +191,19 @@ def catalogue() -> dict[str, Any]:
     return {
         "default_mode": "auto",
         "topologies": [
-            _CATALOGUE[name].model_dump(mode="json") for name in TopologyName
+            {
+                **_CATALOGUE[name].model_dump(mode="json"),
+                "requires_workers": name.requires_workers,
+            }
+            for name in TopologyName
         ],
         "direct": DIRECT_INFO,
         "workers": [worker.model_dump() for worker in WORKERS],
-        "hybrid": {"min": 2, "max": 4, "default": ["react", "reflection"]},
+        "hybrid": {
+            "min": HYBRID_MIN_TOPOLOGIES,
+            "max": HYBRID_MAX_TOPOLOGIES,
+            "default": ["react", "reflection"],
+        },
         "auto_example": "Hi! What can you help me with?",
     }
 
@@ -278,6 +288,27 @@ def _validation_message(error: Exception) -> str:
     return str(error)
 
 
+class ExplorerRun:
+    """One admitted explorer run: its agent and its concurrency slot.
+
+    `close` releases both and is idempotent, so the run is cleaned up whether
+    the stream finishes, fails, is cancelled, or never starts.
+    """
+
+    def __init__(self, agent: Agent, release: Callable[[], None]) -> None:
+        self.agent = agent
+        self._release: Callable[[], None] | None = release
+
+    def close(self) -> None:
+        release, self._release = self._release, None
+        if release is None:
+            return
+        try:
+            self.agent.close()
+        finally:
+            release()
+
+
 class TopologyExplorer:
     """Runs explorer requests with a bound on concurrent runs."""
 
@@ -292,19 +323,36 @@ class TopologyExplorer:
         self._book = book
         self._max_concurrent = max_concurrent
         self._active = 0
+        self._lock = threading.Lock()
 
     @property
     def active(self) -> int:
         return self._active
 
-    def prepare(self, request: ExplorerRequest) -> Agent:
-        """Validate a request and create its agent before streaming starts.
+    def prepare(self, request: ExplorerRequest) -> ExplorerRun:
+        """Admit a request: reserve a slot, validate it, and create its agent.
+
+        The slot is reserved before any work, so concurrent requests cannot
+        exceed `max_concurrent`; it is returned if preparation fails.
 
         Raises:
             ExplorerError: If the request is invalid or the explorer is busy.
         """
-        if self._active >= self._max_concurrent:
-            raise ExplorerError("The explorer is busy; try again shortly", 429)
+        with self._lock:
+            if self._active >= self._max_concurrent:
+                raise ExplorerError("The explorer is busy; try again shortly", 429)
+            self._active += 1
+        try:
+            return ExplorerRun(self._agent(request), self._release)
+        except BaseException:
+            self._release()
+            raise
+
+    def _release(self) -> None:
+        with self._lock:
+            self._active -= 1
+
+    def _agent(self, request: ExplorerRequest) -> Agent:
         try:
             model = self._model_factory()
         except RuntimeError as error:
@@ -316,17 +364,16 @@ class TopologyExplorer:
             raise ExplorerError(str(error)) from error
 
     async def run(
-        self, request: ExplorerRequest, agent: Agent
+        self, request: ExplorerRequest, admitted: ExplorerRun
     ) -> AsyncIterator[dict[str, Any]]:
         """Stream progress events, then one `result` (or `error`) record."""
-        self._active += 1
         started = time.monotonic()
         trace = _Trace(request, started)
         final: dict[str, Any] | None = None
         try:
             yield trace.progress("Execution submitted")
             async with asyncio.timeout(RUN_TIMEOUT):
-                async for mode, data in agent.astream(
+                async for mode, data in admitted.agent.astream(
                     request.task,
                     stream_mode=["custom", "messages", "values"],
                 ):
@@ -353,8 +400,7 @@ class TopologyExplorer:
             log.exception("Explorer run failed unexpectedly")
             yield trace.error(f"{type(error).__name__}: {error}")
         finally:
-            self._active -= 1
-            agent.close()
+            admitted.close()
 
 
 class _Trace:

@@ -89,7 +89,7 @@ class TestBlueprintAndAnalysis:
             ExecutionBlueprint(stages=(stage, stage))
 
     def test_blueprint_validates_composition(self) -> None:
-        with pytest.raises(ValidationError, match="two to four"):
+        with pytest.raises(ValidationError, match="2 to 4 topologies"):
             ExecutionBlueprint(composition=(TopologyName.REACT,))
         blueprint = ExecutionBlueprint(
             composition=(TopologyName.PLANNER, TopologyName.REFLECTION)
@@ -206,7 +206,7 @@ class TestParsing:
         ("composition", "message"),
         [
             ("react", "sequence of topology names"),
-            (["react"], "two to four"),
+            (["react"], "2 to 4 topologies"),
             (["react", "hybrid"], "cannot contain Hybrid"),
             (["react", "react"], "must be unique"),
         ],
