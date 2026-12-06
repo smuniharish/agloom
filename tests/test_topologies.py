@@ -93,23 +93,31 @@ def add(a: int, b: int) -> int:
 
 
 class Overlap:
-    """Wraps a response and records the most calls running at the same time."""
+    """Wraps a response and records the most calls running at the same time.
 
-    def __init__(self) -> None:
-        self._lock = threading.Lock()
+    Each call holds until `expected` calls have overlapped (or a timeout), so the
+    peak does not depend on scheduler timing; calls beyond a broken limit still
+    start while the others hold, and raise the peak above `expected`.
+    """
+
+    def __init__(self, expected: int) -> None:
+        self._condition = threading.Condition()
+        self._expected = expected
         self._active = 0
         self.peak = 0
 
     def __call__(self, response: Any) -> Callable[[Call], Any]:
         def respond(call: Call) -> Any:
-            with self._lock:
+            with self._condition:
                 self._active += 1
                 self.peak = max(self.peak, self._active)
+                self._condition.notify_all()
+                self._condition.wait_for(lambda: self.peak >= self._expected, 5)
             try:
-                time.sleep(0.2)
+                time.sleep(0.05)
                 return response(call) if callable(response) else response
             finally:
-                with self._lock:
+                with self._condition:
                     self._active -= 1
 
         return respond
@@ -723,7 +731,7 @@ class TestPlanner:
         self, model: Callable[..., ScriptedChatModel], max_workers: int
     ) -> None:
         plan = {"steps": [{"id": name, "task": f"Find {name}"} for name in "abc"]}
-        overlap = Overlap()
+        overlap = Overlap(max_workers)
         scripted = model(
             script(
                 (wants("Plan"), tool_call("Plan", plan)),
@@ -886,7 +894,7 @@ class TestBlackboardPipelineHybrid:
         self, model: Callable[..., ScriptedChatModel], max_workers: int, peak: int
     ) -> None:
         editor = WorkerSpec(name="editor", description="Edits prose.")
-        overlap = Overlap()
+        overlap = Overlap(peak)
         scripted = model(
             script(
                 (system_has("Combine the board"), lambda call: call.prompt),

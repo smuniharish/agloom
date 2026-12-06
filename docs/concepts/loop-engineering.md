@@ -224,7 +224,7 @@ attempts, not instructions, and contains:
 | Results | A `loop` mapping in a result (in a custom topology's output state, or `AIMessage.additional_kwargs["loop"]`) with keys such as `objective_progress`, `objective_complete`, `quality`, `validation_passed`, `retryable`, `refresh_required`, `replan_required`, `human_intervention_required`, `requested_topology`, `tool_calls`, and `feedback`; malformed signals raise [`LoopEvaluationError`](../api/errors.md#agloom.LoopEvaluationError) |
 | Behavioral policies | BehaviorWeave decisions bridged by [`behavior_signals`](../api/loop.md#agloom.behavior_signals): `stop` stops, `pause` waits, `human_review` and `escalate` request a human, `redirect` replans, `retry` retries; see [Integrations](../integrations/middleware.md#behaviorweave) |
 | Policy approvals and reconciliations | A pending approval, or an unknown outcome waiting for reconciliation, pauses a checkpointed loop for a human |
-| Human feedback | With `feedback=FeedbackManager(...)`, feedback submitted for the thread is acknowledged and applied to every later iteration |
+| Human feedback | With `feedback=FeedbackManager(...)`, feedback submitted for the thread is claimed (acknowledged) at the start of an iteration and applied to it and every later iteration; it is marked handled only after the run's checkpoint writes are flushed, so a crash never loses it and a resume or restart never applies it twice |
 | Sources | With `refresh=RefreshEngine(...)` and `allow_refresh=True`, the `refresh` action refreshes sources before the next iteration |
 
 ## Pauses and resume

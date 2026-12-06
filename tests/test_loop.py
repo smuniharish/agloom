@@ -11,7 +11,7 @@ import pytest
 from feedback_manager import FeedbackIdRequest, SubmitFeedbackRequest
 from hypothesis import given
 from hypothesis import strategies as st
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.serde.event_hooks import register_serde_event_listener
 from langgraph.types import Command
@@ -27,9 +27,12 @@ from agloom import (
     DefaultLoopObserver,
     EventName,
     ExecutionPaused,
+    ExecutionStatus,
+    ExecutionTerminated,
     IterationFailure,
     LoopAction,
     LoopAssessment,
+    LoopBudget,
     LoopBudgetExceededError,
     LoopConfig,
     LoopDecision,
@@ -941,7 +944,12 @@ class TestLoopExecution:
         result = agent.invoke_loop("Draft")
         assert result.state.phase is LoopPhase.WAITING
         assert result.state.termination_reason is Reason.HUMAN_INTERVENTION
-        assert agent.invoke("Draft").text == "draft"
+        assert result.status is ExecutionStatus.TERMINATED
+        with pytest.raises(ExecutionTerminated) as raised:
+            agent.invoke("Draft")
+        assert raised.value.status == "terminated"
+        assert raised.value.termination_reason == "human_intervention"
+        assert raised.value.result.result.text == "draft"
 
     def test_topology_change(self, model: Callable[..., ScriptedChatModel]) -> None:
         plan = {"steps": [{"id": "a", "task": "Do A"}]}
@@ -1051,10 +1059,12 @@ class TestLoopExecution:
                 refreshed.append(1)
                 return SimpleNamespace(status="completed", refreshed_count=2)
 
+        handled: list[str] = []
+
         class Feedback:
             async def query(self, query: Any) -> list[Any]:
                 assert query.target_id == "async-thread"
-                if acknowledged:
+                if acknowledged or query.status != "received":
                     return []
                 return [
                     SimpleNamespace(feedback_id="f1", payload={"text": "Cite sources."})
@@ -1062,6 +1072,9 @@ class TestLoopExecution:
 
             async def acknowledge(self, request: FeedbackIdRequest) -> None:
                 acknowledged.append(request.feedback_id)
+
+            async def mark_handled(self, request: FeedbackIdRequest) -> None:
+                handled.append(request.feedback_id)
 
             async def submit(self, request: SubmitFeedbackRequest) -> None:
                 submitted.append(request)
@@ -1090,6 +1103,7 @@ class TestLoopExecution:
         assert result.result.text == "fresh"
         assert refreshed == [1]
         assert acknowledged == ["f1"]
+        assert handled == ["f1"]
         answers = [
             c
             for c in scripted.calls
@@ -1326,6 +1340,9 @@ class TestLoopEdgeCases:
             async def acknowledge(self, request: FeedbackIdRequest) -> None:
                 return
 
+            async def mark_handled(self, request: FeedbackIdRequest) -> None:
+                raise RuntimeError("store down")
+
             async def submit(self, request: SubmitFeedbackRequest) -> None:
                 raise RuntimeError("store down")
 
@@ -1343,8 +1360,9 @@ class TestLoopEdgeCases:
         assert queried == []
         threaded = await agent.ainvoke("thread", {"configurable": {"thread_id": "t"}})
         assert threaded.text == "b"
-        assert len(queried) == 1
+        assert [q.status for q in queried] == ["acknowledged", "received"]
         assert "recording loop evaluation feedback failed" in caplog.text
+        assert "marking feedback f1 handled failed" in caplog.text
 
 
 def test_unserializable_values_are_fingerprinted_and_rendered() -> None:
@@ -1371,6 +1389,57 @@ async def test_async_resume_at_the_iteration_limit(
     assert (await agent.ainvoke_loop("Draft", config)).paused
     final = await agent.ainvoke_loop(Command(resume="ok"), config)
     assert final.state.termination_reason is Reason.ITERATION_LIMIT
+
+
+def test_budget_survives_pause_and_process_restart(
+    model: Callable[..., ScriptedChatModel], saver: Any
+) -> None:
+    @tool
+    def ping() -> str:
+        """Ping."""
+        return "pong"
+
+    def respond(call: Call) -> Any:
+        if call.wants("TaskAnalysis"):
+            return analysis()
+        if call.wants("LoopAssessment"):
+            return assessment(False, 0.5)
+        if isinstance(call.last, ToolMessage):
+            return signals("pinged", human_intervention_required=True)
+        return tool_call("ping", {})
+
+    def build() -> Any:
+        return create_agent(
+            AgentConfig(
+                model=model(respond),
+                tools=[ping],
+                topology=TopologyConfig(pattern="react"),
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+                loop=LoopConfig(
+                    policy=LoopPolicy(
+                        max_iterations=3,
+                        max_tool_calls=1,
+                        allow_human_intervention=True,
+                    )
+                ),
+            )
+        )
+
+    config: Any = {"configurable": {"thread_id": "budget-restart"}}
+    paused = build().invoke_loop("Ping", config)
+    assert paused.paused
+    spent = paused.state.budget
+    assert (spent.iterations, spent.tool_calls) == (1, 1)
+
+    resumed = build().invoke_loop(Command(resume="continue"), config)
+    budget = resumed.state.budget
+    assert resumed.state.termination_reason is Reason.TOOL_CALL_LIMIT
+    assert isinstance(resumed.error, LoopBudgetExceededError)
+    assert budget.iterations == 2
+    assert budget.tool_calls == 1
+    assert budget.elapsed >= spent.elapsed
 
 
 async def test_async_loop_continues_between_iterations(
@@ -1415,3 +1484,125 @@ def test_topologies_preserve_answer_signals(
     result = agent.invoke_loop("go")
     assert result.state.iteration == 1
     assert result.state.termination_reason is Reason.OBJECTIVE_SATISFIED
+
+
+class TestExecutionStatus:
+    """A result reports how the run ended, never success merely for no exception."""
+
+    @staticmethod
+    def _limited(model: Callable[..., ScriptedChatModel], events: EventLog) -> Any:
+        def judge(call: Call) -> AIMessage:
+            return assessment(False, 0.5 if "second" in call.prompt else 0.2)
+
+        return create_agent(
+            AgentConfig(
+                model=model(direct("first", "second", judge=judge)),
+                loop=LoopConfig(policy=LoopPolicy(max_iterations=2)),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+
+    def test_completed(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        agent = create_agent(
+            AgentConfig(
+                model=model(direct("Hello.")),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        assert agent.invoke_loop("Hi").status is ExecutionStatus.COMPLETED
+        assert events.names[-1] == EventName.EXECUTION_COMPLETED
+
+    def test_iteration_limit_is_partial_not_completed(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        result = self._limited(model, events).invoke_loop("Write")
+        assert result.state.termination_reason is Reason.ITERATION_LIMIT
+        assert result.status is ExecutionStatus.PARTIAL
+        assert EventName.EXECUTION_COMPLETED not in events.names
+        (ended,) = [e for e in events if e.name == EventName.EXECUTION_TERMINATED]
+        assert ended.payload == {
+            "status": "partial",
+            "termination_reason": "iteration_limit",
+            "iterations": 2,
+        }
+
+    async def test_invoke_raises_with_the_partial_answer(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        with pytest.raises(ExecutionTerminated, match="ended partial") as raised:
+            await self._limited(model, events).ainvoke("Write")
+        assert raised.value.status == "partial"
+        assert raised.value.termination_reason == "iteration_limit"
+        assert raised.value.result.result.text == "second"
+
+    def test_stream_reports_the_truthful_outcome(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        list(self._limited(model, events).stream("Write"))
+        assert EventName.EXECUTION_COMPLETED not in events.names
+        assert events.names[-1] == EventName.EXECUTION_TERMINATED
+        assert events[-1].payload["status"] == "partial"
+
+    async def test_async_stream_reports_a_controller_failure(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        class Failing:
+            def decide(self, *args: Any) -> LoopDecision:
+                return LoopDecision(
+                    action=LoopAction.FAIL,
+                    reason="unusable",
+                    termination_reason=Reason.EXECUTION_FAILED,
+                )
+
+        agent = create_agent(
+            AgentConfig(
+                model=model(direct("a", "a")),
+                loop=LoopConfig(controller=Failing()),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        result = await agent.ainvoke_loop("Go")
+        assert result.error is None
+        assert result.status is ExecutionStatus.FAILED
+        assert events[-1].payload == {
+            "error": "LoopFailed",
+            "termination_reason": "execution_failed",
+        }
+        events.clear()
+        assert [part async for part in agent.astream("Go")]
+        assert events.names[-1] == EventName.EXECUTION_FAILED
+
+    def test_stream_reports_an_iteration_error(
+        self, model: Callable[..., ScriptedChatModel], events: EventLog
+    ) -> None:
+        @tool
+        def broken() -> str:
+            """Always fails."""
+            raise RuntimeError("down")
+
+        scripted = model(lambda call: tool_call("broken", {}))
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                tools=[broken],
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        list(agent.stream("Go"))
+        assert events.names[-1] == EventName.EXECUTION_FAILED
+        assert events[-1].payload == {"error": "RuntimeError"}
+
+    def test_stopped_without_a_result_is_terminated(self) -> None:
+        state = LoopState(
+            loop_id="l",
+            objective="o",
+            phase=LoopPhase.TERMINATED,
+            budget=LoopBudget.from_policy(LoopPolicy()),
+            termination_reason=Reason.ITERATION_LIMIT,
+        )
+        assert LoopResult(state=state).status is ExecutionStatus.TERMINATED
+        paused = LoopResult(state=state, interrupts=("pending",))
+        assert paused.status is ExecutionStatus.PAUSED

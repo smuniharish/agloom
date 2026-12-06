@@ -23,6 +23,7 @@ class EventName(StrEnum):
     EXECUTION_PAUSED = "ExecutionPaused"
     EXECUTION_FAILED = "ExecutionFailed"
     EXECUTION_CANCELLED = "ExecutionCancelled"
+    EXECUTION_TERMINATED = "ExecutionTerminated"
     TOOL_CALL_DENIED = "ToolCallDenied"
     APPROVAL_REQUIRED = "ApprovalRequired"
     ACTION_EXECUTED = "ActionExecuted"

@@ -37,6 +37,7 @@ from langgraph.types import Command, GraphOutput, Interrupt, StateSnapshot
 from pydantic import ValidationError
 
 from agloom._runtime import (
+    FINAL_OUTCOME,
     PAUSED_WORKERS,
     RunContext,
     configured_run,
@@ -63,11 +64,18 @@ from agloom.errors import (
     ConfigurationError,
     ExecutionError,
     ExecutionPaused,
+    ExecutionTerminated,
     TopologySelectionError,
 )
 from agloom.loop.contracts import LoopController, LoopEvaluator, LoopObserver
 from agloom.loop.machine import LoopMachine
-from agloom.loop.models import LoopPhase, LoopPolicy, LoopResult, LoopState
+from agloom.loop.models import (
+    ExecutionStatus,
+    LoopPhase,
+    LoopPolicy,
+    LoopResult,
+    LoopState,
+)
 from agloom.loop.runner import IterationScope, LoopIntegrations, LoopRunner
 from agloom.models import (
     ArchitectureSpec,
@@ -389,6 +397,7 @@ class Agent(Runnable[Any, Any]):
             raise
         finally:
             self._unregister(prepared.run)
+        await self._runner.settle_feedback(prepared.run)
         return self._result(prepared, output)
 
     def stream(
@@ -463,6 +472,7 @@ class Agent(Runnable[Any, Any]):
             raise
         finally:
             self._unregister(prepared.run)
+        await self._runner.settle_feedback(prepared.run)
         snapshot = (
             await self._runner.agraph.aget_state(prepared.config)
             if self._settings.checkpointer is not None
@@ -747,9 +757,31 @@ class Agent(Runnable[Any, Any]):
         )
         if error is not None:
             run.emit(EventName.EXECUTION_FAILED, {"error": type(error).__name__})
-        else:
+            return LoopResult(result=answer, state=final, error=error)
+        loop_result = LoopResult(result=answer, state=final)
+        self._ended(run, loop_result.status, final)
+        return loop_result
+
+    @staticmethod
+    def _ended(run: RunContext, status: ExecutionStatus, final: LoopState) -> None:
+        """Report a run that returned, with its truthful status."""
+        reason = final.termination_reason.value if final.termination_reason else None
+        if status is ExecutionStatus.COMPLETED:
             run.emit(EventName.EXECUTION_COMPLETED, {"iterations": final.iteration})
-        return LoopResult(result=answer, state=final, error=error)
+        elif status is ExecutionStatus.FAILED:
+            run.emit(
+                EventName.EXECUTION_FAILED,
+                {"error": "LoopFailed", "termination_reason": reason},
+            )
+        else:
+            run.emit(
+                EventName.EXECUTION_TERMINATED,
+                {
+                    "status": status.value,
+                    "termination_reason": reason,
+                    "iterations": final.iteration,
+                },
+            )
 
     def _breakpoint(self) -> Interrupt:
         settings = self._settings
@@ -786,8 +818,15 @@ class Agent(Runnable[Any, Any]):
         state = snapshot(prepared.config) if snapshot is not None else None
         if state is not None and (state.interrupts or state.next):
             self._paused(prepared, max(1, len(state.interrupts)))
-        else:
-            prepared.run.emit(EventName.EXECUTION_COMPLETED, {})
+            return
+        run = prepared.run
+        final, has_result = run.scratch[FINAL_OUTCOME]
+        error = _loop_error(run, final)
+        if error is not None:
+            run.emit(EventName.EXECUTION_FAILED, {"error": type(error).__name__})
+            return
+        status = LoopResult(result=True if has_result else None, state=final).status
+        self._ended(run, status, final)
 
     def _paused(self, prepared: _Prepared, interrupts: int) -> None:
         """Report a pause and remember which workers of the thread paused."""
@@ -1525,6 +1564,8 @@ def _surface(result: LoopResult, config: RunnableConfig | None) -> Any:
         decision = result.state.decision
         reason = decision.reason if decision is not None else "the loop failed"
         raise ExecutionError(f"agent execution failed: {reason}")
+    if result.status is not ExecutionStatus.COMPLETED:
+        raise ExecutionTerminated(result)
     return result.result
 
 

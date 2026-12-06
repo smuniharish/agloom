@@ -14,6 +14,7 @@ from agloom.loop.evaluator import (
 )
 from agloom.loop.machine import IterationFailure
 from agloom.loop.models import (
+    ExecutionStatus,
     LoopAction,
     LoopBudget,
     LoopDecision,
@@ -36,6 +37,7 @@ __all__ = [
     "DefaultLoopController",
     "DefaultLoopEvaluator",
     "DefaultLoopObserver",
+    "ExecutionStatus",
     "IterationFailure",
     "LoopAction",
     "LoopAssessment",

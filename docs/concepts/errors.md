@@ -14,6 +14,7 @@ AgloomError
 ├── PolicyViolationError
 ├── HarnessError
 │   ├── ExecutionError
+│   │   ├── ExecutionTerminated
 │   │   └── WorkerTimeoutError
 │   └── CancellationError
 ├── RecursionLimitError
@@ -43,6 +44,7 @@ is rejected when the config object is created and raises pydantic's
 | [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) | `invoke` stopped at an interrupt: an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(config)` |
 | [`PolicyViolationError`](../api/errors.md#agloom.PolicyViolationError) | The policy denied a tool call (`.tool_name`, `.rule`) | Report the denial; do not retry blindly |
 | [`ExecutionError`](../api/errors.md#agloom.ExecutionError) | An execution failed, for example because a model or tool raised or a Planner plan was still invalid after its correction round; an original non-Agloom exception is chained as `__cause__` | Inspect the cause; retry transient failures |
+| [`ExecutionTerminated`](../api/errors.md#agloom.ExecutionTerminated) | `invoke` ended without completing its objective: a budget, progress, policy, behavior, or explicit stop. `.status` is `partial` (a successful iteration hit a budget or progress limit) or `terminated`; `.result` is the `LoopResult` with the latest answer | Use the partial answer deliberately, raise the budget, or handle the stop |
 | [`WorkerTimeoutError`](../api/errors.md#agloom.WorkerTimeoutError) | A Supervisor, Swarm, or Blackboard worker exceeded `ExecutionLimits.worker_timeout`; an `ExecutionError` | Raise the timeout or narrow the worker's task |
 | [`CancellationError`](../api/errors.md#agloom.CancellationError) | `agent.stop()` cancelled the run | Treat as an intentional stop |
 | [`RecursionLimitError`](../api/errors.md#agloom.RecursionLimitError) | A recursion depth, child, or time limit was exhausted | Raise the limit or simplify the task |
@@ -61,6 +63,9 @@ is rejected when the config object is created and raises pydantic's
   checkpointer), `ApprovalRejected`, or `ActionOutcomeUnknown`.
 - Any other failure raises [`ExecutionError`](../api/errors.md#agloom.ExecutionError) chained to
   the original exception.
+- A run that stopped before completing its objective raises
+  [`ExecutionTerminated`](../api/errors.md#agloom.ExecutionTerminated). `invoke` returns an answer
+  only when the run completed.
 
 A consequential tool that raises leaves its action with an unknown outcome.
 With a checkpointer, the run pauses with a
@@ -70,20 +75,35 @@ operator reconciles the action. Without one, the run raises
 the same idempotency key raise it too until the action is reconciled. See
 [Failures and reconciliation](policies.md#failures-and-reconciliation).
 
-`invoke_loop` and `ainvoke_loop` do not raise for pauses or failed
-iterations. They return a [`LoopResult`](../api/loop.md#agloom.LoopResult) with `interrupts`,
-`error`, and the full loop state, so you can handle those outcomes as data.
-Invalid input, unauthorized threads, cancellation, and failures of custom loop
-components still raise.
+`invoke_loop` and `ainvoke_loop` do not raise for pauses, stops, or failed
+iterations. They return a [`LoopResult`](../api/loop.md#agloom.LoopResult) whose
+[`status`](../api/loop.md#agloom.ExecutionStatus) says how the run ended, with
+`interrupts`, `error`, and the full loop state, so you can handle those
+outcomes as data. Invalid input, unauthorized threads, cancellation, and
+failures of custom loop components still raise.
+
+| `status` | Meaning |
+|---|---|
+| `completed` | The loop completed its objective |
+| `partial` | A successful iteration stopped at a budget or progress limit (iterations, duration, tool calls, retries, replans, stagnation, oscillation); `result` is the latest answer |
+| `terminated` | An explicit, policy, behavior, or human stop, or a limit reached without a usable answer |
+| `failed` | An iteration raised or the controller failed the loop |
+| `paused` | The run waits at an interrupt |
+| `cancelled` | Never on a result: cancellation raises `CancellationError` and emits `ExecutionCancelled` |
 
 ```python
+from agloom import ExecutionStatus
+
 result = agent.invoke_loop(task, config)
-if result.paused:
-    notify_reviewers(result.interrupts)
-elif result.error is not None:
-    log_failure(result.error, result.state.termination_reason)
-else:
-    reply(result.result)
+match result.status:
+    case ExecutionStatus.COMPLETED:
+        reply(result.result)
+    case ExecutionStatus.PAUSED:
+        notify_reviewers(result.interrupts)
+    case ExecutionStatus.PARTIAL:
+        reply_with_caveat(result.result, result.state.termination_reason)
+    case _:
+        log_failure(result.error, result.state.termination_reason)
 ```
 
 ## Handling errors

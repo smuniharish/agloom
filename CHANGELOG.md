@@ -36,9 +36,19 @@ All notable changes to Agloom are documented in this file. The format follows
 - A2A conversations run on an Agloom thread derived from the tenant, caller,
   and `context_id` instead of the raw `context_id`; checkpoints written by
   earlier versions under the raw ID are not resumed.
+- `invoke`, `ainvoke`, `resume`, and `aresume` raise `ExecutionTerminated`
+  (carrying the `LoopResult`) when a loop stops without completing its
+  objective, for example at its iteration, time, or tool-call limit, instead
+  of returning the latest answer as if it had succeeded. `invoke_loop` and
+  `ainvoke_loop` keep returning the result; read `LoopResult.status`. Such
+  runs emit `ExecutionTerminated` instead of `ExecutionCompleted`, and a run
+  whose loop failed emits `ExecutionFailed`, including streams.
 
 ### Added
 
+- `ExecutionStatus` and `LoopResult.status` report whether a run completed,
+  stopped with a partial answer, terminated, failed, or paused, and the
+  `ExecutionTerminated` exception and event carry that status.
 - Official A2A SDK adapters for policy-bound server execution, in-process
   dispatch, and a bounded remote-client tool, supporting text messages and SDK
   task/artifact responses. `create_a2a_agent_card` builds a spec-complete card,
@@ -123,6 +133,10 @@ All notable changes to Agloom are documented in this file. The format follows
 
 ### Fixed
 
+- Human feedback is claimed when an iteration starts and marked handled only
+  after the run's checkpoint writes are flushed. Feedback acknowledged by a run
+  that crashed before it was checkpointed is claimed again, and feedback
+  already applied is never applied twice after a resume or restart.
 - Policy argument checks accept tools whose arguments contain nested Pydantic
   models; nested values are judged by their raw field values, so a JSON-only
   serializer cannot hide them from the policy.

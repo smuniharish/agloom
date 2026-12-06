@@ -24,6 +24,8 @@ Bounds, results, and extension contracts of the outer objective loop. See
 
 ## Enumerations
 
+::: agloom.ExecutionStatus
+
 ::: agloom.LoopPhase
 
 ::: agloom.LoopAction

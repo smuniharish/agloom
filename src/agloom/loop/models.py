@@ -22,6 +22,22 @@ class LoopPhase(StrEnum):
     FAILED = "failed"
 
 
+class ExecutionStatus(StrEnum):
+    """How one invocation ended, as reported by `LoopResult.status`.
+
+    `CANCELLED` is never carried by a `LoopResult`: a cancelled run raises
+    `CancellationError` and reports this status in its `ExecutionCancelled`
+    event.
+    """
+
+    COMPLETED = "completed"
+    PARTIAL = "partial"
+    TERMINATED = "terminated"
+    FAILED = "failed"
+    PAUSED = "paused"
+    CANCELLED = "cancelled"
+
+
 class LoopAction(StrEnum):
     """What the loop does after an iteration."""
 
@@ -317,3 +333,42 @@ class LoopResult(BaseModel):
     def paused(self) -> bool:
         """Whether the loop is waiting for a resume."""
         return bool(self.interrupts)
+
+    @property
+    def status(self) -> ExecutionStatus:
+        """How the invocation ended.
+
+        `COMPLETED` only when the loop completed its objective. A loop stopped
+        by a budget or progress limit after a successful iteration is
+        `PARTIAL`; any other stop (an explicit, policy, behavior, or human
+        stop, or a limit reached without a usable result) is `TERMINATED`.
+        """
+        if self.interrupts:
+            return ExecutionStatus.PAUSED
+        phase = self.state.phase
+        if self.error is not None or phase is LoopPhase.FAILED:
+            return ExecutionStatus.FAILED
+        if phase is LoopPhase.COMPLETED:
+            return ExecutionStatus.COMPLETED
+        observation = self.state.last_observation
+        if (
+            self.state.termination_reason in _PARTIAL_REASONS
+            and self.result is not None
+            and observation is not None
+            and observation.success
+        ):
+            return ExecutionStatus.PARTIAL
+        return ExecutionStatus.TERMINATED
+
+
+_PARTIAL_REASONS = frozenset(
+    {
+        LoopTerminationReason.ITERATION_LIMIT,
+        LoopTerminationReason.TIMEOUT,
+        LoopTerminationReason.TOOL_CALL_LIMIT,
+        LoopTerminationReason.RETRY_LIMIT,
+        LoopTerminationReason.REPLAN_LIMIT,
+        LoopTerminationReason.STAGNATION,
+        LoopTerminationReason.OSCILLATION,
+    }
+)
