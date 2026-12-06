@@ -108,6 +108,9 @@ All notable changes to Agloom are documented in this file. The format follows
 - mcp-capability-router 3.0.0 is installed from PyPI; the reference
   applications no longer build it from a local checkout.
 - The package is built with `uv_build` instead of Hatchling.
+- `import agloom` no longer loads the OTLP gRPC exporters or numpy: the
+  exporters load when `TelemetryConfig.otlp_endpoint` is set, and the vector
+  store when a capability router ranks by embeddings.
 - Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
   1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and OpenTelemetry 1.45.3 or newer;
   NumPy is no longer a direct dependency, and `protobuf`, which the A2A

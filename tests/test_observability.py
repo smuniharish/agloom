@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 from collections.abc import Callable
 from typing import Any
@@ -32,6 +33,14 @@ def event(name: str, run_id: str = "run", **payload: Any) -> AgentEvent:
     return AgentEvent(
         name=name, agent_id="agent", run_id=run_id, topology=topology, payload=payload
     )
+
+
+def test_import_defers_optional_heavy_dependencies() -> None:
+    probe = "import sys, agloom; print(sorted({'grpc', 'numpy'} & set(sys.modules)))"
+    completed = subprocess.run(
+        [sys.executable, "-c", probe], capture_output=True, text=True, check=True
+    )
+    assert completed.stdout.strip() == "[]"
 
 
 def test_events_are_immutable_and_named_uniquely() -> None:
