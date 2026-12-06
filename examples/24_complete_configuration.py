@@ -203,15 +203,15 @@ async def main() -> None:
         print(verified_text(answer, "250"))
         store.close()
 
-    acknowledged = await feedback.get(FeedbackIdRequest(feedback_id=note.feedback_id))
+    handled = await feedback.get(FeedbackIdRequest(feedback_id=note.feedback_id))
     names = [event.name for event in events]
     outcomes = metric_points(reader, "agloom.policy.actions")
     telemetry.shutdown()
     assert REFUNDS == ["RF-1001"], REFUNDS
     assert EventName.APPROVAL_REQUIRED in names, names
     assert EventName.ACTION_EXECUTED in names, names
-    assert acknowledged is not None
-    assert acknowledged.status == FeedbackStatus.ACKNOWLEDGED
+    assert handled is not None
+    assert handled.status == FeedbackStatus.HANDLED
     assert {"agloom.policy.outcome": "executed"} in outcomes, outcomes
     print("Refund executed exactly once:", REFUNDS)
 
