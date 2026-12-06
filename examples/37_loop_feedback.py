@@ -3,7 +3,8 @@
 With `feedback=FeedbackManager(...)`, the loop records the evaluator's
 feedback for every iteration (source `evaluator`, target the loop run), so
 quality issues are auditable. Human feedback submitted for the conversation
-thread is acknowledged and stands: it applies to every later iteration.
+thread is checkpointed with the run, applies to every later iteration, and
+is marked handled when the run ends.
 Here the evaluator holds acceptance criteria the writer does not see, and an
 editor's correction arrives through the manager. Agents with feedback use the
 async APIs.
@@ -75,7 +76,7 @@ async def main() -> None:
     assert state.iteration >= 2, "the first draft cannot know the ticket IDs"
     assert recorded, "the evaluator's feedback is recorded per iteration"
     assert note is not None
-    assert note.status == FeedbackStatus.ACKNOWLEDGED, note.status
+    assert note.status == FeedbackStatus.HANDLED, note.status
     print(verified_text(result.result, "AG-101", "AG-102", "AG-103", "1.0.1"))
     print(f"Editor note {note.status}; it applied to every iteration.")
     for event in recorded:

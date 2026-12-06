@@ -2,9 +2,10 @@
 
 Pass a `feedback_manager.FeedbackManager` as `feedback=`. Before each loop
 iteration, Agloom collects the human feedback submitted for the conversation
-thread, applies it as context, and acknowledges it, so reviewers can correct
-an agent without redeploying it. The application owns the rest of the
-lifecycle (handled, resolved). Agents with feedback use the async APIs.
+thread, applies it as context, acknowledges it, and marks it handled once the run
+has checkpointed it, so reviewers can correct an agent without redeploying
+it and no correction is lost if the process stops mid-run. The application
+owns resolution. Agents with feedback use the async APIs.
 
 Run:
     uv run python examples/15_feedback.py
@@ -68,15 +69,14 @@ async def main() -> None:
     feedback_id = FeedbackIdRequest(feedback_id=correction.feedback_id)
     applied = await manager.get(feedback_id)
     assert applied is not None
-    assert applied.status == FeedbackStatus.ACKNOWLEDGED, applied.status
-    await manager.mark_handled(feedback_id)
+    assert applied.status == FeedbackStatus.HANDLED, applied.status
     resolved = await manager.resolve(
         CloseFeedbackRequest(
             feedback_id=correction.feedback_id,
             resolution={"schedule_updated": True},
         )
     )
-    print(f"Feedback lifecycle: acknowledged by the agent -> {resolved.status}")
+    print(f"Feedback lifecycle: handled by the agent -> {resolved.status}")
 
 
 if __name__ == "__main__":
