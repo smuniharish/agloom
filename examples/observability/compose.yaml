@@ -5,15 +5,15 @@
 name: agloom-observability
 
 services:
-  enterprise-knowledge-api:
+  enterprise-agent-workbench-api:
     profiles: ["apps"]
     build:
       context: ../..
-      dockerfile: examples/enterprise_knowledge_assistant/backend.Containerfile
+      dockerfile: examples/enterprise_agent_workbench/backend.Containerfile
     depends_on:
       - langfuse-web
       - otel-collector
-    environment: &observed-app-environment
+    environment:
       EXPLABS_API_KEY: ${EXPLABS_API_KEY:-}
       EXPLABS_BASE_URL: ${EXPLABS_BASE_URL:-https://api.experientiallabs.ai/v1}
       EXPLABS_MODEL: ${EXPLABS_MODEL:-gpt-5.6-luna}
@@ -23,32 +23,7 @@ services:
       LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:?required}
       LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:?required}
       LANGFUSE_BASE_URL: http://langfuse-web:3000
-    expose:
-      - "8000"
-
-  customer-chatbot-api:
-    profiles: ["apps"]
-    build:
-      context: ../..
-      dockerfile: examples/qa_customer_chatbot/backend.Containerfile
-    depends_on:
-      - langfuse-web
-      - otel-collector
-    environment:
-      <<: *observed-app-environment
       REVIEW_TOKEN: ${REVIEW_TOKEN:-local-review-token}
-    expose:
-      - "8000"
-
-  rca-generator-api:
-    profiles: ["apps"]
-    build:
-      context: ../..
-      dockerfile: examples/rca_generator/backend.Containerfile
-    depends_on:
-      - langfuse-web
-      - otel-collector
-    environment: *observed-app-environment
     expose:
       - "8000"
 

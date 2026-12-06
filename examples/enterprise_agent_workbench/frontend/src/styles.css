@@ -1,0 +1,76 @@
+:root {
+  --nav-height: 52px;
+  --area-height: calc(100vh - var(--nav-height));
+  font-family: 'DM Sans', system-ui, sans-serif;
+  font-synthesis: none;
+}
+
+body {
+  margin: 0;
+  min-width: 320px;
+}
+
+.workbench-nav {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  height: var(--nav-height);
+  padding: 0 20px;
+  background: #0d1526;
+  color: #edf2fb;
+  box-sizing: border-box;
+}
+
+.workbench-brand {
+  font-weight: 800;
+  font-size: 15px;
+  white-space: nowrap;
+}
+
+.workbench-tabs {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+}
+
+.workbench-tabs a {
+  padding: 8px 14px;
+  border-radius: 8px;
+  color: #b7c3d8;
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.workbench-tabs a:hover {
+  color: #fff;
+  background: #1c2940;
+}
+
+.workbench-tabs a.active {
+  color: #0d1526;
+  background: #edf2fb;
+}
+
+.workbench-tabs a:focus-visible {
+  outline: 3px solid #91aef5;
+  outline-offset: 2px;
+}
+
+.workbench-area {
+  min-height: var(--area-height);
+}
+
+.workbench-area[hidden] {
+  display: none;
+}
+
+@media (max-width: 560px) {
+  .workbench-brand {
+    display: none;
+  }
+}

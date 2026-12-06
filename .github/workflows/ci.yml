@@ -83,3 +83,39 @@ jobs:
       - run: uv run --no-sync zensical build --strict
       - run: uv run --no-sync python scripts/check_site_links.py
       - run: uv run --no-sync python scripts/render_diagrams.py --check
+
+  apps:
+    name: Reference app ${{ matrix.app }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - a2ui_support_desk
+          - agui_incident_console
+          - openui_analytics_studio
+          - openui_agui_analytics
+          - enterprise_agent_workbench
+          - engineering_evidence_compliance
+          - project_engineering_studio
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          python-version: "3.14"
+          enable-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      # Each app's pytest configuration deselects tests that need a live model or PostgreSQL.
+      - run: uv sync --locked
+      - run: uv run --no-sync pytest
+      - run: npm ci --no-audit --no-fund
+        working-directory: examples/${{ matrix.app }}/frontend
+      - run: npm run build
+        working-directory: examples/${{ matrix.app }}/frontend

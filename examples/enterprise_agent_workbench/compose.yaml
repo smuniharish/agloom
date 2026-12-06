@@ -1,0 +1,25 @@
+services:
+  backend:
+    build:
+      context: ../..
+      dockerfile: examples/enterprise_agent_workbench/backend.Containerfile
+    environment:
+      EXPLABS_API_KEY: ${EXPLABS_API_KEY:?Set EXPLABS_API_KEY}
+      EXPLABS_BASE_URL: ${EXPLABS_BASE_URL:-http://host.containers.internal:4000/v1}
+      EXPLABS_MODEL: ${EXPLABS_MODEL:-gpt-5.6-luna}
+      AGLOOM_OBSERVABILITY_ENABLED: ${AGLOOM_OBSERVABILITY_ENABLED:-false}
+      OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+      OTEL_EXPORTER_OTLP_INSECURE: ${OTEL_EXPORTER_OTLP_INSECURE:-true}
+      REVIEW_TOKEN: ${REVIEW_TOKEN:-local-review-token}
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
+    ports:
+      - "8101:8000"
+
+  frontend:
+    build:
+      context: ../..
+      dockerfile: examples/enterprise_agent_workbench/frontend.Containerfile
+    depends_on:
+      - backend
+    ports:
+      - "3101:80"

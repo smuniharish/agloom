@@ -39,16 +39,15 @@ flowchart LR
    `LANGFUSE_INIT_USER_PASSWORD`. The project keys `LANGFUSE_PUBLIC_KEY` and
    `LANGFUSE_SECRET_KEY` are provisioned on first start.
 
-The `apps` profile also builds and runs the Enterprise Knowledge Assistant,
-QA Customer Chatbot, and RCA Generator backends with OTLP export and Langfuse
-tracing enabled:
+The `apps` profile also builds and runs the Enterprise Agent Workbench backend
+with OTLP export and Langfuse tracing enabled:
 
 ```bash
 podman compose --env-file .env -f examples/observability/compose.yaml --profile apps up -d --build
 ```
 
-The Web Compliance Auditor, Engineering Change Investigator, Autonomous Product
-Studio, and Continuous Evidence Lab join this stack's
+The Engineering Evidence and Compliance app and the Project Engineering Studio
+join this stack's
 `agloom-observability_default` network from their own Compose files and export
 to `http://otel-collector:4317`, so start this stack first. An application
 running directly on the host exports to `http://localhost:4317` with

@@ -101,8 +101,9 @@ one.
 | Iteration context | `loop/contracts.py` | `38_loop_context.py` | `test_loop.py` | PASS | PASS |
 | Long-running progress | `loop/observer.py` | `39_loop_long_running.py` | `test_loop.py` | PASS | PASS |
 
-The Autonomous Product Studio and the Continuous Evidence Lab run Loop
-Engineering in complete applications.
+The [Project Engineering Studio](project_engineering_studio/) runs Loop
+Engineering in a complete application, in both its product and its evidence
+workflows.
 
 ## Governance
 
@@ -112,7 +113,7 @@ Engineering in complete applications.
 | Approval, exactly once | `policy/manager.py` | `41_policy_approval.py` | `test_policy.py` | PASS | `a2ui-support-desk-approval.png`, `agui-incident-console-approval.png` | PASS |
 | Custom rules and policy files | `policy/manager.py` | `42_policy_custom_rules.py` | `test_policy.py`, `test_examples.py` (policy files) | PASS | | PASS |
 | Governed MCP | `policy/_visibility.py`, `capabilities/providers.py` | `43_policy_mcp.py` | `test_policy.py`, `test_mcp.py` | PASS | | PASS |
-| PostgreSQL policy state | `policy/manager.py` (agentbarrier store) | `44_policy_postgres.py` | `test_policy.py` | NOT RUN (needs PostgreSQL) | Web Compliance Auditor, Autonomous Product Studio | PASS (tests); live NOT RUN |
+| PostgreSQL policy state | `policy/manager.py` (agentbarrier store) | `44_policy_postgres.py` | `test_policy.py` | NOT RUN (needs PostgreSQL) | Engineering Evidence and Compliance, Project Engineering Studio | PASS (tests); live NOT RUN |
 | Tool argument validation | `policy/_arguments.py` | `40_policy_allow_deny.py` | `test_policy.py` | PASS | | PASS |
 | Human-in-the-loop breakpoints | `agent/agent.py` | `20_hitl.py` | `test_agent.py`, `test_topologies.py` | PASS | | PASS |
 
@@ -136,7 +137,7 @@ Engineering in complete applications.
 | Feature | Implementation | Example | Tests | Live | Visual | Status |
 |---|---|---|---|---|---|---|
 | Checkpoints and memory | `agent/agent.py` | `21_checkpoint_resume.py` | `test_agent.py`, `test_recovery.py` | PASS | | PASS |
-| PostgreSQL checkpointer | `config.py` (`CheckpointConfig`) | `47_postgres_checkpointer.py` | `test_agent.py` | NOT RUN (needs PostgreSQL) | Autonomous Product Studio | PASS (tests); live NOT RUN |
+| PostgreSQL checkpointer | `config.py` (`CheckpointConfig`) | `47_postgres_checkpointer.py` | `test_agent.py` | NOT RUN (needs PostgreSQL) | Project Engineering Studio | PASS (tests); live NOT RUN |
 | Streaming | `agent/agent.py` | `22_streaming.py` | `test_agent.py` | PASS | All four UI protocol applications | PASS |
 | Observability (logs, metrics, callables, Langfuse) | `observability/` | `23_observability.py` | `test_observability.py` | PASS | | PASS |
 | OpenTelemetry traces and metrics | `observability/opentelemetry.py`, `observability/telemetry.py` | `23_observability.py` | `test_opentelemetry.py` | PASS | | PASS |
@@ -158,3 +159,43 @@ The browser checks run with Playwright against the live model. They assert
 that the rendered figures match the dataset, that a clicked follow-up becomes
 a new turn, that history survives a reload, and that the console has no
 errors.
+
+## Failure scenarios
+
+Every row names the tests that inject the failure and assert the outcome. The
+studio is `project_engineering_studio/tests/`, the evidence app is
+`engineering_evidence_compliance/tests/`, and the explorer is
+`a2ui_support_desk/tests/test_explorer.py`. Tests marked *PostgreSQL* run
+against a real database when its test URL is set.
+
+```mermaid
+flowchart LR
+    F["Injected failure"] --> K{"Kind"}
+    K -- "model or tool" --> E["ExecutionError<br/>status FAILED"]
+    K -- "checkpoint store" --> R["Original error<br/>ExecutionFailed event"]
+    K -- "limit or stop" --> T["ExecutionTerminated<br/>PARTIAL or TERMINATED"]
+    K -- "cancel" --> C["CancelledError<br/>status CANCELLED"]
+    K -- "approval" --> P["Interrupt<br/>status PAUSED"]
+```
+
+| Scenario | Expected outcome | Evidence |
+|---|---|---|
+| Model failure | `ExecutionError` with the cause; run reported `FAILED` | `test_agent.py::test_model_failures_are_wrapped` |
+| Tool failure | `ExecutionError` with the cause; run reported `FAILED` | `test_agent.py::test_tool_failures_fail_the_run` |
+| Network failure | Reported, never a hang or a false success | `test_opentelemetry.py::test_unreachable_otlp_endpoint_does_not_block_shutdown`; evidence app `compliance/test_audits.py::test_unreachable_page_is_reported_for_review`; studio `evidence/test_store.py::test_unreachable_embedding_service_does_not_return_a_vector` |
+| Database failure | Original error propagates; `ExecutionFailed` emitted; readiness reports it without details | `test_agent.py::test_checkpoint_store_failures_propagate_and_report_failed`; studio `product/test_api.py::test_readiness_reports_an_unavailable_database_without_details` |
+| Checkpoint failure and crash between steps | No lost or repeated feedback; work resumes from the last checkpoint | `test_integrations.py::test_crash_after_claim_is_checkpointed`, `test_crash_after_acknowledge_before_checkpoint`, `test_crash_before_mark_handled`; `test_recovery.py::test_a_crashed_run_resumes_in_a_new_process_without_repeating_work` |
+| Worker crash | The job resumes from its checkpoint | studio `product/test_execution.py::test_crashed_run_continues_from_its_checkpoint`, `evidence/test_runner.py::test_crashed_run_continues_from_its_checkpoint`; *PostgreSQL*: `product/test_postgres.py::test_hard_killed_worker_resumes_from_its_checkpoint`, `evidence/test_postgres.py::test_crashed_worker_resumes_from_the_postgres_checkpoint` |
+| Stalled job | Returned to the queue and run | studio `evidence/test_runner.py::test_stalled_jobs_are_returned_to_the_queue`; *PostgreSQL*: `evidence/test_postgres.py::test_stalled_jobs_are_recovered_and_run` |
+| Cancellation | `CANCELLED`, workers report cancellation, approvals withdrawn | `test_agent.py::test_async_cancellation_is_reported_as_cancelled`; `test_topologies.py::test_cancelled_async_workers_report_cancellation`; `test_a2a.py::test_executor_propagates_cancellation_and_publishes_canceled_state`; studio `product/test_runs.py::test_cancelling_a_paused_run_rejects_its_pending_release` |
+| Timeout | Workers stop at their timeout | `test_topologies.py::test_async_workers_are_cancelled_at_their_timeout`, `test_sync_workers_stop_at_the_next_boundary_after_their_timeout`; `test_internals.py::test_depth_children_and_deadline` |
+| Retry exhaustion | Retries, then fails the run | `test_loop.py::test_retry_after_failed_iteration`; studio `evidence/test_runner.py::test_transient_failures_retry_then_fail_the_run`, `product/test_execution.py::test_failures_outside_the_loop_retry_then_fail_the_run` |
+| Human approval | Pauses; executes exactly once after approval, never after rejection | `test_agent.py::test_parallel_approvals_resume_together`; studio `product/test_runs.py::test_release_waits_for_approval_then_publishes_exactly_once`, `test_rejected_release_ends_the_run_without_publishing`; `agui_incident_console/tests/test_app.py::test_cancelled_interrupt_rejects_the_change` |
+| Resume | Continues without resetting budgets or repeating work | `test_loop.py::test_budget_survives_pause_and_process_restart`, `test_async_resume_at_the_iteration_limit`; `test_topologies.py::test_paused_workers_restart_on_resume_without_a_terminal_event` |
+| Partial completion | `ExecutionTerminated` with the partial answer, never `COMPLETED` | `test_loop.py::test_iteration_limit_is_partial_not_completed`, `test_invoke_raises_with_the_partial_answer`, `test_stopped_without_a_result_is_terminated`; `test_opentelemetry.py::test_terminated_executions_report_their_status` |
+| Recursion exhaustion | Depth and child limits enforced | `test_agent.py::test_child_limits`, `test_long_tool_loops_use_langgraphs_recursion_limit`; `test_topologies.py::test_handoff_limit_forces_synthesis` |
+| Resource exhaustion | Budgets and output limits stop the run truthfully | `agui_incident_console/tests/test_app.py::test_exhausted_budget_is_an_error_not_a_false_success`; `test_ecosystem.py::test_sandbox_tool_limits_output`; studio `product/test_runs.py::test_loop_budget_without_a_release_fails_the_run` |
+| Client disconnection | The run is closed and its slot released | explorer `test_cancelled_run_releases_its_slot`, `test_runs_that_never_stream_or_fail_to_prepare_release_their_slot` |
+| Concurrent execution | Limits enforced atomically; shared providers safe | explorer `test_concurrent_admission_never_exceeds_the_limit`; `test_opentelemetry.py::test_agents_share_one_telemetry_provider_concurrently`; studio `product/test_store.py::test_concurrent_scheduling_creates_exactly_one_active_run` |
+| Duplicate submission | One job and one effect per idempotency key | `test_policy.py::test_duplicates_wait_for_the_running_call_and_replay_it`; studio `evidence/test_app.py::test_admission_queues_one_job_per_idempotency_key`, `product/test_runs.py::test_idempotency_key_returns_the_existing_run` |
+| Process restart | State, budgets, and refresh state survive | `test_loop.py::test_budget_survives_pause_and_process_restart`; studio `evidence/test_accuracy.py::test_restore_and_timeline_entries_survive_restarts`; *PostgreSQL*: evidence app `changes/test_postgres.py::test_refresh_state_survives_restarts` |

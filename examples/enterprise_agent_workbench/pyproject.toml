@@ -1,0 +1,44 @@
+[project]
+name = "agloom-enterprise-agent-workbench"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+  "agentbarrier>=1.1.0,<2",
+  "agloom[langfuse]",
+  "behaviorweave>=1.3.0,<2",
+  "fastapi>=0.165.0,<1",
+  "feedback-manager>=0.3.1,<0.4",
+  "langchain-core>=1.9.0,<2",
+  "langchain-openai>=1.8.6,<2",
+  "pydantic>=2.14.4,<3",
+  "uvicorn>=0.55.0,<1",
+  "xstructured>=1.0.1,<2",
+]
+
+[dependency-groups]
+dev = [
+  "httpx>=0.29.0,<1",
+  "pytest>=9.2.0,<10",
+  "python-dotenv>=1.2.4,<2",
+]
+
+[tool.uv]
+# FastAPI 0.165 telemetry calls the opentelemetry._logs API that 1.46 changed.
+constraint-dependencies = ["opentelemetry-api<1.46"]
+package = false
+
+[tool.uv.sources]
+agloom = { path = "../..", editable = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["-ra", "--strict-markers", "--strict-config", "-m", "not live"]
+markers = [
+  "live: calls the real model configured by EXPLABS_* (run with -m live)",
+]
+filterwarnings = [
+  "error::DeprecationWarning",
+  "error::PendingDeprecationWarning",
+  "ignore:'asyncio.iscoroutinefunction' is deprecated:DeprecationWarning:langsmith",
+]

@@ -1,0 +1,16 @@
+FROM node:24-alpine AS build
+WORKDIR /app
+ARG VITE_OIDC_URL
+ARG VITE_OIDC_REALM=agloom
+ARG VITE_OIDC_CLIENT_ID=project-engineering-studio
+ENV VITE_OIDC_URL=$VITE_OIDC_URL VITE_OIDC_REALM=$VITE_OIDC_REALM VITE_OIDC_CLIENT_ID=$VITE_OIDC_CLIENT_ID
+COPY examples/project_engineering_studio/frontend/package*.json ./
+RUN npm ci
+COPY examples/project_engineering_studio/frontend/index.html \
+     examples/project_engineering_studio/frontend/tsconfig.json \
+     examples/project_engineering_studio/frontend/vite.config.ts ./
+COPY examples/project_engineering_studio/frontend/src ./src
+RUN npm run build
+FROM nginx:1.30-alpine
+COPY examples/project_engineering_studio/frontend/nginx.conf /etc/nginx/conf.d/default.conf
+COPY --from=build /app/dist /usr/share/nginx/html

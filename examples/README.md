@@ -116,13 +116,9 @@ with `uv sync --locked` in its directory.
 
 | Application | What it does |
 |---|---|
-| [Enterprise Knowledge Assistant](enterprise_knowledge_assistant/) | Grounded, cited answers over a set of enterprise documents. |
-| [QA Customer Chatbot](qa_customer_chatbot/) | A customer-support agent with operational tools, feedback, and BehaviorWeave guardrails. |
-| [RCA Generator](rca_generator/) | Structured root-cause analyses from incident events, logs, and metrics. |
-| [Web Compliance Auditor](web_compliance_auditor/) | Audits a public URL against policies with MCP browser evidence, pgvector retrieval, and governed publication. |
-| [Engineering Change Investigator](engineering_change_investigator/) | Go/no-go release decisions from engineering records and live evidence, published under approval. |
-| [Autonomous Product Studio](autonomous_product_studio/) | Builds and validates a product in a private workspace with Loop Engineering and exactly-once publishing. |
-| [Continuous Evidence Lab](continuous_evidence_lab/) | Keeps cited evidence current while it changes, with refresh, replanning, and human review. |
+| [Enterprise Agent Workbench](enterprise_agent_workbench/) | Knowledge answers, customer support with BehaviorWeave guardrails, and root-cause analyses in one governed app. |
+| [Engineering Evidence and Compliance](engineering_evidence_compliance/) | Policy audits of public URLs and go/no-go release decisions, with MCP evidence and governed publication. |
+| [Project Engineering Studio](project_engineering_studio/) | Long-running product building and evidence curation on durable jobs with Loop Engineering and human review. |
 | [A2UI Support Desk](a2ui_support_desk/) | A governed refund desk rendered as A2UI, plus a topology explorer that runs and compares every execution topology. |
 | [AG-UI Incident Console](agui_incident_console/) | An on-call agent streamed over AG-UI, with governed fleet changes and approval as an AG-UI interrupt. |
 | [OpenUI Analytics Studio](openui_analytics_studio/) | Sales analytics answered as OpenUI Lang, rendered as charts, tables, and clickable follow-ups. |

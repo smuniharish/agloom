@@ -133,6 +133,16 @@ All notable changes to Agloom are documented in this file. The format follows
   Agloom by its capabilities: adaptive execution and orchestration for
   autonomous AI agents. LangChain and LangGraph are documented as the
   underlying runtime and integration ecosystem.
+- The seven domain reference applications are consolidated into three, each
+  with one backend, frontend, lockfile, test suite, and Compose file: the
+  Enterprise Agent Workbench (Enterprise Knowledge Assistant, QA Customer
+  Chatbot, RCA Generator), Engineering Evidence and Compliance (Web
+  Compliance Auditor, Engineering Change Investigator), and the Project
+  Engineering Studio (Autonomous Product Studio, Continuous Evidence Lab). No
+  workflow, endpoint, screen, or test was dropped;
+  `examples/CONSOLIDATION_MATRIX.md` maps every original item to its new
+  location. CI now runs every reference application's tests and frontend
+  build.
 
 ### Fixed
 

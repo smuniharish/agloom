@@ -45,8 +45,7 @@ create_client() {
   fi
 }
 
-create_client product-studio http://localhost:5178
-create_client evidence-lab http://localhost:5180
+create_client project-engineering-studio http://localhost:5182
 
 user_id=$("$KCADM" get users -r agloom -q username="$OIDC_DEMO_USERNAME" --fields id --format csv --noquotes 2>/dev/null || true)
 if [ -z "$user_id" ]; then
