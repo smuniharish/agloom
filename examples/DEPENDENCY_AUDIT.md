@@ -50,13 +50,9 @@ Common to every application: `fastapi` 0.165, `uvicorn` 0.55,
 | AG-UI Incident Console | `ag-ui-protocol` 1.0.0, `agentbarrier` 1.1.0, `langchain-core` 1.9.0, `langgraph` 1.2.25 | AG-UI event models and encoder; change policy; `InMemorySaver` and `Command` for interrupts |
 | OpenUI Analytics Studio | `langchain-core` 1.9.1 | Tools and model types. OpenUI is frontend only. |
 | OpenUI over AG-UI Analytics Desk | `ag-ui-protocol` 1.0.0, `langchain-core` 1.9.1 | AG-UI event models and encoder |
-| Enterprise Knowledge Assistant | `agloom[langfuse]`, `agentbarrier` 1.1.0, `langchain-core` 1.9.0 | Tracing; read-only tool policy |
-| QA Customer Chatbot | `agloom[langfuse]`, `agentbarrier`, `behaviorweave` 1.3.0, `feedback-manager` 0.3.1, `xstructured` 1.0.1 | Guardrails, feedback capture, structured drafts |
-| RCA Generator | `agloom[langfuse]`, `agentbarrier`, `xstructured` 1.0.1 | Structured RCA output |
-| Web Compliance Auditor | `agloom[langfuse,postgres]`, `mcp-capability-router` 3.0.0, `pgvector` 0.5.1, `psycopg` 3.3.9, `refresh-engine` 2.0.0, `contextsage` 2.0.0, `behaviorweave`, `feedback-manager`, `xstructured`, `langchain-ollama` 1.2.0 | MCP browser evidence, vector retrieval, local embeddings, governed publication |
-| Engineering Change Investigator | As the auditor, plus `agxai[langgraph]` 2.0.1 and `langchain` 1.5.2 | Explainability of the release decision |
-| Autonomous Product Studio | `agloom[langfuse,postgres]`, `alembic` 1.20.1, `sqlalchemy` 2.1.9, `procrastinate` 3.12.0, `pyjwt` 2.15.1, `mcp-capability-router`, `contextsage`, `langgraph-checkpoint-postgres` 3.2.1 | Schema migrations, durable background jobs, Keycloak tokens, Playwright MCP |
-| Continuous Evidence Lab | `agloom[langfuse,postgres]`, `alembic`, `sqlalchemy`, `procrastinate`, `pyjwt`, `pgvector`, `psycopg` | Durable refresh jobs, review workflow, Keycloak tokens |
+| Enterprise Agent Workbench | `agloom[langfuse]`, `agentbarrier` 1.1.0, `behaviorweave` 1.3.0, `feedback-manager` 0.3.1, `xstructured` 1.0.1, `langchain-core` 1.9.0 | Tracing; read-only knowledge policy and governed support tools; support guardrails and feedback; structured support drafts and RCA reports |
+| Engineering Evidence and Compliance | `agloom[langfuse,postgres]`, `agentbarrier`, `mcp-capability-router[langchain]` 3.0.0, `pgvector` 0.5.1, `psycopg[pool]` 3.3.9, `refresh-engine` 2.0.0, `contextsage[langchain]` 2.0.0, `behaviorweave`, `feedback-manager[langchain]`, `xstructured`, `langchain-ollama` 1.2.0, `agxai[langgraph]` 2.0.1, `langchain` 1.5.2 | MCP browser evidence, vector retrieval, local embeddings, policy refresh, governed publication; explainability of release decisions |
+| Project Engineering Studio | `agloom[langfuse,postgres]`, `agentbarrier`, `alembic` 1.20.1, `sqlalchemy` 2.1.9, `procrastinate` 3.12.0, `pyjwt[crypto]` 2.15.1, `mcp-capability-router[langchain]`, `contextsage[langchain]`, `langgraph-checkpoint-postgres` 3.2.1, `pgvector`, `psycopg[pool]`, `httpx` 0.29 | One Alembic schema, durable background jobs, Keycloak tokens, Playwright MCP, vector retrieval for evidence |
 
 The A2UI, AG-UI and both OpenUI applications resolve `fastapi` 0.165.1;
 the others were locked earlier at 0.165.0. Both satisfy `>=0.165.0,<1`.
@@ -72,7 +68,7 @@ Every frontend uses React 19.3, TypeScript 7.0 and Vite 8 with
 | AG-UI Incident Console | `@ag-ui/client` 1.0.5, `react-markdown` 10.1.0 | `HttpAgent` and subscriber |
 | OpenUI Analytics Studio | `@openuidev/react-lang` 1.2.1, `@openuidev/lang-core` 1.2.1, `@openuidev/react-ui` 0.20.3, `zod` 4.6.7, `zustand` 4.5.7 | `zod` and `zustand` are peer dependencies of `@openuidev/react-ui`. `tsx` 4.23 runs the prompt generator at build time. |
 | OpenUI over AG-UI Analytics Desk | As the studio, plus `@ag-ui/client` 1.0.5 | |
-| Autonomous Product Studio, Continuous Evidence Lab | `keycloak-js` 26.2.4 | Sign-in |
+| Project Engineering Studio | `keycloak-js` 26.2.4 | Sign-in |
 | Other applications | React only | |
 
 ## Protocol compatibility decisions
@@ -92,4 +88,4 @@ Every frontend uses React 19.3, TypeScript 7.0 and Vite 8 with
 | FastAPI 0.165 telemetry fails with `opentelemetry-api` 1.46 | Mitigated in every application with a uv constraint |
 | npm blocks the install scripts of `@openuidev/lang-core` (telemetry only) and `esbuild` | Accepted: the build and tests pass without them |
 | The OpenUI frontends produce a bundle of about 2.2 MB, mostly the component library and charts | Accepted for a reference application; `chunkSizeWarningLimit` is raised to 2600 kB |
-| Autonomous Product Studio lists `vite`, `typescript` and `@vitejs/plugin-react` as runtime dependencies | Open: harmless, because the image builds with `npm ci` and serves static files, but they belong in `devDependencies` |
+| Autonomous Product Studio listed `vite`, `typescript` and `@vitejs/plugin-react` as runtime dependencies | Fixed: the Project Engineering Studio, which replaces it, lists them in `devDependencies` |

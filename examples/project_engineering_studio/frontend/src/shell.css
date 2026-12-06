@@ -1,0 +1,8 @@
+body { margin: 0; min-width: 320px; background: #0b0f12; color: #edf0e9; font-family: system-ui, sans-serif; }
+[hidden] { display: none !important; }
+.product-area, .evidence-area { min-height: 100vh; }
+.shell { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem; padding: .75rem 1.5rem; border-bottom: 1px solid #2a3532; background: #0b0f12; }
+.shell div { display: flex; gap: .5rem; }
+.shell button { padding: .5rem .9rem; border: 1px solid #3c4942; border-radius: 4px; background: transparent; color: inherit; font: inherit; cursor: pointer; }
+.shell button[aria-selected="true"] { border-color: #8fe388; color: #8fe388; }
+.shell span { color: #aeb8ad; font-size: .85rem; }

@@ -26,11 +26,11 @@ Each skill follows the [Agent Skills specification](https://agentskills.io/speci
 
 ```text
 skills/<skill>/
-??? SKILL.md      # frontmatter, workflow, rules, gotchas, links to every file
-??? references/   # focused documents, one level deep, read only when a task needs them
-??? scripts/      # offline checks with --help, --json, and meaningful exit codes
-??? assets/       # templates the agent copies into the project, each with its tests
-??? evals/        # evals.json, trigger_queries.json, and the input files they use
+├── SKILL.md      # frontmatter, workflow, rules, gotchas, links to every file
+├── references/   # focused documents, one level deep, read only when a task needs them
+├── scripts/      # offline checks with --help, --json, and meaningful exit codes
+├── assets/       # templates the agent copies into the project, each with its tests
+└── evals/        # evals.json, trigger_queries.json, and the input files they use
 ```
 
 | Skill | Scripts | Assets |

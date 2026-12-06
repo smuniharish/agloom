@@ -197,7 +197,7 @@ async def execute_run(agent, run_id: str, task: str) -> str:
     return "completed"
 ```
 
-The [Autonomous Product Studio](https://github.com/smuniharish/agloom/tree/master/examples/autonomous_product_studio)
+The [Project Engineering Studio](https://github.com/smuniharish/agloom/tree/master/examples/project_engineering_studio)
 reference application implements this pattern end to end, including aborts,
 stalled-job recovery, and approval-driven resumes.
 
