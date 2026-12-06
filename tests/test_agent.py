@@ -19,7 +19,7 @@ from agentbarrier.runtime import (
 from langchain.agents.middleware import AgentMiddleware, TodoListMiddleware
 from langchain_core.callbacks import BaseCallbackHandler, CallbackManager
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
-from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_core.runnables import RunnableConfig, RunnableLambda
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
@@ -438,6 +438,56 @@ class TestExecution:
         with pytest.raises(ExecutionError, match="RuntimeError") as error:
             agent.invoke("hi")
         assert isinstance(error.value.__cause__, RuntimeError)
+
+    def test_tool_failures_fail_the_run(self) -> None:
+        @tool
+        def lookup() -> str:
+            """Look up the order."""
+            raise RuntimeError("upstream API timed out")
+
+        def respond(call: Call) -> Any:
+            if call.wants("TaskAnalysis"):
+                return analysis()
+            if isinstance(call.last, ToolMessage):
+                return "unreachable"
+            return tool_call("lookup", {})
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=ScriptedChatModel(responder=respond),
+                tools=[lookup],
+                topology=TopologyConfig(pattern="react"),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        with pytest.raises(ExecutionError) as error:
+            agent.invoke("Find the order")
+        assert isinstance(error.value.__cause__, RuntimeError)
+        assert EventName.EXECUTION_COMPLETED not in events.names
+
+    def test_checkpoint_store_failures_propagate_and_report_failed(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        class Unavailable(InMemorySaver):
+            def put(self, *args: Any, **kwargs: Any) -> Any:
+                raise ConnectionError("checkpoint store down")
+
+        events = EventLog()
+        agent = create_agent(
+            AgentConfig(
+                model=model(direct("ok")),
+                checkpoint=CheckpointConfig(
+                    checkpointer=Unavailable(), authorizer=allow_threads
+                ),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        with pytest.raises(ConnectionError, match="checkpoint store down"):
+            agent.invoke("hi", {"configurable": {"thread_id": "store-down"}})
+        failed = [e for e in events if e.name == EventName.EXECUTION_FAILED]
+        assert [e.payload["error"] for e in failed] == ["ConnectionError"]
+        assert EventName.EXECUTION_COMPLETED not in events.names
 
     def test_observer_failures_are_isolated(
         self, model: Callable[..., ScriptedChatModel], caplog: pytest.LogCaptureFixture
