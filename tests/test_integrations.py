@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from typing import Any
+from uuid import UUID
 
 import pytest
 from agxai import XAIRuntime
@@ -25,6 +26,7 @@ from contextsage.integrations.langchain import (
 )
 from feedback_manager import (
     FeedbackCategory,
+    FeedbackIdRequest,
     FeedbackManager,
     FeedbackQuery,
     FeedbackSource,
@@ -51,6 +53,7 @@ from agloom import (
     EventName,
     ExecutionPaused,
     LoopConfig,
+    LoopEvaluationError,
     LoopPolicy,
     LoopTerminationReason,
     ObservabilityConfig,
@@ -312,3 +315,166 @@ async def test_feedback_and_refresh_drive_the_loop(
     recorded = await manager.query(FeedbackQuery(source=FeedbackSource.EVALUATOR))
     assert recorded
     assert recorded[0].payload["feedback"] == ["Sources are stale."]
+
+
+class Crash(Exception):
+    """Simulated process crash at an injected point."""
+
+
+class FaultyFeedback:
+    """A real `FeedbackManager` that crashes at chosen lifecycle steps."""
+
+    def __init__(self, manager: FeedbackManager, *crash_on: str) -> None:
+        self.manager = manager
+        self.crash_on = set(crash_on)
+        self.acknowledged: list[str] = []
+
+    async def query(self, query: FeedbackQuery) -> Any:
+        return await self.manager.query(query)
+
+    async def acknowledge(self, request: FeedbackIdRequest) -> Any:
+        self.acknowledged.append(str(request.feedback_id))
+        await self.manager.acknowledge(request)
+        if "acknowledge" in self.crash_on:
+            raise Crash("after acknowledge")
+
+    async def mark_handled(self, request: FeedbackIdRequest) -> Any:
+        if "mark_handled" in self.crash_on:
+            raise Crash("before mark_handled")
+        await self.manager.mark_handled(request)
+
+    async def submit(self, request: SubmitFeedbackRequest) -> Any:
+        return await self.manager.submit(request)
+
+
+class TestFeedbackDurability:
+    """Human feedback is never lost and never applied twice across crashes."""
+
+    NOTE = "Quote the incident ticket."
+
+    async def _manager(self, thread: str) -> tuple[FeedbackManager, str]:
+        manager = FeedbackManager()
+        event = await manager.submit(
+            SubmitFeedbackRequest(
+                source=FeedbackSource.HUMAN,
+                category=FeedbackCategory.CORRECTION,
+                target=FeedbackTarget(type=FeedbackTargetType.THREAD, id=thread),
+                payload={"text": self.NOTE},
+            )
+        )
+        return manager, str(event.feedback_id)
+
+    @staticmethod
+    async def _status(manager: FeedbackManager, feedback_id: str) -> str:
+        event = await manager.get(FeedbackIdRequest(feedback_id=UUID(feedback_id)))
+        return str(event.status)
+
+    @staticmethod
+    def _agent(scripted: ScriptedChatModel, feedback: Any, saver: Any) -> Any:
+        return create_agent(
+            AgentConfig(
+                model=scripted,
+                loop=LoopConfig(policy=LoopPolicy(max_iterations=2)),
+                feedback=feedback,
+                checkpoint=CheckpointConfig(
+                    checkpointer=saver, authorizer=allow_threads
+                ),
+            )
+        )
+
+    @staticmethod
+    def _respond(fail_first_assessment: bool = False) -> Callable[[Call], Any]:
+        failed: list[bool] = []
+
+        def respond(call: Call) -> Any:
+            if call.wants("TaskAnalysis"):
+                return analysis()
+            if call.wants("LoopAssessment"):
+                if fail_first_assessment and not failed:
+                    failed.append(True)
+                    raise Crash("evaluator process died")
+                return tool_call(
+                    "LoopAssessment",
+                    {
+                        "objective_complete": True,
+                        "progress": 1.0,
+                        "quality": 0.9,
+                        "feedback": [],
+                        "next_step": "complete",
+                    },
+                )
+            return "summary"
+
+        return respond
+
+    def _applied(self, scripted: ScriptedChatModel) -> int:
+        return sum(
+            self.NOTE in call.prompt
+            for call in scripted.calls
+            if not (call.wants("TaskAnalysis") or call.wants("LoopAssessment"))
+        )
+
+    async def test_crash_after_acknowledge_before_checkpoint(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        manager, feedback_id = await self._manager("crash-ack")
+        saver = InMemorySaver()
+        config: Any = {"configurable": {"thread_id": "crash-ack"}}
+        first = model(self._respond())
+        with pytest.raises(Crash):
+            await self._agent(
+                first, FaultyFeedback(manager, "acknowledge"), saver
+            ).ainvoke_loop("Summarize", config)
+        assert await self._status(manager, feedback_id) == "acknowledged"
+        assert self._applied(first) == 0
+
+        restarted = model(self._respond())
+        result = await self._agent(restarted, manager, saver).aresume(config)
+        assert result.text == "summary"
+        assert self._applied(restarted) == 1
+        assert await self._status(manager, feedback_id) == "handled"
+
+    async def test_crash_after_claim_is_checkpointed(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        manager, feedback_id = await self._manager("crash-model")
+        saver = InMemorySaver()
+        config: Any = {"configurable": {"thread_id": "crash-model"}}
+        faulty = FaultyFeedback(manager)
+        first = model(self._respond(fail_first_assessment=True))
+        with pytest.raises(LoopEvaluationError):
+            await self._agent(first, faulty, saver).ainvoke_loop("Summarize", config)
+        assert await self._status(manager, feedback_id) == "acknowledged"
+
+        restarted = model(self._respond())
+        resumed = FaultyFeedback(manager)
+        result = await self._agent(restarted, resumed, saver).aresume(config)
+        assert result.text == "summary"
+        assert faulty.acknowledged == [feedback_id]
+        assert resumed.acknowledged == []
+        assert self._applied(first) == 1
+        assert self._applied(restarted) == 0
+        assert await self._status(manager, feedback_id) == "handled"
+
+    async def test_crash_before_mark_handled(
+        self, model: Callable[..., ScriptedChatModel], caplog: pytest.LogCaptureFixture
+    ) -> None:
+        manager, feedback_id = await self._manager("crash-settle")
+        saver = InMemorySaver()
+        config: Any = {"configurable": {"thread_id": "crash-settle"}}
+        first = model(self._respond())
+        answer = await self._agent(
+            first, FaultyFeedback(manager, "mark_handled"), saver
+        ).ainvoke("Summarize", config)
+        assert answer.text == "summary"
+        assert self._applied(first) == 1
+        assert "handled failed" in caplog.text
+        assert await self._status(manager, feedback_id) == "acknowledged"
+
+        restarted = model(self._respond())
+        again = await self._agent(restarted, manager, saver).ainvoke(
+            "Summarize again", config
+        )
+        assert again.text == "summary"
+        assert self._applied(restarted) == 0
+        assert await self._status(manager, feedback_id) == "handled"

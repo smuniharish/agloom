@@ -56,8 +56,8 @@ def progress(task: str):
         yield f"data: {json.dumps(event)}\n\n"
 ```
 
-The run-level events `ExecutionStarted` and the final `ExecutionCompleted`,
-`ExecutionPaused`, `ExecutionFailed`, or `ExecutionCancelled` are delivered
+The run-level events `ExecutionStarted` and the final `ExecutionCompleted` (only when the loop completed its objective),
+`ExecutionPaused`, `ExecutionTerminated`, `ExecutionFailed`, or `ExecutionCancelled` are delivered
 to [observers](../concepts/observability.md), which receive every event as a
 typed [`AgentEvent`](../api/observability.md#agloom.AgentEvent). Use an
 observer when your code must react to specific events.

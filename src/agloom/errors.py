@@ -69,6 +69,31 @@ class WorkerTimeoutError(ExecutionError):
     """A topology worker exceeded `ExecutionLimits.worker_timeout`."""
 
 
+class ExecutionTerminated(ExecutionError):
+    """An invocation stopped before completing its objective.
+
+    Raised by `Agent.invoke` and `Agent.ainvoke` when the loop was stopped by a
+    budget, progress, policy, behavior, or explicit stop. Use
+    `Agent.invoke_loop` to receive such outcomes as data instead.
+
+    Attributes:
+        result: The `LoopResult`; `result.result` holds the latest answer of a
+            `PARTIAL` run.
+        status: `"partial"` or `"terminated"`.
+        termination_reason: Why the loop stopped, when known.
+    """
+
+    def __init__(self, result: Any) -> None:
+        state = result.state
+        reason = state.termination_reason
+        decision = state.decision
+        detail = decision.reason if decision is not None else "the loop stopped"
+        super().__init__(f"agent execution ended {result.status.value}: {detail}")
+        self.result = result
+        self.status = result.status.value
+        self.termination_reason = reason.value if reason is not None else None
+
+
 class ExecutionPaused(AgloomError):
     """An invocation paused and is waiting to be resumed.
 

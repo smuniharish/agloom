@@ -31,7 +31,10 @@ _TERMINAL_STATUS: dict[str, str] = {
     EventName.EXECUTION_FAILED: "failed",
     EventName.EXECUTION_CANCELLED: "cancelled",
     EventName.EXECUTION_PAUSED: "paused",
+    EventName.EXECUTION_TERMINATED: "terminated",
 }
+# `ExecutionTerminated` carries `partial` or `terminated` in its payload.
+_STOPPED_STATUSES = frozenset({"partial", "terminated"})
 _POLICY_OUTCOMES: dict[str, str] = {
     EventName.TOOL_CALL_DENIED: "denied",
     EventName.APPROVAL_REQUIRED: "approval_required",
@@ -268,6 +271,8 @@ class OpenTelemetryObserver(Observer):
         status = _TERMINAL_STATUS.get(event.name)
         if status is None:
             return
+        if event.payload.get("status") in _STOPPED_STATUSES:
+            status = str(event.payload["status"])
         with self._lock:
             run = self._runs.pop(event.run_id, None)
         if run is None:

@@ -106,10 +106,11 @@ tool arguments, or credentials.
 | `TopologySelectionStarted` | Task analysis started | `depth` |
 | `TopologySelected` | DIRECT or a topology was chosen, by analysis or by an explicit `pattern`; the event's `topology` is set for topologies | `topology` (`None` for DIRECT), `mode`, `reason`, `missing_capabilities` (count), `depth` (`0` for the top-level run) |
 | `DirectExecutionStarted` | DIRECT execution started | none |
-| `ExecutionCompleted` | The invocation finished | `iterations` (not reported for streamed runs) |
+| `ExecutionCompleted` | The invocation completed its objective | `iterations` (not reported for streamed runs) |
 | `ExecutionPaused` | The invocation paused at an interrupt, also inside an enclosing graph, or LangGraph drained it at a step boundary | `interrupts` (`0` for a drain) |
-| `ExecutionFailed` | The invocation failed | `error` (exception type) |
+| `ExecutionFailed` | The invocation failed | `error` (exception type, or `LoopFailed` when the controller failed the loop), `termination_reason` for controller failures |
 | `ExecutionCancelled` | The invocation was cancelled with `agent.stop()`, by a stream consumer that stopped early, or by `asyncio` cancellation such as a timeout | none |
+| `ExecutionTerminated` | The invocation stopped before completing its objective; never reported as `ExecutionCompleted` | `status` (`partial` or `terminated`), `termination_reason`, `iterations` |
 | `ToolCallDenied` | A tool call was blocked before it ran: by the policy, because its arguments did not match the tool's schema (`reason` is `InvalidArguments`), or because the tool was not offered for the request (`reason` is `ToolNotOffered`) | `tool`, `reason` |
 | `ApprovalRequired` | A consequential tool call is waiting for a reviewer (emitted once per pause) | `tool`, `action_id` |
 | `ActionExecuted` | A consequential tool call ran | `tool` |

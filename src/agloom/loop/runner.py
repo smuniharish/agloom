@@ -24,7 +24,13 @@ from langgraph.graph.message import add_messages
 from langgraph.pregel import Pregel
 from langgraph.types import interrupt
 
-from agloom._runtime import RunContext, ToolBudget, configured_run
+from agloom._runtime import (
+    FEEDBACK_CLAIMED,
+    FINAL_OUTCOME,
+    RunContext,
+    ToolBudget,
+    configured_run,
+)
 from agloom.errors import (
     AgloomError,
     CancellationError,
@@ -265,8 +271,8 @@ class LoopRunner:
             return recorded
 
         @task(name="agloom_human_feedback")
-        async def collect_feedback() -> list[str]:
-            return await _collect_feedback(integrations.feedback)
+        async def collect_feedback(seen: list[str]) -> list[ClaimedFeedback]:
+            return await _claim_feedback(integrations.feedback, seen)
 
         @task(name="agloom_refresh")
         async def refresh() -> dict[str, Any]:
@@ -288,10 +294,17 @@ class LoopRunner:
             action, topology = LoopAction.CONTINUE, None
             guidance: str | None = None
             notes: list[str] = []
+            settled = _previous_feedback(previous)
+            claimed: list[str] = []
             while True:
                 _require_run().check_cancelled()
                 if integrations.feedback is not None:
-                    notes = _standing(notes, await collect_feedback())
+                    items = await collect_feedback([*settled, *claimed])
+                    claimed.extend(item["id"] for item in items)
+                    _require_run().scratch[FEEDBACK_CLAIMED] = [*settled, *claimed]
+                    notes = _standing(
+                        notes, [item["text"] for item in items if item["text"]]
+                    )
                 state = _remember(machine.begin(state, action))
                 scope = self._scope(
                     inputs,
@@ -306,10 +319,14 @@ class LoopRunner:
                 _remember(state)
                 if is_terminal(decision):
                     if not self._pauses(decision, outcome):
-                        return self._finish(state, decision, outcome, conversation)
+                        return self._finish(
+                            state, decision, outcome, conversation, claimed
+                        )
                     resumed = self._pause(state, decision)
                     if isinstance(resumed, LoopDecision):
-                        return self._finish(state, resumed, outcome, conversation)
+                        return self._finish(
+                            state, resumed, outcome, conversation, claimed
+                        )
                     state, human = resumed
                     notes = _standing(notes, human)
                     action, topology = LoopAction.CONTINUE, None
@@ -335,6 +352,12 @@ class LoopRunner:
             {"loop_id": state.loop_id, "max_iterations": self.policy.max_iterations},
         )
         return state
+
+    async def settle_feedback(self, run: RunContext) -> None:
+        """Mark the human feedback applied by a finished or paused run `HANDLED`."""
+        claimed = run.scratch.get(FEEDBACK_CLAIMED)
+        if claimed and self._integrations.feedback is not None:
+            await _settle_feedback(self._integrations.feedback, claimed)
 
     @staticmethod
     def _scope(
@@ -475,6 +498,7 @@ class LoopRunner:
         decision: LoopDecision,
         outcome: IterationOutcome,
         conversation: list[BaseMessage],
+        feedback: Sequence[str] = (),
     ) -> Any:
         final = LoopMachine.terminate(state, decision)
         run = _require_run()
@@ -491,11 +515,13 @@ class LoopRunner:
             },
         )
         result = outcome["result"]
+        run.scratch[FINAL_OUTCOME] = (final, result is not None)
         memory = list(conversation)
         if result is not None:
             memory = _merge_messages(memory, [result])
         return entrypoint.final(
-            value={"result": result, "state": _dump(final)}, save={"messages": memory}
+            value={"result": result, "state": _dump(final)},
+            save={"messages": memory, "feedback": list(feedback)},
         )
 
 
@@ -615,27 +641,78 @@ def _with_notes(guidance: str | None, notes: Sequence[str]) -> str | None:
     return f"{guidance}\n{section}" if guidance else section
 
 
-async def _collect_feedback(manager: Any) -> list[str]:
+class ClaimedFeedback(TypedDict):
+    """One human feedback item claimed by a loop iteration."""
+
+    id: str
+    text: str
+
+
+def _previous_feedback(previous: Any) -> list[str]:
+    if isinstance(previous, Mapping):
+        return [str(item) for item in previous.get("feedback") or ()]
+    return []
+
+
+async def _claim_feedback(manager: Any, seen: Sequence[str]) -> list[ClaimedFeedback]:
+    """Claim thread feedback that this thread has not applied yet.
+
+    Claiming acknowledges a `RECEIVED` item. Items left `ACKNOWLEDGED` by a run
+    that crashed before its claim was checkpointed are claimed again; `seen`
+    holds the items already applied (replayed from the checkpoint or saved by
+    the previous run), so nothing is applied twice. The agent marks claimed
+    items `HANDLED` once the run's checkpoint writes are flushed.
+    """
     from feedback_manager import FeedbackIdRequest, FeedbackQuery, FeedbackStatus
 
     thread_id = (get_config().get("configurable") or {}).get("thread_id")
-    if manager is None or not thread_id:
+    if not thread_id:
         return []
-    texts: list[str] = []
-    events = await manager.query(
-        FeedbackQuery(
-            target_type="thread",
-            target_id=str(thread_id),
-            status=FeedbackStatus.RECEIVED,
+    skip = set(seen)
+    claimed: list[ClaimedFeedback] = []
+    for status in (FeedbackStatus.ACKNOWLEDGED, FeedbackStatus.RECEIVED):
+        events = await manager.query(
+            FeedbackQuery(target_type="thread", target_id=str(thread_id), status=status)
         )
-    )
-    for event in events:
-        payload = event.payload or {}
-        text = payload.get("text") or payload.get("comment") or payload.get("feedback")
-        if text:
-            texts.append(str(text))
-        await manager.acknowledge(FeedbackIdRequest(feedback_id=event.feedback_id))
-    return texts
+        for event in events:
+            feedback_id = str(event.feedback_id)
+            if feedback_id in skip:
+                continue
+            skip.add(feedback_id)
+            if status is FeedbackStatus.RECEIVED:
+                await manager.acknowledge(
+                    FeedbackIdRequest(feedback_id=event.feedback_id)
+                )
+            payload = event.payload or {}
+            text = (
+                payload.get("text") or payload.get("comment") or payload.get("feedback")
+            )
+            claimed.append({"id": feedback_id, "text": str(text) if text else ""})
+    return claimed
+
+
+async def _settle_feedback(manager: Any, claimed: Sequence[str]) -> None:
+    """Mark applied feedback `HANDLED`; call only after checkpoint writes flushed.
+
+    Failures are logged: unsettled items stay `ACKNOWLEDGED`, and the next run
+    on the thread skips them as already applied and settles them.
+    """
+    from feedback_manager import FeedbackIdRequest
+
+    for feedback_id in claimed:
+        try:
+            await manager.mark_handled(
+                FeedbackIdRequest(feedback_id=_feedback_uuid(feedback_id))
+            )
+        except Exception:
+            _LOGGER.warning("marking feedback %s handled failed", feedback_id)
+
+
+def _feedback_uuid(value: str) -> Any:
+    try:
+        return uuid.UUID(value)
+    except ValueError:
+        return value
 
 
 async def _submit_feedback(

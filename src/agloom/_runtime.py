@@ -33,6 +33,10 @@ if TYPE_CHECKING:
 RUN_KEY = "__agloom_run__"
 # `RunContext.scratch` key of the worker nodes paused in the current run.
 PAUSED_WORKERS = "paused_workers"
+# `RunContext.scratch` key of the final loop state and whether it has a result.
+FINAL_OUTCOME = "final_outcome"
+# `RunContext.scratch` key of the human feedback ids applied by the current run.
+FEEDBACK_CLAIMED = "feedback_claimed"
 
 Emit = Callable[[str, Mapping[str, Any]], None]
 

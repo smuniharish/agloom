@@ -320,6 +320,30 @@ def test_failed_and_direct_executions_set_status_and_topology() -> None:
     ]
 
 
+def test_terminated_executions_report_their_status() -> None:
+    observer, exporter, reader = _observer()
+
+    for run_id, status in (("p", "partial"), ("t", "terminated")):
+        observer.on_event(_event(EventName.EXECUTION_STARTED, run_id=run_id))
+        observer.on_event(
+            AgentEvent(
+                name=EventName.EXECUTION_TERMINATED,
+                agent_id="agent",
+                run_id=run_id,
+                payload={"status": status},
+            )
+        )
+
+    assert all(
+        span.status.status_code != StatusCode.ERROR
+        for span in exporter.get_finished_spans()
+    )
+    assert sorted(
+        attrs["agloom.execution.status"]
+        for attrs, _ in _metrics(reader)["agloom.executions"]
+    ) == ["partial", "terminated"]
+
+
 def test_events_outside_an_execution_nest_under_the_current_host_span() -> None:
     observer, exporter, _ = _observer()
     provider, host_exporter = make_provider()

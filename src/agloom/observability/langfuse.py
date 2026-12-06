@@ -17,7 +17,13 @@ if TYPE_CHECKING:
     from langfuse.langchain import CallbackHandler
 
 _ERROR_EVENTS = frozenset({EventName.EXECUTION_FAILED, EventName.ACTION_FAILED})
-_WARNING_EVENTS = frozenset({EventName.TOOL_CALL_DENIED, EventName.EXECUTION_CANCELLED})
+_WARNING_EVENTS = frozenset(
+    {
+        EventName.TOOL_CALL_DENIED,
+        EventName.EXECUTION_CANCELLED,
+        EventName.EXECUTION_TERMINATED,
+    }
+)
 
 
 class LangfuseObserver(Observer):
