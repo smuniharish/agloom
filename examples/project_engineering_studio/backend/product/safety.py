@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -35,6 +36,36 @@ GENERATED_DIRECTORIES: frozenset[str] = frozenset(
         ".coverage",
     }
 )
+# A release is source text: these are the only file types a workspace may hold.
+RELEASE_FILE_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".cfg",
+        ".cjs",
+        ".css",
+        ".csv",
+        ".html",
+        ".ini",
+        ".js",
+        ".json",
+        ".jsx",
+        ".lock",
+        ".md",
+        ".mjs",
+        ".py",
+        ".sql",
+        ".svg",
+        ".toml",
+        ".ts",
+        ".tsx",
+        ".txt",
+        ".xml",
+        ".yaml",
+        ".yml",
+    }
+)
+RELEASE_FILE_NAMES: frozenset[str] = frozenset(
+    {".editorconfig", ".gitignore", ".nvmrc", ".prettierrc", ".python-version"}
+)
 _FINGERPRINT_DOMAIN = b"agloom-studio-release-v1\0"
 _FORBIDDEN_PATH_CHARACTERS = frozenset('<>:"|?*\\')
 _RESERVED_DEVICE_NAMES = frozenset(
@@ -60,7 +91,48 @@ class ReleaseInventoryError(WorkspaceViolation):
 
 
 class PublicationConflict(WorkspaceViolation):
-    """The active workspace changed since the run started; nothing was published."""
+    """The active workspace changed since the run's base; nothing was published.
+
+    `base` is the release the run builds on, `current` the active release, and
+    `paths` the files both changed differently (when a rebase was refused).
+    """
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        base: str | None = None,
+        current: str | None = None,
+        paths: tuple[str, ...] = (),
+    ) -> None:
+        super().__init__(message)
+        self.base = base
+        self.current = current
+        self.paths = paths
+
+
+def release_file_problem(name: str) -> str | None:
+    """Why a file name cannot be part of a release (`None` when it can)."""
+    if name in RELEASE_FILE_NAMES:
+        return None
+    suffix = os.path.splitext(name)[1].casefold()
+    if suffix in RELEASE_FILE_SUFFIXES:
+        return None
+    return (
+        f"the file type {suffix or name!r} is not allowed in a release "
+        f"(allowed: {', '.join(sorted(RELEASE_FILE_SUFFIXES | RELEASE_FILE_NAMES))})"
+    )
+
+
+def _text_problem(data: bytes) -> str | None:
+    """Why `data` is not releasable text (`None` when it is UTF-8 without NUL)."""
+    if b"\0" in data:
+        return "file is binary (it contains NUL bytes)"
+    try:
+        data.decode("utf-8")
+    except UnicodeDecodeError:
+        return "file is not UTF-8 text"
+    return None
 
 
 def normalize_relative_path(relative: str) -> str:
@@ -153,10 +225,12 @@ def scan_release(
 ) -> ReleaseManifest:
     """Inventory every entry under `root` except the top-level `.agloom/`.
 
-    Each file is either part of the manifest (a regular UTF-8 text file within
-    the size limit) or the scan fails naming it: symlinks, junctions, special
-    files, generated directories, oversized or binary files, and paths that
-    are not portable are rejected, never skipped. No link is followed.
+    Each file is either part of the manifest (a regular UTF-8 text file of an
+    allowed type, without NUL bytes, within the size limit) or the scan fails
+    naming it: symlinks, junctions, special files, generated directories,
+    unsupported, oversized, or binary files, and paths that are not portable
+    are rejected, never skipped. More files than `max_files` fail the scan
+    too; a partial inventory is never returned. No link is followed.
     """
     files: list[tuple[str, str]] = []
     problems: list[tuple[str, str]] = []
@@ -193,17 +267,21 @@ def scan_release(
             if not entry.is_file(follow_symlinks=False):
                 problems.append((relative, "special files are not allowed"))
                 continue
+            problem = release_file_problem(entry.name)
+            if problem is not None:
+                problems.append((relative, problem))
+                continue
             try:
                 data = _read_regular(Path(entry.path), max_bytes)
-                data.decode("utf-8")
-            except UnicodeDecodeError:
-                problems.append((relative, "file is not UTF-8 text"))
-                continue
             except WorkspaceViolation as error:
                 problems.append((relative, str(error)))
                 continue
             except OSError as error:
                 problems.append((relative, f"file cannot be read ({error.strerror})"))
+                continue
+            problem = _text_problem(data)
+            if problem is not None:
+                problems.append((relative, problem))
                 continue
             files.append((relative, hashlib.sha256(data).hexdigest()))
     if len(files) > max_files:
@@ -224,6 +302,32 @@ def _fsync_directory(path: Path) -> None:
         os.fsync(descriptor)
     finally:
         os.close(descriptor)
+
+
+def _replace_file(path: Path, data: bytes) -> None:
+    """Atomically replace `path` with `data` through an exclusive sibling file.
+
+    The rename replaces a link at `path` instead of writing through it.
+    """
+    temporary = path.with_name(f".{uuid4().hex[:12]}.partial")
+    flags = (
+        os.O_WRONLY
+        | os.O_CREAT
+        | os.O_EXCL
+        | getattr(os, "O_NOFOLLOW", 0)
+        | getattr(os, "O_BINARY", 0)
+    )
+    descriptor = os.open(temporary, flags, 0o644)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(temporary, path)
+    except BaseException:
+        with contextlib.suppress(OSError):
+            temporary.unlink()
+        raise
 
 
 def materialize_manifest(
@@ -477,10 +581,12 @@ class RunWorkspace:
 
     A run builds in `projects/.runs/<project>/<run>`, a copy of exactly the
     released files of the project's active workspace taken when the run first
-    starts; the fingerprint of that copy is the run's base. Retries and resumed
+    starts; the fingerprint of that copy is the run's base (also persisted with
+    the run). Retries and resumed
     runs reopen the same directory, so a run continued from its checkpoint sees
     the files its earlier tool calls wrote. Only `publish` changes the active
-    workspace.
+    workspace, and only while the active release is still the run's base;
+    `rebase` explicitly moves the base to the current release.
     """
 
     active_root: Path
@@ -512,7 +618,7 @@ class RunWorkspace:
                     recover_publication(active)
                     base = _active_manifest(active)
                     materialize_manifest(active, staging, base)
-                SafeWorkspace(staging).write_base_marker(base.fingerprint)
+                SafeWorkspace(staging).write_base_marker(base)
                 staging.replace(root)
             except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
@@ -520,54 +626,143 @@ class RunWorkspace:
                     raise
         return cls(active, root, SafeWorkspace(root, execution_boundary))
 
+    @property
+    def base_fingerprint(self) -> str | None:
+        """The fingerprint of the active release this run's files derive from."""
+        return self.workspace.read_base_marker()
+
     def publish(
         self,
         guard: AbstractContextManager[None],
         *,
         expected_fingerprint: str | None = None,
+        base_fingerprint: str | None = None,
     ) -> list[str]:
         """Replace the active workspace with exactly this run's validated files.
 
-        Under `guard` (which serializes publications of the project), the
-        manifest is copied to a staging sibling and fsynced, the active
-        workspace is renamed to a backup, and staging takes its place; the
-        backup is removed only after the swap succeeded and restored when it
-        failed. Internal evidence under `.agloom/` stays with the run.
+        Under `guard` (which serializes publications of the project), the run's
+        files are inventoried again and must match `expected_fingerprint` (the
+        approved release); exactly that manifest is copied to a staging
+        sibling, re-hashed there, and fsynced; the active workspace is renamed
+        to a backup and staging takes its place. The backup is removed only
+        after the swap succeeded and restored when it failed. Internal evidence
+        under `.agloom/` stays with the run.
 
-        Raises `WorkspaceViolation` when the files differ from
-        `expected_fingerprint` and `PublicationConflict` when another release
-        replaced the run's base since the run started; neither changes the
-        active workspace. Re-publishing a release that is already active is a
-        no-op, so a retried publication never duplicates it.
+        The active workspace must still be the run's base: `base_fingerprint`
+        (the base persisted with the run) or, without it, the base recorded
+        when the run's copy was taken. Raises `WorkspaceViolation` when the
+        files differ from `expected_fingerprint` and `PublicationConflict` when
+        another release replaced the base; neither changes the active
+        workspace. Re-publishing a release that is already active is a no-op,
+        so a retried publication never duplicates it.
         """
-        manifest = self.workspace.manifest()
-        if (
-            expected_fingerprint is not None
-            and manifest.fingerprint != expected_fingerprint
-        ):
-            raise WorkspaceViolation(
-                "the workspace changed after it was validated; nothing was published"
-            )
         active = self.active_root
         staging, backup = _publication_paths(active)
         with guard:
+            manifest = self.workspace.manifest()
+            if (
+                expected_fingerprint is not None
+                and manifest.fingerprint != expected_fingerprint
+            ):
+                raise WorkspaceViolation(
+                    "the workspace changed after it was validated; nothing was published"
+                )
             recover_publication(active)
             current = _active_manifest(active)
             if current.fingerprint != manifest.fingerprint:
-                base = self.workspace.read_base_marker()
-                if base is not None and current.fingerprint != base:
+                base = (
+                    base_fingerprint
+                    if base_fingerprint is not None
+                    else self.workspace.read_base_marker()
+                )
+                if base is None or current.fingerprint != base:
                     raise PublicationConflict(
                         "another release replaced the project's workspace after "
-                        "this run started; nothing was published"
+                        "this run's base; nothing was published. Rebase the run "
+                        "onto the current release, validate it again, and request "
+                        "a new approval",
+                        base=base,
+                        current=current.fingerprint,
                     )
                 self._swap(manifest, staging, backup)
-            self.workspace.write_base_marker(manifest.fingerprint)
+            self.workspace.write_base_marker(manifest)
         return manifest.paths
+
+    def rebase(self, guard: AbstractContextManager[None]) -> str:
+        """Re-base the run onto the project's current active release.
+
+        A three-way merge by content hash between the run's base, its files,
+        and the active release: files only the active release changed (added,
+        edited, or deleted) are taken from it; files only the run changed are
+        kept. When both changed a file differently, `PublicationConflict`
+        names the files and nothing changes. Returns the new base fingerprint;
+        the rebased files form a new release that must be validated and
+        approved again before it can be published.
+        """
+        active = self.active_root
+        with guard:
+            recover_publication(active)
+            current = _active_manifest(active)
+            base = self.workspace.read_base_manifest()
+            if base is None:
+                raise PublicationConflict(
+                    "the run's base release is unknown; it cannot be rebased",
+                    current=current.fingerprint,
+                )
+            if base.fingerprint == current.fingerprint:
+                return current.fingerprint
+            mine = dict(self.workspace.manifest().files)
+            theirs = dict(current.files)
+            original = dict(base.files)
+            take: dict[str, str] = {}
+            remove: list[str] = []
+            conflicts: list[str] = []
+            for path in sorted(original.keys() | mine.keys() | theirs.keys()):
+                ours, other, was = mine.get(path), theirs.get(path), original.get(path)
+                if ours == other or other == was:
+                    continue
+                if ours == was:
+                    if other is None:
+                        remove.append(path)
+                    else:
+                        take[path] = other
+                else:
+                    conflicts.append(path)
+            if conflicts:
+                raise PublicationConflict(
+                    "the run and the current release changed the same files "
+                    f"differently: {', '.join(conflicts[:20])}; nothing was rebased",
+                    base=base.fingerprint,
+                    current=current.fingerprint,
+                    paths=tuple(conflicts),
+                )
+            contents: dict[str, str] = {}
+            for path, expected in take.items():
+                data = _read_regular(active / path, MAX_RELEASE_FILE_BYTES)
+                if hashlib.sha256(data).hexdigest() != expected:
+                    raise WorkspaceViolation(f"{path}: the active release changed")
+                contents[path] = data.decode("utf-8")
+            for path in remove:
+                self.workspace.resolve(path).unlink()
+            for path, text in contents.items():
+                self.workspace.write(path, text)
+            self.workspace.write_base_marker(current, rebased=True)
+        return current.fingerprint
 
     def _swap(self, manifest: ReleaseManifest, staging: Path, backup: Path) -> None:
         active = self.active_root
         try:
             materialize_manifest(self.run_root, staging, manifest)
+            staged = scan_release(
+                staging,
+                max_files=self.workspace.MAX_INVENTORY_FILES,
+                max_bytes=self.workspace.MAX_TEXT_FILE_BYTES,
+            )
+            if staged != manifest:
+                raise WorkspaceViolation(
+                    "the staged release differs from the validated files; "
+                    "nothing was published"
+                )
             replaced = active.exists()
             if replaced:
                 _rename(active, backup)
@@ -771,8 +966,16 @@ class SafeWorkspace:
         return text[: max(limit, 1)]
 
     def write(self, relative: str, content: str) -> Path:
-        """Write a release file; internal evidence and generated output are refused."""
-        parts = normalize_relative_path(relative).split("/")
+        """Write a release file atomically, without following links.
+
+        Only release files are accepted: an allowed file type, UTF-8 text
+        without NUL characters, within the size limit, outside internal
+        evidence and generated directories. No existing component of the path
+        may be a link or a non-directory, and the file is replaced by a rename,
+        so a link planted at the target is replaced rather than followed.
+        """
+        normalized = normalize_relative_path(relative)
+        parts = normalized.split("/")
         if _is_internal(parts):
             raise WorkspaceViolation(".agloom is reserved for internal evidence")
         generated = GENERATED_DIRECTORIES.intersection(parts[:-1])
@@ -780,17 +983,52 @@ class SafeWorkspace:
             raise WorkspaceViolation(
                 f"generated directories are not part of a release: {sorted(generated)}"
             )
-        data = content.encode("utf-8")
+        problem = release_file_problem(parts[-1])
+        if problem is not None:
+            raise WorkspaceViolation(f"{normalized}: {problem}")
+        if not isinstance(content, str):
+            raise WorkspaceViolation("content must be text")
+        if "\0" in content:
+            raise WorkspaceViolation(
+                f"{normalized}: binary content (NUL characters) is not allowed"
+            )
+        try:
+            data = content.encode("utf-8")
+        except UnicodeEncodeError as error:
+            raise WorkspaceViolation(
+                f"{normalized}: content is not valid UTF-8 text"
+            ) from error
         if len(data) > self.MAX_TEXT_FILE_BYTES:
             raise WorkspaceViolation(
                 f"file exceeds the {self.MAX_TEXT_FILE_BYTES}-byte text limit"
             )
-        path = self.resolve(relative)
+        path = self.resolve(normalized)
         if path.exists() and not path.is_file():
             raise WorkspaceViolation("path is not a regular file")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        parent = self._directory(parts[:-1])
+        if os.path.normcase(path.parent) != os.path.normcase(parent):
+            raise WorkspaceViolation("path escapes the project workspace")
+        _replace_file(path, data)
         return path
+
+    def _directory(self, parts: list[str]) -> Path:
+        """Create the directories `parts` below the root, refusing links."""
+        current = self.root
+        for part in parts:
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                raise WorkspaceViolation("path traverses a symbolic link")
+            if current.exists() and not current.is_dir():
+                raise WorkspaceViolation(f"{part} is a file, not a directory")
+            current.mkdir(exist_ok=True)
+            if current.is_symlink() or current.is_junction() or not current.is_dir():
+                raise WorkspaceViolation("path traverses a symbolic link")
+        resolved = current.resolve()
+        try:
+            resolved.relative_to(self.root)
+        except ValueError as error:
+            raise WorkspaceViolation("path escapes the project workspace") from error
+        return resolved
 
     def write_playwright_evidence(self, payload: Mapping[str, Any]) -> Path:
         """Persist trusted browser evidence to the single internal marker."""
@@ -810,7 +1048,17 @@ class SafeWorkspace:
         return self._write_internal("release.json", dict(payload))
 
     def read_release_marker(self) -> dict[str, Any] | None:
-        path = self.resolve(f"{INTERNAL_DIRECTORY}/release.json")
+        return self._read_internal("release.json")
+
+    def write_conflict_marker(self, payload: Mapping[str, Any]) -> Path:
+        """Record the latest refused (stale) publication (trusted code only)."""
+        return self._write_internal("conflict.json", dict(payload))
+
+    def read_conflict_marker(self) -> dict[str, Any] | None:
+        return self._read_internal("conflict.json")
+
+    def _read_internal(self, name: str) -> dict[str, Any] | None:
+        path = self.resolve(f"{INTERNAL_DIRECTORY}/{name}")
         if not path.is_file():
             return None
         try:
@@ -825,20 +1073,53 @@ class SafeWorkspace:
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return path
 
-    def write_base_marker(self, fingerprint: str) -> Path:
-        """Record the active release this run's files derive from."""
-        return self._write_internal("base.json", {"fingerprint": fingerprint})
+    def write_base_marker(
+        self, base: ReleaseManifest, *, rebased: bool = False
+    ) -> Path:
+        """Record the active release this run's files derive from.
+
+        `rebased` counts an explicit rebase; the count is part of the release
+        approval key, so a rebased release always needs a new approval.
+        """
+        return self._write_internal(
+            "base.json",
+            {
+                "fingerprint": base.fingerprint,
+                "files": [list(item) for item in base.files],
+                "rebases": self.rebase_count() + int(rebased),
+            },
+        )
+
+    def rebase_count(self) -> int:
+        value = self._read_base()
+        count = value.get("rebases") if value is not None else None
+        return count if isinstance(count, int) and count >= 0 else 0
+
+    def _read_base(self) -> dict[str, Any] | None:
+        return self._read_internal("base.json")
 
     def read_base_marker(self) -> str | None:
-        path = self.resolve(f"{INTERNAL_DIRECTORY}/base.json")
-        if not path.is_file():
-            return None
-        try:
-            value = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            return None
-        fingerprint = value.get("fingerprint") if isinstance(value, dict) else None
+        value = self._read_base()
+        fingerprint = value.get("fingerprint") if value is not None else None
         return fingerprint if isinstance(fingerprint, str) else None
+
+    def read_base_manifest(self) -> ReleaseManifest | None:
+        """The recorded base release, when its file list matches its fingerprint."""
+        value = self._read_base()
+        if value is None:
+            return None
+        files = value.get("files")
+        if not isinstance(files, list) or not all(
+            isinstance(item, list)
+            and len(item) == 2
+            and all(isinstance(part, str) for part in item)
+            for item in files
+        ):
+            return None
+        manifest = ReleaseManifest(tuple(sorted((path, sha) for path, sha in files)))
+        if manifest.fingerprint != value.get("fingerprint"):
+            return None
+        return manifest
 
     def manifest(self) -> ReleaseManifest:
         """The exact release set: every file outside `.agloom/` with its hash.

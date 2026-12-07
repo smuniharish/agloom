@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from itertools import pairwise
 from uuid import uuid4
 
 import psycopg
@@ -42,15 +43,18 @@ QUEUE_TABLES = {
 }
 
 
-def test_migration_graph_is_one_baseline() -> None:
+def test_migration_graph_is_one_chain_from_the_baseline() -> None:
     config = Config(str(APP_ROOT / "alembic.ini"))
     config.set_main_option("script_location", str(APP_ROOT / "migrations"))
     script = ScriptDirectory.from_config(config)
 
     assert script.get_heads() == [SCHEMA_REVISION]
-    [baseline] = script.walk_revisions()
-    assert baseline.revision == SCHEMA_REVISION
-    assert baseline.down_revision is None
+    revisions = list(script.walk_revisions())
+    assert revisions[0].revision == SCHEMA_REVISION
+    for newer, older in pairwise(revisions):
+        assert newer.down_revision == older.revision
+    assert revisions[-1].revision == "0001"
+    assert revisions[-1].down_revision is None
 
 
 @pytest.fixture
@@ -105,6 +109,7 @@ def test_upgrade_head_installs_the_application_and_queue_schema(
         )
     assert {
         "approvals",
+        "base_fingerprint",
         "job_id",
         "idempotency_key",
         "tenant_id",

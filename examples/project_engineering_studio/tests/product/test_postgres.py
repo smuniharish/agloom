@@ -31,7 +31,7 @@ from backend.jobs import create_job_app
 from backend.observability import start_telemetry
 from backend.product.jobs import JobQueue, recover_stalled_runs
 from backend.product.models import ProjectCreate, TaskCreate
-from backend.product.safety import RunWorkspace
+from backend.product.safety import RunWorkspace, SafeWorkspace
 from backend.product.services import StudioServices, open_services
 from backend.product.store import StudioStore
 from backend.worker import run_worker
@@ -546,3 +546,127 @@ async def test_queue_metrics_report_job_states(
     [(attributes, age)] = gauges["project_engineering_studio.queue.oldest_job_age"]
     assert attributes == {}
     assert age >= 0
+
+
+PUBLISHING_WORKER = textwrap.dedent(
+    """
+    import sys
+    import time
+    from pathlib import Path
+    from uuid import UUID
+
+    from backend.product.safety import PublicationConflict, RunWorkspace
+    from backend.product.store import StudioStore
+
+    url, projects, project, run, start = sys.argv[1:]
+    store = StudioStore(url)
+    store.open()
+    try:
+        workspace = RunWorkspace.open(Path(projects), UUID(project), UUID(run))
+        while not Path(start).exists():
+            time.sleep(0.01)
+        try:
+            workspace.publish(store.publication_lock(UUID(project)))
+        except PublicationConflict:
+            print("conflict")
+        else:
+            print("published")
+    finally:
+        store.close()
+    """
+)
+
+
+async def test_workers_publishing_from_the_same_base_cannot_both_win(
+    database_url: str, tmp_path: Path
+) -> None:
+    async with AsyncConnectionPool(
+        database_url, open=False, check=AsyncConnectionPool.check_connection
+    ) as pool:
+        store = StudioStore(database_url, FlatEmbedder(), async_pool=pool)
+        store.open()
+        try:
+            await _publication_race(store, database_url, tmp_path)
+        finally:
+            store.close()
+
+
+async def _publication_race(
+    store: StudioStore, database_url: str, tmp_path: Path
+) -> None:
+    project = store.create_project(
+        ProjectCreate.model_validate(
+            {
+                "name": "Race",
+                "objective": "Serialize publications across workers",
+                "acceptance_criteria": CRITERIA,
+            }
+        )
+    )
+    task = store.create_task(
+        project.id, TaskCreate(title="Build", objective="Race two releases")
+    )
+
+    async def enqueue(run_id: UUID, principal: Principal, connection: Any) -> int:
+        del run_id, principal, connection
+        return 1
+
+    run, _ = await store.schedule_run(task.id, idempotency_key=None, enqueue=enqueue)
+    projects = tmp_path / "projects"
+    opened = RunWorkspace.open(
+        projects, project.id, run.id, guard=store.publication_lock(project.id)
+    )
+    assert store.get_run(run.id).base_fingerprint is None
+    recorded = store.record_run_base(run.id, opened.base_fingerprint)
+    assert recorded is not None
+    assert store.get_run(run.id).base_fingerprint == opened.base_fingerprint
+
+    runs = [uuid4(), uuid4()]
+    for name, run_id in zip(("first", "second"), runs, strict=True):
+        attempt = RunWorkspace.open(projects, project.id, run_id)
+        attempt.workspace.write("shared.txt", name)
+    results = await asyncio.to_thread(
+        _race_workers, database_url, projects, project.id, runs, tmp_path / "start"
+    )
+
+    assert [code for code, _, _ in results] == [0, 0], results
+    outcomes = [stdout.strip() for _, stdout, _ in results]
+    assert sorted(outcomes) == ["conflict", "published"]
+    winner = runs[outcomes.index("published")]
+    active = SafeWorkspace(projects / str(project.id))
+    assert (
+        active.manifest()
+        == RunWorkspace.open(projects, project.id, winner).workspace.manifest()
+    )
+
+
+def _race_workers(
+    database_url: str, projects: Path, project_id: UUID, runs: list[UUID], start: Path
+) -> list[tuple[int, str, str]]:
+    """Publish each run from its own worker process, released at the same time."""
+    workers = [
+        subprocess.Popen(
+            [
+                sys.executable,
+                "-c",
+                PUBLISHING_WORKER,
+                database_url,
+                str(projects),
+                str(project_id),
+                str(run_id),
+                str(start),
+            ],
+            cwd=APP_ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for run_id in runs
+    ]
+    time.sleep(1)
+    start.touch()
+    outputs = [worker.communicate(timeout=120) for worker in workers]
+    return [
+        (worker.returncode, stdout, stderr)
+        for worker, (stdout, stderr) in zip(workers, outputs, strict=True)
+    ]

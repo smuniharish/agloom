@@ -784,6 +784,208 @@ def test_published_set_is_exactly_the_validated_set_including_deletions(tmp_path
 
 
 @pytest.mark.parametrize(
+    ("relative", "content", "message"),
+    [
+        ("frontend/logo.png", "image", "file type '.png' is not allowed"),
+        ("tool.exe", "binary", "file type '.exe' is not allowed"),
+        ("Makefile", "all:", "file type 'Makefile' is not allowed"),
+        ("app.py", "print(1)\0", "binary content"),
+        ("app.py", "\ud800", "not valid UTF-8"),
+        ("app.py", "x" * 13, "12-byte text limit"),
+        ("frontend/dist/app.js", "built", "generated directories"),
+        ("app.py/inner.py", "x", "app.py is a file"),
+    ],
+)
+def test_writes_accept_only_bounded_utf8_release_files(
+    tmp_path, monkeypatch, relative, content, message
+):
+    monkeypatch.setattr(SafeWorkspace, "MAX_TEXT_FILE_BYTES", 12)
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("app.py", "print(0)")
+    with pytest.raises(WorkspaceViolation, match=message):
+        workspace.write(relative, content)
+    assert workspace.inventory() == ["app.py"]
+    assert workspace.read("app.py") == "print(0)"
+    # Every file type the reference app produces stays writable.
+    for name in ("App.tsx", "main.ts", "index.html", "a.css", "pyproject.toml"):
+        workspace.write(name, "x")
+    workspace.write(".gitignore", "dist/")
+    assert not list(workspace.root.glob(".*.partial"))
+
+
+def test_writes_replace_a_planted_link_instead_of_following_it(tmp_path):
+    outside = tmp_path / "outside.txt"
+    outside.write_text("secret")
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("app.txt", "app")
+    target = workspace.root / "notes.txt"
+    try:
+        os.symlink(outside, target)
+    except OSError:
+        if os.name != "nt":
+            raise
+        # Unprivileged Windows accounts cannot create symlinks; a hard link is
+        # the file alias they can plant.
+        os.link(outside, target)
+
+    if target.is_symlink():
+        with pytest.raises(WorkspaceViolation, match="symbolic link"):
+            workspace.write("notes.txt", "overwritten")
+    else:
+        workspace.write("notes.txt", "overwritten")
+        assert target.read_text() == "overwritten"
+    assert outside.read_text() == "secret"
+
+
+@pytest.mark.parametrize(
+    ("relative", "content", "problem"),
+    [
+        ("data.bin", b"payload", "file type '.bin' is not allowed"),
+        ("notes.txt", b"text\0nul", "binary"),
+        ("big.txt", b"x" * 13, "exceeds"),
+    ],
+)
+def test_files_the_release_cannot_contain_block_publication(
+    tmp_path, monkeypatch, relative, content, problem
+):
+    monkeypatch.setattr(SafeWorkspace, "MAX_TEXT_FILE_BYTES", 12)
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    before = _snapshot(active.root)
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    # Planted next to the release, e.g. by a check or a stray process.
+    (attempt.run_root / relative).write_bytes(content)
+
+    with pytest.raises(ReleaseInventoryError, match=problem):
+        attempt.publish(_unguarded())
+    assert _snapshot(active.root) == before
+
+
+def test_files_created_after_approval_are_never_published(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    approved = attempt.workspace.fingerprint()
+    attempt.workspace.write("late.txt", "added after approval")
+
+    with pytest.raises(WorkspaceViolation, match="changed after it was validated"):
+        attempt.publish(_unguarded(), expected_fingerprint=approved)
+    assert active.inventory() == ["a.txt"]
+    assert active.read("a.txt") == "v1"
+
+
+def test_published_files_hash_to_the_approved_fingerprint(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("src/app.py", "print('release')")
+    attempt.workspace.write_playwright_evidence(
+        {"navigation_succeeded": True, "url": "u", "snapshot": "s"}
+    )
+    approved = attempt.workspace.fingerprint()
+
+    attempt.publish(_unguarded(), expected_fingerprint=approved)
+    assert active.fingerprint() == approved
+    assert active.manifest() == attempt.workspace.manifest()
+    assert set(_snapshot(active.root)) == {"a.txt", "src/app.py"}
+
+
+def test_a_staged_copy_that_differs_from_the_manifest_is_not_activated(
+    tmp_path, monkeypatch
+):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    before = _snapshot(active.root)
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    materialize = safety.materialize_manifest
+
+    def tampering(source, destination, manifest):
+        materialize(source, destination, manifest)
+        if destination.name.endswith(".new"):
+            (destination / "a.txt").write_text("tampered")
+
+    monkeypatch.setattr(safety, "materialize_manifest", tampering)
+    with pytest.raises(WorkspaceViolation, match="staged release differs"):
+        attempt.publish(_unguarded())
+    assert _snapshot(active.root) == before
+    assert sorted(path.name for path in projects.iterdir()) == [
+        ".runs",
+        str(project_id),
+    ]
+
+
+def test_a_run_built_on_a_replaced_release_is_refused_until_rebased(tmp_path):
+    projects, project_id, active = _project_with_run(
+        tmp_path, {"shared.txt": "v1", "theirs.txt": "v1", "gone.txt": "v1"}
+    )
+    first = RunWorkspace.open(projects, project_id, uuid4())
+    second = RunWorkspace.open(projects, project_id, uuid4())
+    base = first.base_fingerprint
+    assert base == second.base_fingerprint == active.fingerprint()
+    first.workspace.write("theirs.txt", "first")
+    first.workspace.resolve("gone.txt").unlink()
+    first.workspace.write("first.txt", "first")
+    first.publish(_unguarded())
+    published = active.manifest()
+    second.workspace.write("shared.txt", "second")
+
+    with pytest.raises(PublicationConflict) as stale:
+        second.publish(
+            _unguarded(), expected_fingerprint=second.workspace.fingerprint()
+        )
+    assert stale.value.base == base
+    assert stale.value.current == published.fingerprint
+    assert active.manifest() == published
+
+    rebased = second.rebase(_unguarded())
+    assert rebased == published.fingerprint == second.base_fingerprint
+    assert second.workspace.rebase_count() == 1
+    assert second.workspace.inventory() == ["first.txt", "shared.txt", "theirs.txt"]
+    assert second.workspace.read("theirs.txt") == "first"
+    assert second.workspace.read("shared.txt") == "second"
+    second.publish(_unguarded(), expected_fingerprint=second.workspace.fingerprint())
+    assert active.manifest() == second.workspace.manifest()
+
+
+def test_a_rebase_refuses_files_both_releases_changed(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"shared.txt": "v1"})
+    first = RunWorkspace.open(projects, project_id, uuid4())
+    second = RunWorkspace.open(projects, project_id, uuid4())
+    first.workspace.write("shared.txt", "first")
+    first.publish(_unguarded())
+    second.workspace.write("shared.txt", "second")
+    before = second.workspace.manifest()
+    base = second.base_fingerprint
+
+    with pytest.raises(PublicationConflict) as conflict:
+        second.rebase(_unguarded())
+    assert conflict.value.paths == ("shared.txt",)
+    assert second.workspace.manifest() == before
+    assert second.base_fingerprint == base
+    with pytest.raises(PublicationConflict):
+        second.publish(_unguarded())
+    assert active.read("shared.txt") == "first"
+
+
+def test_the_persisted_base_decides_whether_a_release_is_stale(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+
+    with pytest.raises(PublicationConflict):
+        attempt.publish(_unguarded(), base_fingerprint="0" * 64)
+    assert active.read("a.txt") == "v1"
+
+    # Without any record of the base, the publication fails closed.
+    attempt.workspace.resolve(".agloom/base.json").unlink()
+    assert attempt.base_fingerprint is None
+    with pytest.raises(PublicationConflict):
+        attempt.publish(_unguarded())
+    assert active.read("a.txt") == "v1"
+    attempt.publish(_unguarded(), base_fingerprint=active.fingerprint())
+    assert active.read("a.txt") == "v2"
+
+
+@pytest.mark.parametrize(
     ("relative", "content"),
     [
         ("frontend/dist/index.js", b"compiled"),

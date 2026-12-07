@@ -12,6 +12,7 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Iterator, Mapping
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -37,6 +38,7 @@ from .safety import SafeWorkspace
 POLICY_NAMESPACE = "autonomous-product-studio"
 POLICY_VERSION = "studio-v1"
 RELEASE_TOOL = "publish_release"
+REBASE_TOOL = "rebase_workspace"
 CHECK_NAMES = ("frontend-build", "frontend-test", "backend-test")
 
 
@@ -58,6 +60,11 @@ def default_policy(preview_url: str) -> RuntimePolicy:
             ),
             PolicyRule(
                 "workspace edits", PolicyEffect.ALLOW, tool="write_workspace_file"
+            ),
+            PolicyRule(
+                "rebase onto the current release",
+                PolicyEffect.ALLOW,
+                tool=REBASE_TOOL,
             ),
             PolicyRule(
                 "workspace inventory", PolicyEffect.ALLOW, tool="inspect_workspace"
@@ -116,21 +123,38 @@ def load_policy(policy_file: Path | None, preview_url: str) -> RuntimePolicy:
     return default_policy(preview_url)
 
 
-def release_key(
-    run_id: UUID, workspace: SafeWorkspace
-) -> Callable[[Mapping[str, Any]], str]:
-    """Business idempotency key of a release: the run, its files, and its summary.
+@dataclass
+class ReleaseCandidate:
+    """The exact candidate files (their fingerprint) of the release a reviewer
+    is asked to approve, as recorded when the approval key was derived."""
 
-    Re-running the same release (for example after a crash) replays the stored
-    outcome; changed files or a different summary are a new release that needs
-    its own approval.
+    fingerprint: str | None = None
+
+
+def release_key(
+    run_id: UUID,
+    workspace: SafeWorkspace,
+    candidate: ReleaseCandidate | None = None,
+) -> Callable[[Mapping[str, Any]], str]:
+    """Business idempotency key of a release: the run, its files, its rebases,
+    and its summary.
+
+    The key binds an approval to the exact candidate fingerprint: re-running
+    the same release (for example after a crash) replays the stored outcome;
+    changed files, a rebase onto a newer release, or a different summary are a
+    new release that needs its own approval. `candidate` records the bound
+    fingerprint so the release publishes exactly the approved files.
     """
 
     def select(arguments: Mapping[str, Any]) -> str:
         request = hashlib.sha256(
             json.dumps(dict(arguments), sort_keys=True).encode("utf-8")
         ).hexdigest()
-        return f"release:{run_id}:{workspace.fingerprint()[:32]}:{request[:16]}"
+        fingerprint = workspace.fingerprint()
+        if candidate is not None:
+            candidate.fingerprint = fingerprint
+        rebases = workspace.rebase_count()
+        return f"release:{run_id}:{fingerprint}:{rebases}:{request[:16]}"
 
     return select
 
@@ -142,12 +166,13 @@ def policy_manager(
     principal: Principal,
     run_id: UUID,
     workspace: SafeWorkspace,
+    candidate: ReleaseCandidate | None = None,
 ) -> PolicyManager:
     """The policy boundary of one run, bound to the run's tenant and requester."""
     return PolicyManager(
         policy=policy,
         store=store,
-        consequential={RELEASE_TOOL: release_key(run_id, workspace)},
+        consequential={RELEASE_TOOL: release_key(run_id, workspace, candidate)},
         namespace=POLICY_NAMESPACE,
         organization_id=principal.tenant_id,
         requested_by=principal.subject,

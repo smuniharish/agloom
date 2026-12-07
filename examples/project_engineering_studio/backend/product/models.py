@@ -174,6 +174,7 @@ class LoopRun(BaseModel):
     proof: RunProof
     result: dict[str, Any] = Field(default_factory=dict)
     approvals: list[Approval] = Field(default_factory=list)
+    base_fingerprint: str | None = None
     created_at: datetime
     finished_at: datetime | None = None
 
