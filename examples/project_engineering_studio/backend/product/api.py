@@ -20,7 +20,7 @@ from agentbarrier.errors import (
     RuntimeStoreError,
 )
 from agentbarrier.runtime import RuntimeReconciliation
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Header, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 
 from ..auth import current_principal
@@ -353,7 +353,10 @@ def create_router() -> APIRouter:
 
     @router.get("/projects/{project_id}/artifacts/search")
     def search(
-        request: Request, project_id: UUID, q: str, limit: int = 5
+        request: Request,
+        project_id: UUID,
+        q: str = Query(min_length=1, max_length=500),
+        limit: int = 5,
     ) -> list[dict[str, Any]]:
         store = studio(request).store
         if store.get_project(project_id) is None:

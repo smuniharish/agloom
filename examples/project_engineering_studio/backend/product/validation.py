@@ -26,7 +26,10 @@ class ObjectiveValidator:
         results: list[ValidationResult] = []
         for criterion in criteria:
             if criterion.kind == "file":
-                exists = self.workspace.resolve(criterion.target).is_file()
+                try:
+                    exists = self.workspace.resolve(criterion.target).is_file()
+                except WorkspaceViolation:
+                    exists = False
                 results.append(
                     ValidationResult(
                         criterion.id,
@@ -40,7 +43,7 @@ class ObjectiveValidator:
                 try:
                     content = self.workspace.read(criterion.target)
                     passed = bool(criterion.expected and criterion.expected in content)
-                except FileNotFoundError:
+                except (FileNotFoundError, WorkspaceViolation):
                     passed, content = False, ""
                 results.append(
                     ValidationResult(
@@ -129,7 +132,12 @@ def persist_validation(
 def release_is_current(workspace: SafeWorkspace) -> bool:
     """Whether this run published exactly the files currently in its workspace."""
     marker = workspace.read_release_marker()
-    return marker is not None and marker.get("fingerprint") == workspace.fingerprint()
+    if marker is None:
+        return False
+    try:
+        return marker.get("fingerprint") == workspace.fingerprint()
+    except WorkspaceViolation:
+        return False
 
 
 def validation_feedback(evidence: list[Evidence], *, released: bool) -> dict[str, Any]:

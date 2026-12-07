@@ -175,6 +175,10 @@ class ReleaseGate(AgentMiddleware):
         return await handler(request)
 
     def _blocked(self, request: ToolCallRequest) -> ToolMessage | None:
+        try:
+            self.validator.workspace.manifest()
+        except WorkspaceViolation as error:
+            return self._refusal(request, {"error": str(error)})
         failed = [
             result.criterion_id
             for result in self.validator.validate(
@@ -184,12 +188,17 @@ class ReleaseGate(AgentMiddleware):
         ]
         if not failed:
             return None
+        return self._refusal(request, {"failed_criteria": failed})
+
+    def _refusal(
+        self, request: ToolCallRequest, details: dict[str, Any]
+    ) -> ToolMessage:
         return ToolMessage(
             content=json.dumps(
                 {
                     "published": False,
                     "reason": "the release is blocked until every criterion passes",
-                    "failed_criteria": failed,
+                    **details,
                 }
             ),
             tool_call_id=request.tool_call.get("id") or "",
@@ -265,7 +274,10 @@ def build_agent(
     @tool
     def inspect_workspace() -> str:
         """List files in the constrained product workspace."""
-        return json.dumps(workspace.inventory())
+        try:
+            return json.dumps(workspace.inventory())
+        except WorkspaceViolation as error:
+            return json.dumps({"error": str(error)})
 
     @tool
     def read_workspace_file(path: str) -> str:
@@ -339,8 +351,28 @@ def build_agent(
         Call it once every acceptance criterion passes. A human reviewer
         approves each release before it replaces the project's workspace.
         """
-        fingerprint = workspace.fingerprint()
-        files = run_workspace.publish(store.publication_lock(scope.project.id))
+        try:
+            fingerprint = workspace.fingerprint()
+            failed = [
+                result.criterion_id
+                for result in validator.validate(scope.project.acceptance_criteria)
+                if not result.passed
+            ]
+            if failed:
+                return json.dumps(
+                    {
+                        "published": False,
+                        "reason": "the release is blocked until every criterion passes",
+                        "failed_criteria": failed,
+                    }
+                )
+            files = run_workspace.publish(
+                store.publication_lock(scope.project.id),
+                expected_fingerprint=fingerprint,
+            )
+        except WorkspaceViolation as error:
+            # Raised before the active workspace was touched: nothing published.
+            return json.dumps({"published": False, "error": str(error)})
         indexed, failures = 0, 0
         for relative in files:
             try:

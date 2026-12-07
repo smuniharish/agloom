@@ -234,11 +234,11 @@ def test_release_reconciliation_flow_on_postgres(
     attempts: list[str] = []
     publish = RunWorkspace.publish
 
-    def disk_full_once(self: RunWorkspace, guard: Any) -> list[str]:
+    def disk_full_once(self: RunWorkspace, guard: Any, **kwargs: Any) -> list[str]:
         attempts.append("publish")
         if len(attempts) == 1:
             raise OSError("no space left on device")
-        return publish(self, guard)
+        return publish(self, guard, **kwargs)
 
     monkeypatch.setattr(RunWorkspace, "publish", disk_full_once)
     model = scripted(*build_and_publish(), AIMessage(content="Release published."))

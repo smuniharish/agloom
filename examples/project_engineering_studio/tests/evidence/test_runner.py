@@ -625,6 +625,33 @@ async def test_stalled_jobs_are_returned_to_the_queue(memory_jobs, barrier):
     assert connector.jobs[job_id]["status"] == "todo"
 
 
+async def test_a_job_stalling_on_its_last_attempt_fails_the_run(memory_jobs, barrier):
+    store = MemoryStore()
+    run_id = await admit(store, memory_jobs)
+    connector = memory_jobs.connector
+    job_id = next(iter(connector.jobs))
+    connector.jobs[job_id]["status"] = "doing"
+    connector.jobs[job_id]["worker_id"] = 404
+    connector.jobs[job_id]["attempts"] = 1_000
+    context = job_context(
+        memory_jobs,
+        runner_for(
+            store,
+            ScriptedChatModel(responder=EvidenceScript(drafts=[synthesis()])),
+            barrier,
+        ),
+        run_id,
+    )
+
+    recovered = await memory_jobs.tasks[RECOVER_TASK](context, timestamp=0)
+
+    assert recovered == 1
+    assert connector.jobs[job_id]["status"] == "failed"
+    view = await store.get_run(run_id)
+    assert view is not None
+    assert view.status == "failed"
+
+
 async def test_mcp_observations_and_tool_visibility_follow_the_policy(
     memory_jobs, barrier, mcp_runtime
 ):

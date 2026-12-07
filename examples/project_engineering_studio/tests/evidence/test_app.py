@@ -349,6 +349,27 @@ async def test_unsafe_targets_are_rejected(api: Api, monkeypatch):
     assert response.status_code == 400
 
 
+@pytest.mark.parametrize(
+    ("url", "address"),
+    [
+        ("http://mapped.example/", "::ffff:127.0.0.1"),
+        ("http://nat64.example/", "64:ff9b::a9fe:a9fe"),
+        ("http://sixtofour.example/", "2002:a9fe:a9fe::1"),
+        ("https://example.com:8443/", "93.184.216.34"),
+    ],
+)
+def test_targets_embedding_private_ipv4_or_odd_ports_are_rejected(
+    monkeypatch, url, address
+):
+    monkeypatch.setattr(
+        application.socket,
+        "getaddrinfo",
+        lambda *_: [(None, None, None, None, (address, 0))],
+    )
+    with pytest.raises(ValueError, match="target"):
+        ensure_safe_target(url)
+
+
 async def test_review_flow_through_the_api(api: Api):
     run_id = await paused_run(api)
     events = sse((await api.client.get(f"/api/evidence/runs/{run_id}/events")).text)

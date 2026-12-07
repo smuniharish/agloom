@@ -186,7 +186,7 @@ services:
         VITE_OIDC_URL: http://localhost:8088
         VITE_OIDC_REALM: agloom
         VITE_OIDC_CLIENT_ID: project-engineering-studio
-    ports: ["127.0.0.1:5182:80"]
+    ports: ["127.0.0.1:5182:8080"]
     depends_on: [backend, worker]
 
 volumes:
