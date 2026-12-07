@@ -82,9 +82,9 @@ class ScriptedChatModel(BaseChatModel):
         **kwargs: Any,
     ) -> ChatResult:
         names = [
-            tool["function"]["name"]
+            tool["function"]["name"] if "function" in tool else tool["type"]
             for tool in kwargs.get("tools") or []
-            if isinstance(tool, Mapping) and "function" in tool
+            if isinstance(tool, Mapping)
         ]
         call = Call(messages, names)
         with self._lock:

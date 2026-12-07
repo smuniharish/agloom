@@ -190,11 +190,11 @@ class DefaultCapabilityRouter(CapabilityRouter):
     def _allowed(
         self, task: str, catalog: Sequence[CapabilityDescriptor]
     ) -> dict[str, CapabilityDescriptor]:
-        return {
-            capability.name: capability
-            for capability in catalog
-            if self._filter.allows(task, capability)
-        }
+        allowed: dict[str, CapabilityDescriptor] = {}
+        for capability in unique_catalog(catalog):
+            if self._filter.allows(task, capability):
+                allowed[capability.name] = capability
+        return allowed
 
     def _cached_index(
         self, key: tuple[tuple[str, str], ...]
@@ -214,6 +214,29 @@ class DefaultCapabilityRouter(CapabilityRouter):
             while len(self._indexes) > _INDEX_CACHE_SIZE:
                 self._indexes.popitem(last=False)
             return cached
+
+
+def unique_catalog(
+    catalog: Sequence[CapabilityDescriptor],
+) -> Sequence[CapabilityDescriptor]:
+    """Return the catalog after checking that no two capabilities share a name.
+
+    Routing, policy, and execution identify capabilities by name, so a
+    duplicate would let one capability shadow another.
+
+    Raises:
+        ConfigurationError: If two capabilities share a name.
+    """
+    seen: dict[str, CapabilityDescriptor] = {}
+    for capability in catalog:
+        other = seen.setdefault(capability.name, capability)
+        if other is not capability:
+            raise ConfigurationError(
+                f"capabilities from {other.provider!r} and {capability.provider!r} "
+                f"share the name {capability.name!r}; capability names must be "
+                "unique within an agent's catalog"
+            )
+    return catalog
 
 
 def _index_key(allowed: dict[str, CapabilityDescriptor]) -> tuple[tuple[str, str], ...]:

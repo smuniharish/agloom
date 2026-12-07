@@ -2,26 +2,32 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping
+from typing import TYPE_CHECKING, Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ToolCallRequest
-from langchain_core.messages import ToolMessage
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelResponse
+from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import BaseTool
 from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
 from agloom._runtime import RunContext, ToolBudget, current_run
+from agloom.errors import PolicyConfigurationError
 from agloom.observability.events import EventName
+
+if TYPE_CHECKING:
+    from agloom.policy.manager import PolicyManager
 
 
 class ToolRoutingMiddleware(AgentMiddleware):
     """Expose only routed tools, add dynamic MCP tools, and enforce run limits.
 
     For every model call, the model sees the tools selected by capability
-    routing plus the MCP tools resolved for the current invocation. For every
-    tool call, cooperative cancellation and the loop tool-call budget are
-    checked before the tool runs, and calls to agent tools that were not
+    routing plus the MCP tools resolved for the current invocation;
+    provider-native tools are withheld whenever the request offers no tools.
+    For every tool call, cooperative cancellation and the loop tool-call budget
+    are checked before the tool runs, and calls to agent tools that were not
     offered for the request are answered with an error instead of running.
     """
 
@@ -104,17 +110,122 @@ class ToolRoutingMiddleware(AgentMiddleware):
 def _routed_tools(
     request: ModelRequest, run: RunContext
 ) -> list[BaseTool | dict[str, Any]]:
-    # Provider built-in tools (dicts) are not Agloom capabilities and pass through.
     tools = [
         tool
         for tool in request.tools
-        if not isinstance(tool, BaseTool) or tool.name in run.tool_names
+        if (
+            tool.name in run.tool_names
+            if isinstance(tool, BaseTool)
+            else run.tools_offered
+        )
     ]
     present = {tool.name for tool in tools if isinstance(tool, BaseTool)}
     tools.extend(
         tool for name, tool in run.dynamic_tools.items() if name not in present
     )
     return tools
+
+
+class ProviderToolGuard(AgentMiddleware):
+    """The innermost model-call boundary of capability routing and governance.
+
+    It routes the tools again after every other middleware ran, so tools that
+    middleware adds are offered only when Agloom routed them. Provider-native
+    tools (tool definitions given as dictionaries) run at the model provider,
+    outside Agloom's tool-call path: they are offered only when the request
+    offers tools; with a `PolicyManager`, only when the policy allows every
+    call of them and they are not consequential, and otherwise the model call
+    fails closed. Calls the provider reports having executed count against the
+    loop tool-call budget.
+    """
+
+    def __init__(self, policy: PolicyManager | None = None) -> None:
+        super().__init__()
+        self._policy = policy
+
+    @property
+    def name(self) -> str:
+        """The middleware name."""
+        return "agloom_provider_tool_guard"
+
+    def wrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Any],
+    ) -> Any:
+        """Offer only governed tools and account for provider-executed calls."""
+        run = current_run()
+        if run is None:
+            return handler(request)
+        response = handler(request.override(tools=self._governed(request, run)))
+        budget = run.tool_budget
+        if budget is not None:
+            for _ in range(_provider_calls(response)):
+                budget.consume()
+                budget.settle()
+        return response
+
+    async def awrap_model_call(
+        self,
+        request: ModelRequest,
+        handler: Callable[[ModelRequest], Awaitable[Any]],
+    ) -> Any:
+        """Offer only governed tools and account for provider-executed calls."""
+        run = current_run()
+        if run is None:
+            return await handler(request)
+        response = await handler(request.override(tools=self._governed(request, run)))
+        budget = run.tool_budget
+        if budget is not None:
+            for _ in range(_provider_calls(response)):
+                budget.consume()
+                await budget.asettle()
+        return response
+
+    def _governed(
+        self, request: ModelRequest, run: RunContext
+    ) -> list[BaseTool | dict[str, Any]]:
+        tools = _routed_tools(request, run)
+        if self._policy is not None:
+            for tool in tools:
+                if isinstance(tool, BaseTool):
+                    continue
+                name = provider_tool_name(tool)
+                if name is None or not self._policy._permits_unmediated(name):
+                    raise PolicyConfigurationError(
+                        f"provider-native tool {name or tool!r} runs at the model "
+                        "provider, outside the policy's tool-call enforcement; "
+                        "allow every call of it with an unconditional policy rule "
+                        "and do not declare it consequential, or remove it"
+                    )
+        return tools
+
+
+def provider_tool_name(tool: Mapping[str, Any]) -> str | None:
+    """Return the name a provider-native tool definition is called by."""
+    function = tool.get("function")
+    for candidate in (
+        tool.get("name"),
+        function.get("name") if isinstance(function, Mapping) else None,
+        tool.get("type"),
+    ):
+        if isinstance(candidate, str) and candidate.strip():
+            return candidate
+    return None
+
+
+def _provider_calls(response: Any) -> int:
+    """Count the tool calls the provider executed while producing the response."""
+    if isinstance(response, ExtendedModelResponse):
+        response = response.model_response
+    messages = response.result if isinstance(response, ModelResponse) else [response]
+    return sum(
+        1
+        for message in messages
+        if isinstance(message, AIMessage)
+        for block in message.content_blocks
+        if block.get("type") == "server_tool_call"
+    )
 
 
 def _admit_tool_call(

@@ -21,6 +21,7 @@ _TOOL_NAME = re.compile(r"[^A-Za-z0-9_-]+")
 _SAFE_PART = re.compile(r"[A-Za-z0-9_-]+")
 _MAX_TOOL_NAME = 64
 _DIGEST = 12
+_DIGEST_SUFFIX = re.compile(r"_[0-9a-f]{12}\Z")
 
 
 def to_tool(value: BaseTool | Callable[..., Any]) -> BaseTool:
@@ -72,10 +73,12 @@ def mcp_tool_name(server_id: str, name: str) -> str:
 
     The name is `<server_id>__<tool>` when that text identifies the pair
     unambiguously: both parts use only letters, digits, `_`, and `-`, the
-    server id contains no `__` and does not end with `_`, and the result fits
+    server id contains no `__` and does not end with `_`, the tool name does
+    not end like a digest (`_` and 12 hexadecimal digits), and the result fits
     in 64 characters. Otherwise, unsupported characters become `_` and a
     digest of the original server id and tool name is appended, so different
-    tools never share a name.
+    tools never share a name: plain names cannot end like a digest, and digest
+    names always do.
     """
     candidate = f"{server_id}__{name}"
     if (
@@ -83,6 +86,7 @@ def mcp_tool_name(server_id: str, name: str) -> str:
         and _SAFE_PART.fullmatch(name)
         and "__" not in server_id
         and not server_id.endswith("_")
+        and not _DIGEST_SUFFIX.search(name)
         and len(candidate) <= _MAX_TOOL_NAME
     ):
         return candidate
