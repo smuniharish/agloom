@@ -31,7 +31,13 @@ from backend.evidence.jobs import (
     enqueue_run,
     run_lock,
 )
-from backend.evidence.models import RunRequest, Source
+from backend.evidence.models import (
+    Accuracy,
+    RunRequest,
+    Source,
+    Synthesis,
+    source_content_hash,
+)
 from backend.evidence.policy import ApprovalDesk
 from backend.evidence.runtime import (
     ApiResources,
@@ -456,3 +462,124 @@ async def test_stalled_jobs_are_recovered_and_run(platform: Platform):
     view = await platform.store.get_run(run_id)
     assert view is not None
     assert view.status == "awaiting_approval"
+
+
+async def _published_run(store: EvidenceStore, jobs: App) -> UUID:
+    run_id, _ = await store.admit_run(
+        RunRequest(**RUN), idempotency_key=None, enqueue=enqueuer(jobs)
+    )
+    await store.search("encryption")
+    perfect = Accuracy(citation_precision=1, claim_support=1, coverage=1, quality=1)
+    await store.publish(run_id, Synthesis.model_validate(synthesis()), perfect)
+    return run_id
+
+
+async def test_published_evidence_survives_source_edits_and_deletion(
+    platform: Platform,
+):
+    store = platform.store
+    run_id = await _published_run(store, platform.jobs)
+    published = await store.get_run(run_id)
+    assert published is not None
+    originals = {source.id: source for source in SOURCES}
+    assert {source.id for source in published.sources} == {
+        "VENDOR-SEC-001",
+        "VENDOR-IR-002",
+    }
+    for item in published.evidence:
+        original = originals[item.source_id]
+        assert item.valid
+        assert item.source_revision == original.revision
+        assert item.source_uri == original.uri
+        assert item.content_hash == source_content_hash(original)
+
+    security = originals["VENDOR-SEC-001"]
+    assert await store.upsert_source(
+        security.model_copy(update={"revision": "2026-10-01", "body": "Rewritten."})
+    )
+    assert await store.delete_source("VENDOR-IR-002") is True
+
+    later = await store.get_run(run_id)
+    assert later is not None
+    assert later.evidence == published.evidence
+    assert [source.model_dump(exclude={"similarity"}) for source in later.sources] == [
+        source.model_dump(exclude={"similarity"}) for source in published.sources
+    ]
+    assert {source.id: source.body for source in later.sources} == {
+        "VENDOR-SEC-001": security.body,
+        "VENDOR-IR-002": originals["VENDOR-IR-002"].body,
+    }
+
+    with principal_scope(Principal("other-user", "other-tenant")):
+        assert await store.get_run(run_id) is None
+
+    revised_run = await _published_run(store, platform.jobs)
+    revised_view = await store.get_run(revised_run)
+    assert revised_view is not None
+    assert {item.source_id: item.source_revision for item in revised_view.evidence} == {
+        "VENDOR-SEC-001": "2026-10-01",
+        "VENDOR-IR-002": None,
+    }
+    assert not next(
+        item for item in revised_view.evidence if item.source_id == "VENDOR-SEC-001"
+    ).valid
+    assert (await store.get_run(run_id)).evidence == published.evidence
+
+
+async def test_source_snapshots_are_deduplicated_immutable_and_tenant_scoped(
+    platform: Platform,
+):
+    store = platform.store
+    first = await _published_run(store, platform.jobs)
+    second = await _published_run(store, platform.jobs)
+    async with store.connection() as db:
+        rows = await (
+            await db.execute(
+                """SELECT tenant_id, source_id, revision FROM source_snapshots
+                   ORDER BY source_id"""
+            )
+        ).fetchall()
+    revisions = {source.id: source.revision for source in SOURCES}
+    assert rows == [
+        (TEST_PRINCIPAL.tenant_id, source_id, revisions[source_id])
+        for source_id in ("VENDOR-IR-002", "VENDOR-SEC-001")
+    ]
+    assert (await store.get_run(first)).evidence == (
+        await store.get_run(second)
+    ).evidence
+
+    for statement in (
+        "UPDATE source_snapshots SET body='tampered'",
+        "DELETE FROM source_snapshots",
+        "TRUNCATE source_snapshots CASCADE",
+    ):
+        with pytest.raises(psycopg.errors.RestrictViolation):
+            async with store.connection() as db:
+                await db.execute(statement)
+
+    other = Principal("other-user", "other-tenant")
+    with principal_scope(other):
+        foreign = await store.admit_run(
+            RunRequest(**RUN), idempotency_key=None, enqueue=enqueuer(platform.jobs)
+        )
+        await store.search("encryption")
+        await store.upsert_source(
+            next(s for s in SOURCES if s.id == "VENDOR-SEC-001").model_copy(
+                update={"revision": "2026-11-01", "body": "Other tenant body."}
+            )
+        )
+        perfect = Accuracy(citation_precision=1, claim_support=1, coverage=1, quality=1)
+        await store.publish(foreign[0], Synthesis.model_validate(synthesis()), perfect)
+        foreign_view = await store.get_run(foreign[0])
+    assert foreign_view is not None
+    assert "Other tenant body." in {source.body for source in foreign_view.sources}
+    assert "Other tenant body." not in {
+        source.body for source in (await store.get_run(first)).sources
+    }
+    async with store.connection() as db:
+        tenants = await (
+            await db.execute(
+                "SELECT tenant_id, count(*) FROM source_snapshots GROUP BY 1 ORDER BY 1"
+            )
+        ).fetchall()
+    assert tenants == [("other-tenant", 2), (TEST_PRINCIPAL.tenant_id, 2)]

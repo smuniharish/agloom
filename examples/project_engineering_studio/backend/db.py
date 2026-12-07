@@ -13,7 +13,7 @@ from procrastinate import PsycopgConnector
 
 # The Alembic head this code expects; the API and the worker refuse to start
 # against any other revision.
-SCHEMA_REVISION = "0001"
+SCHEMA_REVISION = "0003"
 CHECKPOINT_TABLES = frozenset(
     {"checkpoint_migrations", "checkpoints", "checkpoint_blobs", "checkpoint_writes"}
 )

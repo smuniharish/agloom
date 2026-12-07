@@ -31,11 +31,13 @@ from .models import (
     Accuracy,
     Approval,
     Iteration,
+    PublishedEvidence,
     RunRequest,
     RunView,
     Source,
     Synthesis,
     empty_accuracy,
+    source_content_hash,
 )
 
 DATA = APP_ROOT / "data" / "sources.json"
@@ -75,7 +77,28 @@ _REQUIRED_TABLES: dict[str, set[str]] = {
         "user_id",
     },
     "claims": {"run_id", "claim_id", "topic", "text", "status", "tenant_id"},
-    "evidence": {"run_id", "claim_id", "source_id", "quote", "valid", "tenant_id"},
+    "evidence": {
+        "run_id",
+        "claim_id",
+        "source_id",
+        "quote",
+        "valid",
+        "tenant_id",
+        "source_revision",
+        "source_uri",
+        "content_hash",
+    },
+    "source_snapshots": {
+        "tenant_id",
+        "content_hash",
+        "source_id",
+        "revision",
+        "title",
+        "uri",
+        "body",
+        "retrieved_at",
+        "created_at",
+    },
     "loop_iterations": {"run_id", "iteration", "observation", "decision", "tenant_id"},
     "decisions": {
         "id",
@@ -144,6 +167,7 @@ class Repository(Protocol):
     async def get_request(self, run_id: UUID) -> RunRequest | None: ...
     async def run_state(self, run_id: UUID) -> RunState | None: ...
     async def search(self, query: str, limit: int = 8) -> list[Source]: ...
+    async def source_revisions(self) -> dict[str, str]: ...
     async def upsert_source(self, source: Source) -> bool: ...
     async def delete_source(self, source_id: str) -> bool: ...
     async def mark_running(self, run_id: UUID) -> None: ...
@@ -353,20 +377,18 @@ class EvidenceStore:
             synthesis = (
                 Synthesis.model_validate(row["synthesis"]) if row["synthesis"] else None
             )
-            cited = sorted(
-                {
-                    citation.source_id
-                    for claim in (synthesis.claims if synthesis else [])
-                    for citation in claim.citations
-                }
-            )
-            sources = await (
-                await cursor.execute(
-                    """SELECT id,title,uri,revision,body,retrieved_at,1 AS similarity
-                       FROM sources WHERE tenant_id=%s AND id = ANY(%s) ORDER BY id""",
-                    (tenant, cited),
+            evidence: list[PublishedEvidence] = []
+            if row["published_at"] is not None:
+                evidence, sources = await _published_evidence(cursor, tenant, run_id)
+            else:
+                cited = sorted(
+                    {
+                        citation.source_id
+                        for claim in (synthesis.claims if synthesis else [])
+                        for citation in claim.citations
+                    }
                 )
-            ).fetchall()
+                sources = await _live_sources(cursor, tenant, cited)
         request = RunRequest.model_validate(row["request"])
         return RunView(
             id=row["id"],
@@ -383,7 +405,8 @@ class EvidenceStore:
             timeline=[
                 Iteration.model_validate(item["observation"]) for item in iterations
             ],
-            sources=[Source.model_validate(item) for item in sources],
+            sources=sources,
+            evidence=evidence,
             approval=Approval.model_validate(row["approval"])
             if row["approval"]
             else None,
@@ -467,6 +490,17 @@ class EvidenceStore:
                 )
             ).fetchall()
         return [Source.model_validate(row) for row in rows]
+
+    async def source_revisions(self) -> dict[str, str]:
+        """Return the revision of every source in the tenant's retrieval index."""
+        async with self.connection() as db:
+            rows = await (
+                await db.execute(
+                    "SELECT id, revision FROM sources WHERE tenant_id=%s",
+                    (current_principal().tenant_id,),
+                )
+            ).fetchall()
+        return {row[0]: row[1] for row in rows}
 
     async def upsert_source(self, source: Source) -> bool:
         tenant = current_principal().tenant_id
@@ -672,7 +706,12 @@ class EvidenceStore:
     async def publish(
         self, run_id: UUID, synthesis: Synthesis, accuracy: Accuracy
     ) -> datetime:
-        """Write the approved claims and evidence ledger exactly once per run."""
+        """Write the approved claims and evidence ledger exactly once per run.
+
+        Every cited source is captured in an immutable, content-addressed
+        snapshot in the same transaction, and each citation is verified
+        against, and bound to, that snapshot.
+        """
         tenant = current_principal().tenant_id
         async with self.connection() as db, db.transaction():
             row = await (
@@ -691,15 +730,35 @@ class EvidenceStore:
                 for claim in synthesis.claims
                 for citation in claim.citations
             }
-            bodies = dict(
-                await (
-                    await db.execute(
-                        """SELECT id, body FROM sources
-                           WHERE tenant_id=%s AND id = ANY(%s)""",
-                        (tenant, sorted(cited)),
-                    )
-                ).fetchall()
-            )
+            rows = await (
+                await db.cursor(row_factory=dict_row).execute(
+                    """SELECT id,title,uri,revision,body,retrieved_at FROM sources
+                       WHERE tenant_id=%s AND id = ANY(%s) ORDER BY id FOR SHARE""",
+                    (tenant, sorted(cited)),
+                )
+            ).fetchall()
+            snapshots: dict[str, tuple[Source, str]] = {}
+            for item in rows:
+                source = Source.model_validate(item)
+                content_hash = source_content_hash(source)
+                snapshots[source.id] = (source, content_hash)
+                await db.execute(
+                    """INSERT INTO source_snapshots
+                       (tenant_id,content_hash,source_id,revision,title,uri,body,
+                        retrieved_at)
+                       VALUES(%s,%s,%s,%s,%s,%s,%s,%s)
+                       ON CONFLICT (tenant_id,content_hash) DO NOTHING""",
+                    (
+                        tenant,
+                        content_hash,
+                        source.id,
+                        source.revision,
+                        source.title,
+                        source.uri,
+                        source.body,
+                        source.retrieved_at,
+                    ),
+                )
             await db.execute(
                 "DELETE FROM evidence WHERE run_id=%s AND tenant_id=%s",
                 (run_id, tenant),
@@ -714,18 +773,25 @@ class EvidenceStore:
                     (run_id, claim.id, claim.topic, claim.text, claim.status, tenant),
                 )
                 for citation in claim.citations:
-                    body = bodies.get(citation.source_id, "")
+                    source, content_hash = snapshots.get(
+                        citation.source_id, (None, None)
+                    )
                     await db.execute(
                         """INSERT INTO evidence
-                           (run_id,claim_id,source_id,quote,valid,tenant_id)
-                           VALUES(%s,%s,%s,%s,%s,%s)""",
+                           (run_id,claim_id,source_id,quote,valid,tenant_id,
+                            source_revision,source_uri,content_hash)
+                           VALUES(%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
                         (
                             run_id,
                             claim.id,
                             citation.source_id,
                             citation.quote,
-                            citation.quote.casefold() in body.casefold(),
+                            source is not None
+                            and citation.quote.casefold() in source.body.casefold(),
                             tenant,
+                            source.revision if source else None,
+                            source.uri if source else None,
+                            content_hash,
                         ),
                     )
             published = await (
@@ -871,6 +937,60 @@ class EvidenceStore:
                 )
             ).fetchall()
         return [_event(row[0], row[1], row[2], row[3]) for row in rows]
+
+
+async def _live_sources(
+    cursor: psycopg.AsyncCursor[dict[str, Any]], tenant: str, ids: list[str]
+) -> list[Source]:
+    rows = await (
+        await cursor.execute(
+            """SELECT id,title,uri,revision,body,retrieved_at,1 AS similarity
+               FROM sources WHERE tenant_id=%s AND id = ANY(%s) ORDER BY id""",
+            (tenant, ids),
+        )
+    ).fetchall()
+    return [Source.model_validate(row) for row in rows]
+
+
+async def _published_evidence(
+    cursor: psycopg.AsyncCursor[dict[str, Any]], tenant: str, run_id: UUID
+) -> tuple[list[PublishedEvidence], list[Source]]:
+    """Read a published run's evidence and the source snapshots it cites.
+
+    Evidence published before snapshots existed falls back to the live source.
+    """
+    rows = await (
+        await cursor.execute(
+            """SELECT claim_id, source_id, quote, valid, source_revision,
+                      source_uri, content_hash
+               FROM evidence WHERE tenant_id=%s AND run_id=%s
+               ORDER BY claim_id, source_id, quote""",
+            (tenant, run_id),
+        )
+    ).fetchall()
+    evidence = [PublishedEvidence.model_validate(row) for row in rows]
+    hashes = sorted({item.content_hash for item in evidence if item.content_hash})
+    snapshots = await (
+        await cursor.execute(
+            """SELECT source_id AS id,title,uri,revision,body,retrieved_at,
+                      1 AS similarity
+               FROM source_snapshots WHERE tenant_id=%s AND content_hash = ANY(%s)
+               ORDER BY source_id, revision""",
+            (tenant, hashes),
+        )
+    ).fetchall()
+    sources = [Source.model_validate(row) for row in snapshots]
+    captured = {source.id for source in sources}
+    legacy = sorted(
+        {
+            item.source_id
+            for item in evidence
+            if item.content_hash is None and item.source_id not in captured
+        }
+    )
+    if legacy:
+        sources.extend(await _live_sources(cursor, tenant, legacy))
+    return evidence, sorted(sources, key=lambda source: (source.id, source.revision))
 
 
 def _event(

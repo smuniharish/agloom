@@ -7,6 +7,7 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -53,8 +54,13 @@ from refresh_engine import (
     RefreshEngineConfig,
     RefreshRequest,
     Resource,
+    ResourceFingerprint,
     ResourceSnapshot,
     ResourceSource,
+    ResourceState,
+    StateStore,
+    StateTransaction,
+    VersionTokenFingerprint,
 )
 
 from ..auth import current_principal
@@ -207,15 +213,17 @@ class WorkspaceRefreshSource(ResourceSource):
             for item in json.loads(self.path.read_text(encoding="utf-8"))
         ]
 
+    def identities(self) -> dict[str, str]:
+        """Revision of every source in the workspace, keyed by source ID."""
+        return {source.id: source.revision for source in self.load()}
+
     def has_newer_revisions(self, current: list[Source]) -> bool:
-        """Whether a used source changed revision or a new source appeared."""
-        available = {source.id: source.revision for source in self.load()}
-        known = {source.id: source.revision for source in current}
-        changed = any(
-            available.get(source_id, revision) != revision
-            for source_id, revision in known.items()
-        )
-        return changed or not set(available) <= set(known)
+        """Whether the workspace and `current` differ as complete identity sets.
+
+        A source that was added, deleted, or revised in the workspace is a
+        change, so deleted sources are refreshed out of the run and the index.
+        """
+        return self.identities() != {source.id: source.revision for source in current}
 
     async def discover(self) -> DiscoveryResult:
         return DiscoveryResult(
@@ -237,16 +245,78 @@ class WorkspaceRefreshSource(ResourceSource):
             resource_id=source.id,
             content=source.model_dump(mode="json"),
             version=source.revision,
+            version_token=source.revision,
         )
+
+
+def _revision_state(source_id: str, revision: str) -> ResourceState:
+    return ResourceState(
+        source_id,
+        ResourceFingerprint("version-token", revision),
+        version=revision,
+        cheap_indicator=revision,
+    )
+
+
+class IndexedSourceState(StateStore):
+    """Refresh state derived from the retrieval index and the run's sources.
+
+    A source counts as refreshed only while the tenant's index and the run
+    hold the same revision of it, so the state is recorded exactly when an
+    index update succeeded: a failed or interrupted refresh leaves the
+    difference in place and the next refresh redoes it, and repeating a
+    finished refresh changes nothing. Sources missing from the workspace are
+    always part of the state, so the engine plans their deletion from the
+    index and the run.
+    """
+
+    def __init__(
+        self,
+        store: Repository,
+        observer: EvidenceLoopObserver,
+        source: WorkspaceRefreshSource,
+    ) -> None:
+        self.store = store
+        self.observer = observer
+        self.source = source
+
+    async def load_all(self) -> Mapping[str, ResourceState]:
+        indexed = await self.store.source_revisions()
+        known = {source.id: source.revision for source in self.observer.sources}
+        workspace = self.source.identities()
+        states: dict[str, ResourceState] = {}
+        for source_id in indexed.keys() | known.keys():
+            revision = indexed.get(source_id, known.get(source_id))
+            if source_id not in workspace or (
+                source_id in indexed and known.get(source_id) == revision
+            ):
+                states[source_id] = _revision_state(source_id, str(revision))
+        return states
+
+    async def transaction(self) -> StateTransaction:
+        return _IndexedTransaction()
+
+
+class _IndexedTransaction(StateTransaction):
+    async def apply_changes(
+        self,
+        puts: Mapping[str, ResourceState],
+        deletes: AbstractSet[str],
+        /,
+    ) -> None:
+        # The refresh operation already wrote the index and the run's sources,
+        # which is where IndexedSourceState reads the state from.
+        del puts, deletes
 
 
 def refresh_operation(
     store: Repository, observer: EvidenceLoopObserver, policy: PolicyManager
 ) -> Callable[..., Awaitable[None]]:
-    """Re-index changed revisions under the runtime policy.
+    """Re-index changed revisions and remove deleted sources under the policy.
 
-    The index writes are idempotent upserts keyed by revision, so RefreshEngine
-    may repeat them after a retry or restart.
+    Index writes are idempotent: upserts are keyed by revision and deleting an
+    absent source is a no-op, so RefreshEngine may repeat them after a retry
+    or restart. The run's sources change only after the index write succeeded.
     """
 
     async def operation(
@@ -281,6 +351,23 @@ def refresh_operation(
         observer.replace_source(refreshed)
 
     return operation
+
+
+def evidence_refresh_engine(
+    store: Repository,
+    observer: EvidenceLoopObserver,
+    policy: PolicyManager,
+    source: WorkspaceRefreshSource,
+) -> RefreshEngine:
+    """The RefreshEngine of one run, keyed by revision and backed by the index."""
+    return RefreshEngine(
+        RefreshEngineConfig(
+            source=source,
+            operation=refresh_operation(store, observer, policy),
+            fingerprint=VersionTokenFingerprint(),
+            store=IndexedSourceState(store, observer, source),
+        )
+    )
 
 
 def summarizer(model: BaseChatModel) -> IntelligentSummarizationMiddleware:
@@ -321,6 +408,7 @@ def make_agent(
 ) -> Agent:
     """Create the agent of one run; its checkpoint thread is the run ID."""
     thread_id = str(run_id)
+    source = refresh_source or WorkspaceRefreshSource()
 
     def authorize(requested: str) -> bool:
         return requested == thread_id and current_principal().tenant_id == tenant_id
@@ -343,12 +431,7 @@ def make_agent(
                 authorizer=authorize if checkpointer is not None else None,
             ),
             loop=LoopConfig(policy=loop_policy(mode), observer=observer),
-            refresh=RefreshEngine(
-                RefreshEngineConfig(
-                    source=refresh_source or WorkspaceRefreshSource(),
-                    operation=refresh_operation(store, observer, policy),
-                )
-            ),
+            refresh=evidence_refresh_engine(store, observer, policy, source),
             observability=ObservabilityConfig(observers=observers),
         )
     )
