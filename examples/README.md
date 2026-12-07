@@ -1,6 +1,6 @@
 # Examples
 
-Runnable examples for every Agloom feature, and eleven complete reference
+Runnable examples for every Agloom feature, and seven complete reference
 applications. Every script runs against a real OpenAI-compatible chat model and
 checks the facts in its answer, so a passing run shows the feature working end
 to end.
@@ -123,6 +123,7 @@ with `uv sync --locked` in its directory.
 | [AG-UI Incident Console](agui_incident_console/) | An on-call agent streamed over AG-UI, with governed fleet changes and approval as an AG-UI interrupt. |
 | [OpenUI Analytics Studio](openui_analytics_studio/) | Sales analytics answered as OpenUI Lang, rendered as charts, tables, and clickable follow-ups. |
 | [OpenUI over AG-UI Analytics Desk](openui_agui_analytics/) | The same OpenUI answers streamed over AG-UI to an `@ag-ui/client` frontend. |
+
 Shared pieces used by the applications:
 
 - [`observability/`](observability/): Prometheus, Grafana, and Langfuse for
