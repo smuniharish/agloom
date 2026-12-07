@@ -10,10 +10,10 @@ services:
       AGLOOM_OBSERVABILITY_ENABLED: ${AGLOOM_OBSERVABILITY_ENABLED:-false}
       OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
       OTEL_EXPORTER_OTLP_INSECURE: ${OTEL_EXPORTER_OTLP_INSECURE:-true}
-      REVIEW_TOKEN: ${REVIEW_TOKEN:-local-review-token}
+      REVIEW_TOKEN: ${REVIEW_TOKEN:-}
       CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
-      - "8101:8000"
+      - "127.0.0.1:8101:8000"
 
   frontend:
     build:
@@ -22,4 +22,4 @@ services:
     depends_on:
       - backend
     ports:
-      - "3101:80"
+      - "127.0.0.1:3101:8080"

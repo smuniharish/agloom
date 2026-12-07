@@ -84,7 +84,8 @@ both packages on their stable 1.x lines and needs about 60 lines of glue in
 - History is kept on the server per thread. Only the newest user message in
   `RunAgentInput.messages` is read, so a client cannot rewrite earlier turns.
 - Messages are limited to 2,000 characters and action context to 2,000
-  characters of JSON. Earlier conversation is trimmed to 16,000 characters.
+  characters of JSON. Earlier conversation is trimmed to 16,000 characters,
+  and each thread stores at most its 40 most recent messages.
 - The prompt tells the model that tool results are data, not instructions.
 - `open_url` actions are opened only for `http` and `https` URLs, through
   OpenUI's `safeOpenUrl`.
@@ -136,7 +137,9 @@ changed in 1.46, which fails every request.
 
 `POST /api/agent` validates the request before streaming. It returns 404 for
 an unknown thread, 409 while a run is active, 422 for a missing, empty or
-oversized message or context, and 503 when the model is not configured.
+oversized message or context or more than 50 messages, and 503 when the
+model is not configured. Other server errors return a generic 500. The
+frontend sends only the newest user message; history stays on the server.
 
 ## Tests
 
@@ -170,7 +173,7 @@ podman compose up --build
 
 The backend image is based on `python:3.14-slim` and runs as a non-root user.
 The frontend image builds the UI with `node:24-alpine` and serves it with
-`nginx:1.30-alpine`. nginx proxies `/api` with buffering disabled so the SSE
+the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers and ports published on localhost only. nginx proxies `/api` with buffering disabled so the SSE
 stream arrives as it is produced. The UI is served at `http://localhost:3111`
 and the API at `http://localhost:8111`.
 

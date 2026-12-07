@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import logging
 import os
 import tempfile
 from collections.abc import AsyncGenerator, AsyncIterator
@@ -17,8 +16,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
-
-log = logging.getLogger(__name__)
+from starlette.background import BackgroundTask
 
 
 def chat_model() -> BaseChatModel:
@@ -77,11 +75,6 @@ def create_app(
     async def user_error(_: Request, error: ConsoleError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
-    @app.exception_handler(RuntimeError)
-    async def unavailable(_: Request, error: RuntimeError) -> JSONResponse:
-        log.warning("Agent unavailable: %s", error)
-        return JSONResponse({"detail": str(error)}, status_code=503)
-
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -97,16 +90,17 @@ def create_app(
     @app.post("/api/agent")
     async def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
         encoder = EventEncoder(accept=request.headers.get("accept"))
-        events = await console().start(run)
+        admitted = await console().start(run)
 
         async def body(stream: AsyncIterator[BaseEvent]) -> AsyncIterator[str]:
             async for event in stream:
                 yield encoder.encode(event)
 
         return StreamingResponse(
-            body(events),
+            body(admitted.events),
             media_type=encoder.get_content_type(),
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            background=BackgroundTask(admitted.release),
         )
 
     return app

@@ -398,3 +398,18 @@ def test_missing_credentials_are_explicit(
         assert (
             result.json()["detail"] == "EXPLABS_API_KEY is required to answer questions"
         )
+
+
+def test_new_conversation_at_capacity_evicts_the_oldest(
+    kb: KnowledgeBase, recording: RecordingAgent, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("backend.knowledge.service.MAX_CONVERSATIONS", 1)
+    app = create_app(knowledge=kb, agent_factory=lambda *_: recording)
+    with TestClient(app) as client:
+        question = {"question": "How do I report a lost device?"}
+        first = client.post("/api/knowledge/chat", json=question)
+        second = client.post("/api/knowledge/chat", json=question)
+        assert first.status_code == second.status_code == 200
+        old, new = first.json()["conversation_id"], second.json()["conversation_id"]
+        assert client.get(f"/api/knowledge/conversations/{old}").status_code == 404
+        assert client.get(f"/api/knowledge/conversations/{new}").status_code == 200

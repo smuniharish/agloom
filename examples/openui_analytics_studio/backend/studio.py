@@ -31,6 +31,8 @@ from agloom import (
 log = logging.getLogger(__name__)
 MAX_MESSAGE_CHARS = 2_000
 MAX_HISTORY_CHARS = 16_000
+# Only recent turns fit in a prompt, so older stored turns are dropped.
+MAX_STORED_MESSAGES = 40
 OPENUI_PROMPT = (
     (Path(__file__).with_name("openui_prompt.md")).read_text("utf-8").strip()
 )
@@ -73,7 +75,33 @@ def agent_config(model: BaseChatModel) -> AgentConfig:
 class Thread:
     id: str
     messages: list[dict[str, str]] = field(default_factory=list)
-    busy: bool = False
+    lease: object | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self.lease is not None
+
+    def acquire(self) -> Callable[[], None]:
+        """Mark the thread busy and return an idempotent release for this turn."""
+        lease = self.lease = object()
+
+        def release() -> None:
+            if self.lease is lease:
+                self.lease = None
+
+        return release
+
+
+@dataclass
+class StudioRun:
+    """An admitted turn: its event stream and the release of its thread.
+
+    `release` is idempotent and only frees the thread for this turn, so the
+    transport can call it even when the stream never starts or is abandoned.
+    """
+
+    events: AsyncIterator[dict[str, Any]]
+    release: Callable[[], None]
 
 
 class AnalyticsStudio:
@@ -86,7 +114,12 @@ class AnalyticsStudio:
 
     def agent(self) -> Agent:
         if self._agent is None:
-            self._agent = create_agent(agent_config(self._model_factory()))
+            try:
+                model = self._model_factory()
+            except RuntimeError as error:
+                log.warning("Agent unavailable: %s", error)
+                raise StudioError(str(error), 503) from error
+            self._agent = create_agent(agent_config(model))
         return self._agent
 
     def create_thread(self) -> str:
@@ -108,9 +141,7 @@ class AnalyticsStudio:
             raise StudioError("Unknown or expired thread", 404)
         return thread
 
-    def start(
-        self, thread_id: str, content: str, context: Any = None
-    ) -> AsyncIterator[dict[str, Any]]:
+    def start(self, thread_id: str, content: str, context: Any = None) -> StudioRun:
         """Validate a turn before streaming, then return its event stream."""
         thread = self._thread(thread_id)
         if thread.busy:
@@ -122,13 +153,19 @@ class AnalyticsStudio:
             raise StudioError(
                 f"The message must be at most {MAX_MESSAGE_CHARS} characters", 422
             )
+        encoded = _context(context)
         agent = self.agent()
-        thread.busy = True
+        release = thread.acquire()
         self._threads.move_to_end(thread.id)
-        return self._stream(thread, agent, text, _context(context))
+        return StudioRun(self._stream(thread, agent, text, encoded, release), release)
 
     async def _stream(
-        self, thread: Thread, agent: Agent, text: str, context: str
+        self,
+        thread: Thread,
+        agent: Agent,
+        text: str,
+        context: str,
+        release: Callable[[], None],
     ) -> AsyncIterator[dict[str, Any]]:
         run_id = uuid.uuid4().hex
         translator = StreamTranslator(self._tools)
@@ -154,6 +191,7 @@ class AnalyticsStudio:
                 {"role": "user", "content": text},
                 {"role": "assistant", "content": answer},
             ]
+            del thread.messages[:-MAX_STORED_MESSAGES]
             yield {
                 "type": "run_finished",
                 "answer": answer,
@@ -167,7 +205,7 @@ class AnalyticsStudio:
             log.exception("Studio run %s failed unexpectedly", run_id)
             yield {"type": "run_error", "message": _failure(error)}
         finally:
-            thread.busy = False
+            release()
 
     async def close(self) -> None:
         if self._agent is not None:

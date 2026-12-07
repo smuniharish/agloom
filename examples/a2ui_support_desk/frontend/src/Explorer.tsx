@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { renderMarkdown } from '@a2ui/markdown-it'
+import { renderSafeMarkdown } from './markdown'
 import {
   explore,
   fetchCatalogue,
@@ -47,12 +47,12 @@ function Markdown({ text }: { text: string }) {
   const [html, setHtml] = useState('')
   useEffect(() => {
     let live = true
-    renderMarkdown(text).then((value) => live && setHtml(value))
+    renderSafeMarkdown(text).then((value) => live && setHtml(value))
     return () => {
       live = false
     }
   }, [text])
-  // renderMarkdown sanitizes its output with DOMPurify.
+  // renderSafeMarkdown sanitizes with DOMPurify and drops remote content.
   return <div className="markdown" dangerouslySetInnerHTML={{ __html: html }} />
 }
 

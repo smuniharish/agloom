@@ -106,7 +106,9 @@ export default function App() {
       setInput('')
       setMessages((current) => [...current, { role: 'user', content: text }])
       setRun({ ...idleRun })
-      target.messages.push({ id: crypto.randomUUID(), role: 'user', content: text })
+      // The desk keeps history server-side and reads only the newest user
+      // message, so send just that instead of the accumulated conversation.
+      target.setMessages([{ id: crypto.randomUUID(), role: 'user', content: text }])
       const handlers = subscriber({
         event: (type) =>
           setRun((r) => ({ ...r, events: { ...r.events, [type]: (r.events[type] ?? 0) + 1 } })),

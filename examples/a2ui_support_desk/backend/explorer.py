@@ -288,6 +288,13 @@ def _validation_message(error: Exception) -> str:
     return str(error)
 
 
+def run_failure(error: BaseException) -> str:
+    """Describe a failed run without exposing provider or internal error text."""
+    if isinstance(error, AgloomError):
+        return f"The run failed: {type(error).__name__}. Check the backend logs."
+    return "The run failed. Check the backend logs for details."
+
+
 class ExplorerRun:
     """One admitted explorer run: its agent and its concurrency slot.
 
@@ -392,13 +399,13 @@ class TopologyExplorer:
             yield trace.error(f"The run exceeded {RUN_TIMEOUT:.0f} seconds")
         except (AgloomError, ValueError, OSError) as error:
             log.exception("Explorer run failed")
-            yield trace.error(f"{type(error).__name__}: {error}")
+            yield trace.error(run_failure(error))
         except asyncio.CancelledError:
             log.info("Explorer run cancelled by the client")
             raise
         except Exception as error:
             log.exception("Explorer run failed unexpectedly")
-            yield trace.error(f"{type(error).__name__}: {error}")
+            yield trace.error(run_failure(error))
         finally:
             admitted.close()
 
