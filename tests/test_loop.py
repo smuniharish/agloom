@@ -14,7 +14,7 @@ from hypothesis import strategies as st
 from langchain_core.messages import AIMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.serde.event_hooks import register_serde_event_listener
-from langgraph.types import Command
+from langgraph.types import Command, interrupt
 from refresh_engine import RefreshRequest
 
 from agloom import (
@@ -1440,6 +1440,69 @@ def test_budget_survives_pause_and_process_restart(
     assert budget.iterations == 2
     assert budget.tool_calls == 1
     assert budget.elapsed >= spent.elapsed
+
+
+def _pausing_tools_agent(
+    model: Callable[..., ScriptedChatModel], saver: Any, max_tool_calls: int
+) -> Any:
+    @tool
+    def ping() -> str:
+        """Ping."""
+        return "pong"
+
+    @tool
+    def approve() -> str:
+        """Ask a human to approve."""
+        return str(interrupt("approve?"))
+
+    def respond(call: Call) -> Any:
+        if call.wants("TaskAnalysis"):
+            return analysis()
+        if call.wants("LoopAssessment"):
+            return assessment(True, 1.0)
+        called = [m.name for m in call.messages if isinstance(m, ToolMessage)]
+        if called == ["ping"]:
+            return tool_call("approve")
+        return tool_call("ping") if len(called) < 3 else "approved"
+
+    return create_agent(
+        AgentConfig(
+            model=model(respond),
+            tools=[ping, approve],
+            topology=TopologyConfig(pattern="react"),
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=allow_threads),
+            loop=LoopConfig(policy=LoopPolicy(max_tool_calls=max_tool_calls)),
+        )
+    )
+
+
+def test_tool_calls_before_a_pause_inside_an_iteration_are_counted(
+    model: Callable[..., ScriptedChatModel], saver: Any
+) -> None:
+    config: Any = {"configurable": {"thread_id": "mid-iteration"}}
+    assert _pausing_tools_agent(model, saver, 5).invoke_loop("Go", config).paused
+
+    resumed = _pausing_tools_agent(model, saver, 5).invoke_loop(
+        Command(resume="yes"), config
+    )
+    assert resumed.result is not None
+    assert resumed.result.text == "approved"
+    assert resumed.state.budget.tool_calls == 3
+
+
+async def test_tool_budget_applies_across_a_pause_inside_an_iteration(
+    model: Callable[..., ScriptedChatModel], saver: Any
+) -> None:
+    config: Any = {"configurable": {"thread_id": "mid-iteration-limit"}}
+    agent = _pausing_tools_agent(model, saver, 2)
+    assert (await agent.ainvoke_loop("Go", config)).paused
+
+    resumed = await _pausing_tools_agent(model, saver, 2).ainvoke_loop(
+        Command(resume="yes"), config
+    )
+    assert isinstance(resumed.error, LoopBudgetExceededError)
+    assert resumed.state.termination_reason is Reason.TOOL_CALL_LIMIT
+    assert resumed.state.budget.tool_calls == 2
 
 
 async def test_async_loop_continues_between_iterations(

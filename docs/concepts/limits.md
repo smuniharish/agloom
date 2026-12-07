@@ -117,12 +117,13 @@ interrupt an iteration in progress: set timeouts on your model client and
 tools for hard per-call deadlines, and call `agent.stop()` to cancel the
 agent's active runs.
 
-Usage is recorded when an iteration finishes. An iteration that pauses (for an
-approval or a breakpoint) or crashes, and is then resumed, counts its own tool
-calls and active time from the resume and continues with the tool-call budget
-that remained when the iteration started; calls and time from before the pause
-are not added. See [Loop Engineering](loop-engineering.md) and
-[Memory and checkpoints](memory.md).
+Usage is recorded when an iteration finishes. With a checkpointer, each tool
+call that finishes is also recorded durably, so an iteration that pauses (for
+an approval or a breakpoint) or crashes, and is then resumed, keeps the tool
+calls that finished before it stopped: they count toward the budget and the
+recorded usage. A tool call interrupted by a pause is counted once, when it
+runs after the resume. Active time from before the pause is not added. See
+[Loop Engineering](loop-engineering.md) and [Memory and checkpoints](memory.md).
 
 ## LangGraph's recursion limit
 

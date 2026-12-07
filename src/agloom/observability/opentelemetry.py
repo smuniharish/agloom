@@ -59,6 +59,11 @@ _MAX_TRACKED_RUNS = 10_000
 _DURATION_BUCKETS = (0.1, 0.25, 0.5, 1, 2.5, 5, 10, 30, 60, 120, 300, 600, 1800)
 _PENDING = "pending"
 _UNKNOWN = "unknown"
+# Execution spans in progress, shared by every observer in the process so an
+# agent run started inside another agent's run (for example from a tool)
+# nests under the enclosing execution span.
+_EXECUTIONS: dict[str, Span] = {}
+_EXECUTIONS_LOCK = threading.Lock()
 
 
 @dataclass(slots=True)
@@ -73,7 +78,10 @@ class OpenTelemetryObserver(Observer):
 
     Each execution gets one ``agloom.execution`` span, started at
     ``ExecutionStarted`` and ended at its completed, failed, cancelled, or
-    paused event. Every event becomes a short ``agloom.event`` child span of
+    paused event. An execution started inside another Agloom execution, such
+    as an agent invoked from a tool, nests under the enclosing execution span
+    and records it as ``agloom.parent_run.id``. Every event becomes a short
+    ``agloom.event`` child span of
     its execution span; events outside a tracked execution are parented to the
     current OpenTelemetry context, so they nest under host spans such as the
     A2A SDK's server span.
@@ -237,22 +245,34 @@ class OpenTelemetryObserver(Observer):
         if event.name == EventName.EXECUTION_STARTED:
             previous = self._runs.pop(event.run_id, None)
             if previous is not None:
+                _forget(event.run_id, previous.span)
                 previous.span.end()
                 self._active.add(-1)
+            execution_attributes = {
+                key: value
+                for key, value in attributes.items()
+                if key != "agloom.event.name"
+            }
+            parent = _execution_span(event.payload.get("parent_run_id"))
+            if parent is not None:
+                execution_attributes["agloom.parent_run.id"] = _bounded(
+                    str(event.payload["parent_run_id"])
+                )
             span = self._tracer.start_span(
                 "agloom.execution",
-                attributes={
-                    key: value
-                    for key, value in attributes.items()
-                    if key != "agloom.event.name"
-                },
+                context=trace.set_span_in_context(parent)
+                if parent is not None
+                else None,
+                attributes=execution_attributes,
                 start_time=timestamp,
             )
             run = _Run(span=span, started_at=time.monotonic(), topology=topology)
             self._runs[event.run_id] = run
+            _remember(event.run_id, span)
             self._active.add(1)
             if len(self._runs) > _MAX_TRACKED_RUNS:
-                _, evicted = self._runs.popitem(last=False)
+                evicted_id, evicted = self._runs.popitem(last=False)
+                _forget(evicted_id, evicted.span)
                 evicted.span.end()
                 self._active.add(-1)
             return run
@@ -277,6 +297,7 @@ class OpenTelemetryObserver(Observer):
             run = self._runs.pop(event.run_id, None)
         if run is None:
             return
+        _forget(event.run_id, run.span)
         resolved = topology if topology != _PENDING else run.topology
         if event.name == EventName.EXECUTION_FAILED:
             run.span.set_status(Status(StatusCode.ERROR))
@@ -289,11 +310,30 @@ class OpenTelemetryObserver(Observer):
     def shutdown(self) -> None:
         """End execution spans still open; host providers are left untouched."""
         with self._lock:
-            runs = list(self._runs.values())
+            runs = list(self._runs.items())
             self._runs.clear()
-        for run in runs:
+        for run_id, run in runs:
+            _forget(run_id, run.span)
             run.span.end()
             self._active.add(-1)
+
+
+def _remember(run_id: str, span: Span) -> None:
+    with _EXECUTIONS_LOCK:
+        _EXECUTIONS[run_id] = span
+
+
+def _forget(run_id: str, span: Span) -> None:
+    with _EXECUTIONS_LOCK:
+        if _EXECUTIONS.get(run_id) is span:
+            del _EXECUTIONS[run_id]
+
+
+def _execution_span(run_id: object) -> Span | None:
+    if not isinstance(run_id, str):
+        return None
+    with _EXECUTIONS_LOCK:
+        return _EXECUTIONS.get(run_id)
 
 
 def _span_attributes(event: AgentEvent) -> dict[str, str]:

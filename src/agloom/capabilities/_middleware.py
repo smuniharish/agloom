@@ -8,9 +8,10 @@ from typing import Any
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langchain_core.tools import BaseTool
+from langgraph.errors import GraphBubbleUp
 from langgraph.types import Command
 
-from agloom._runtime import RunContext, current_run
+from agloom._runtime import RunContext, ToolBudget, current_run
 from agloom.observability.events import EventName
 
 
@@ -59,10 +60,22 @@ class ToolRoutingMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], ToolMessage | Command[Any]],
     ) -> ToolMessage | Command[Any]:
         """Resolve dynamic tools and enforce run limits before execution."""
-        prepared = _prepare_tool_call(request)
-        if isinstance(prepared, ToolMessage):
-            return prepared
-        return handler(prepared)
+        admitted = _admit_tool_call(request)
+        if isinstance(admitted, ToolMessage):
+            return admitted
+        prepared, budget = admitted
+        if budget is None:
+            return handler(prepared)
+        try:
+            result = handler(prepared)
+        except GraphBubbleUp:
+            budget.release()
+            raise
+        except Exception:
+            budget.settle()
+            raise
+        budget.settle()
+        return result
 
     async def awrap_tool_call(
         self,
@@ -70,10 +83,22 @@ class ToolRoutingMiddleware(AgentMiddleware):
         handler: Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]],
     ) -> ToolMessage | Command[Any]:
         """Resolve dynamic tools and enforce run limits before execution."""
-        prepared = _prepare_tool_call(request)
-        if isinstance(prepared, ToolMessage):
-            return prepared
-        return await handler(prepared)
+        admitted = _admit_tool_call(request)
+        if isinstance(admitted, ToolMessage):
+            return admitted
+        prepared, budget = admitted
+        if budget is None:
+            return await handler(prepared)
+        try:
+            result = await handler(prepared)
+        except GraphBubbleUp:
+            budget.release()
+            raise
+        except Exception:
+            await budget.asettle()
+            raise
+        await budget.asettle()
+        return result
 
 
 def _routed_tools(
@@ -92,10 +117,12 @@ def _routed_tools(
     return tools
 
 
-def _prepare_tool_call(request: ToolCallRequest) -> ToolCallRequest | ToolMessage:
+def _admit_tool_call(
+    request: ToolCallRequest,
+) -> tuple[ToolCallRequest, ToolBudget | None] | ToolMessage:
     run = current_run(getattr(request.runtime, "config", None))
     if run is None:
-        return request
+        return request, None
     run.check_cancelled()
     name = request.tool_call["name"]
     if request.tool is not None and name not in run.tool_names:
@@ -107,9 +134,10 @@ def _prepare_tool_call(request: ToolCallRequest) -> ToolCallRequest | ToolMessag
             name=name,
             status="error",
         )
-    if run.tool_budget is not None:
-        run.tool_budget.consume()
+    budget = run.tool_budget
+    if budget is not None:
+        budget.consume()
     dynamic = run.dynamic_tools.get(name)
     if dynamic is not None and request.tool is None:
-        return request.override(tool=dynamic)
-    return request
+        return request.override(tool=dynamic), budget
+    return request, budget

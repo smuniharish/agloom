@@ -159,11 +159,12 @@ class LoopPolicy(BaseModel):
 class LoopBudget(BaseModel):
     """Resource usage of one loop against its limits.
 
-    Usage is recorded when an iteration finishes. When an iteration pauses (for
-    an approval or a breakpoint) or crashes and is later resumed, the resumed
-    run counts its own tool calls and active time and continues with the
-    tool-call budget that remained when the iteration started; the tool calls
-    and time from before the pause are not added.
+    Usage is recorded when an iteration finishes. With a checkpointer, each
+    finished tool call is also recorded durably, so when an iteration pauses
+    (for an approval or a breakpoint) or crashes and is later resumed, the tool
+    calls that finished before it stopped stay counted and keep consuming the
+    budget; a call interrupted by a pause is counted once, when it runs after
+    the resume. Active time from before the pause is not added.
     """
 
     model_config = ConfigDict(frozen=True)

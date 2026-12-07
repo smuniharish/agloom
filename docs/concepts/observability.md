@@ -101,7 +101,7 @@ tool arguments, or credentials.
 | Event | Emitted when | Payload |
 |---|---|---|
 | `AgentCreated` | `create_agent` returned the agent | none |
-| `ExecutionStarted` | An invocation, stream, or resume started | `resume` |
+| `ExecutionStarted` | An invocation, stream, or resume started | `resume`; `parent_run_id` when started inside another Agloom run |
 | `CapabilitiesRouted` | Capabilities were routed for an iteration | `selected`, `available` |
 | `TopologySelectionStarted` | Task analysis started | `depth` |
 | `TopologySelected` | DIRECT or a topology was chosen, by analysis or by an explicit `pattern`; the event's `topology` is set for topologies | `topology` (`None` for DIRECT), `mode`, `reason`, `missing_capabilities` (count), `depth` (`0` for the top-level run) |

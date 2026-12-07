@@ -29,6 +29,7 @@ from agloom._runtime import (
     FINAL_OUTCOME,
     RunContext,
     ToolBudget,
+    ToolUsageLedger,
     configured_run,
 )
 from agloom.errors import (
@@ -129,6 +130,7 @@ class LoopRunner:
         self.machine = machine
         self.evaluator = evaluator
         self.pausable = checkpointer is not None
+        self._checkpointer = checkpointer
         self._operation = operation
         self._aoperation = aoperation
         self._integrations = integrations
@@ -147,6 +149,10 @@ class LoopRunner:
         @task(name="agloom_iteration")
         def iterate(scope: IterationScope) -> IterationOutcome:
             run = _require_run()
+            ledger = self._ledger()
+            scope.tool_budget = ToolBudget(
+                scope.tool_budget.limit, ledger.load() if ledger else 0, ledger
+            )
             budget, started = self._before_iteration(run, scope)
             with collect_behavior_signals() as signals:
                 try:
@@ -230,6 +236,10 @@ class LoopRunner:
         @task(name="agloom_iteration")
         async def iterate(scope: IterationScope) -> IterationOutcome:
             run = _require_run()
+            ledger = self._ledger()
+            scope.tool_budget = ToolBudget(
+                scope.tool_budget.limit, await ledger.aload() if ledger else 0, ledger
+            )
             budget, started = self._before_iteration(run, scope)
             with collect_behavior_signals() as signals:
                 try:
@@ -358,6 +368,12 @@ class LoopRunner:
         claimed = run.scratch.get(FEEDBACK_CLAIMED)
         if claimed and self._integrations.feedback is not None:
             await _settle_feedback(self._integrations.feedback, claimed)
+
+    def _ledger(self) -> ToolUsageLedger | None:
+        """The tool-call ledger of the current iteration task, when checkpointed."""
+        if self._checkpointer is None:
+            return None
+        return ToolUsageLedger(self._checkpointer, get_config())
 
     @staticmethod
     def _scope(

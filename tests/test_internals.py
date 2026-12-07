@@ -36,7 +36,7 @@ from agloom._runtime import (
 from agloom.agent._inputs import answer_message, shape_result
 from agloom.agent._recursion import RecursionSession
 from agloom.agent.agent import _arguments, _call, _instructed, _last_ai
-from agloom.capabilities._middleware import _prepare_tool_call, _routed_tools
+from agloom.capabilities._middleware import _admit_tool_call, _routed_tools
 from agloom.loop.runner import _human_feedback
 from helpers import ScriptedChatModel, tool_call
 
@@ -181,7 +181,7 @@ class TestRoutingMiddleware:
             tool_call={"name": "external", "id": "1"},
             tool=None,
         )
-        assert _prepare_tool_call(call) is call  # type: ignore[arg-type]
+        assert _admit_tool_call(call) == (call, None)  # type: ignore[arg-type]
 
 
 async def test_withheld_tools_are_rejected_asynchronously(

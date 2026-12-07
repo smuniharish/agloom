@@ -19,6 +19,13 @@ from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool
+from langgraph.checkpoint.base import (
+    BaseCheckpointSaver,
+    Checkpoint,
+    CheckpointMetadata,
+    CheckpointTuple,
+    empty_checkpoint,
+)
 from langgraph.config import get_config, get_stream_writer
 
 from agloom.errors import (
@@ -37,16 +44,87 @@ PAUSED_WORKERS = "paused_workers"
 FINAL_OUTCOME = "final_outcome"
 # `RunContext.scratch` key of the human feedback ids applied by the current run.
 FEEDBACK_CLAIMED = "feedback_claimed"
+# Checkpoint namespace and metadata key of the per-iteration tool-call ledger.
+_USAGE_NS = "agloom_tool_usage"
+_USAGE_KEY = "agloom_tool_calls"
 
 Emit = Callable[[str, Mapping[str, Any]], None]
 
 
-class ToolBudget:
-    """A thread-safe tool-call budget shared by every iteration of one loop."""
+class ToolUsageLedger:
+    """The durable count of tool calls completed by one loop iteration.
 
-    def __init__(self, limit: int) -> None:
+    The count is stored through the checkpointer's public API, as checkpoints
+    in a namespace below the iteration's own, so an iteration resumed after a
+    pause or a process restart continues from the tool calls that completed
+    before it stopped. Checkpoint ids encode the count, so the latest
+    checkpoint holds the highest count however concurrent writes are ordered.
+    """
+
+    def __init__(self, saver: BaseCheckpointSaver[Any], config: RunnableConfig) -> None:
+        configurable = config.get("configurable") or {}
+        parent = configurable.get("checkpoint_ns") or ""
+        namespace = f"{parent}|{_USAGE_NS}" if parent else _USAGE_NS
+        self._saver = saver
+        self._config: RunnableConfig = {
+            "configurable": {
+                "thread_id": configurable["thread_id"],
+                "checkpoint_ns": namespace,
+            }
+        }
+
+    def load(self) -> int:
+        """Return the recorded count."""
+        return _recorded(self._saver.get_tuple(self._config))
+
+    async def aload(self) -> int:
+        """Return the recorded count."""
+        return _recorded(await self._saver.aget_tuple(self._config))
+
+    def record(self, count: int) -> None:
+        """Record that `count` tool calls completed."""
+        self._saver.put(self._config, *_usage_checkpoint(count))
+
+    async def arecord(self, count: int) -> None:
+        """Record that `count` tool calls completed."""
+        await self._saver.aput(self._config, *_usage_checkpoint(count))
+
+
+def _usage_checkpoint(
+    count: int,
+) -> tuple[Checkpoint, CheckpointMetadata, dict[str, Any]]:
+    checkpoint = empty_checkpoint()
+    checkpoint["id"] = f"{count:012d}"
+    metadata = cast(
+        CheckpointMetadata,
+        {"source": "update", "step": count, "parents": {}, _USAGE_KEY: count},
+    )
+    return checkpoint, metadata, {}
+
+
+def _recorded(saved: CheckpointTuple | None) -> int:
+    if saved is None:
+        return 0
+    count = cast(Mapping[str, Any], saved.metadata).get(_USAGE_KEY)
+    return count if isinstance(count, int) else 0
+
+
+class ToolBudget:
+    """A thread-safe tool-call budget shared by every tool call of one iteration.
+
+    `used` starts at the calls an interrupted attempt of the iteration already
+    completed. A call is admitted before it runs; it is released when a pause
+    interrupts it, because the resumed run admits it again, and it is settled,
+    and recorded in the ledger, when it finishes.
+    """
+
+    def __init__(
+        self, limit: int, used: int = 0, ledger: ToolUsageLedger | None = None
+    ) -> None:
         self.limit = limit
-        self._used = 0
+        self._used = used
+        self._settled = used
+        self._ledger = ledger
         self._lock = threading.Lock()
 
     @property
@@ -67,6 +145,28 @@ class ToolBudget:
                     f"tool-call budget of {self.limit} exhausted before tool execution"
                 )
             self._used += 1
+
+    def release(self) -> None:
+        """Return the admission of a call that a pause interrupted."""
+        with self._lock:
+            self._used -= 1
+
+    def settle(self) -> None:
+        """Record one finished tool call."""
+        count = self._settle()
+        if self._ledger is not None:
+            self._ledger.record(count)
+
+    async def asettle(self) -> None:
+        """Record one finished tool call."""
+        count = self._settle()
+        if self._ledger is not None:
+            await self._ledger.arecord(count)
+
+    def _settle(self) -> int:
+        with self._lock:
+            self._settled += 1
+            return self._settled
 
 
 class ChildRunner(Protocol):
