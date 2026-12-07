@@ -24,10 +24,13 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from ..doubles import Call, EventLog, ScriptedChatModel, metric_value
 from ..support import (
     OFFLINE_ANALYSIS,
+    PUBLIC_ADDRESS,
+    FakeDns,
     compliance_backends,
     compose,
     idle_changes,
     make_settings,
+    url_check,
 )
 from .doubles import (
     FakeServers,
@@ -55,6 +58,10 @@ class Harness:
     feedback: InMemoryFeedbackStore = field(default_factory=InMemoryFeedbackStore)
     servers: FakeServers = field(default_factory=FakeServers)
     events: EventLog = field(default_factory=EventLog)
+    dns: FakeDns = field(
+        default_factory=lambda: FakeDns({"target-site": [PUBLIC_ADDRESS]})
+    )
+    redirects: dict[str, str] = field(default_factory=dict)
     model: ScriptedChatModel | None = None
     metrics: InMemoryMetricReader | None = None
 
@@ -77,6 +84,7 @@ class Harness:
             model=self.model,
             mcp_targets=self.servers.targets(),
             telemetry=telemetry,
+            check_url=url_check(settings, self.dns, self.redirects),
             context_analysis=OFFLINE_ANALYSIS,
         )
 

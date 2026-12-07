@@ -15,6 +15,7 @@ from backend.mcp_launch import PACKAGES, ServerKind
 from backend.settings import Settings
 
 BASE = {"DATABASE_URL": "postgresql://db.invalid/engineering"}
+PROXY = "http://127.0.0.1:3128"
 
 
 def settings(**overrides: str) -> Settings:
@@ -33,7 +34,7 @@ def test_the_investigator_registers_its_own_pinned_servers(tmp_path: Path) -> No
         CHANGES_WORKSPACE_DIR=str(tmp_path / "workspace"),
         BROWSER_OUTPUT_DIR=str(tmp_path / "browser"),
     )
-    targets = server_targets(configured)
+    targets = server_targets(configured, PROXY)
 
     assert list(targets) == [FILESYSTEM, EVERYTHING, PLAYWRIGHT]
     for server_id, kind in KINDS.items():
@@ -50,10 +51,11 @@ def test_the_investigator_registers_its_own_pinned_servers(tmp_path: Path) -> No
     assert browser[browser.index("--output-dir") + 1] == str(
         tmp_path / "browser" / "changes"
     )
+    assert browser[browser.index("--proxy-server") + 1] == PROXY
 
 
 def test_installed_servers_run_without_downloads() -> None:
-    targets = server_targets(settings(MCP_SERVER_LAUNCHER="installed"))
+    targets = server_targets(settings(MCP_SERVER_LAUNCHER="installed"), PROXY)
 
     command = targets[PLAYWRIGHT]["mcpServers"][PLAYWRIGHT]["command"]
     assert Path(command).stem == "playwright-mcp"

@@ -24,6 +24,7 @@ type Audit = {
   evidence: Evidence[];
   mcp_checks: Record<string, string>;
   record: ComplianceRecord;
+  requested_by: string | null;
   created_at: string;
 };
 
@@ -38,7 +39,6 @@ const RECORD_TEXT: Record<ComplianceRecord["status"], string> = {
 export default function ComplianceAudits() {
   const [url, setUrl] = useState("http://target-site/compliance/");
   const [audit, setAudit] = useState<Audit | null>(null);
-  const [reviewer, setReviewer] = useState("");
   const [correction, setCorrection] = useState("");
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -58,7 +58,7 @@ export default function ComplianceAudits() {
     if (!audit) return;
     void run(async () => {
       setAudit(
-        await postJson<Audit>(`/api/compliance/audits/${audit.audit_id}/approval`, { approve, reviewer })
+        await postJson<Audit>(`/api/compliance/audits/${audit.audit_id}/approval`, { approve })
       );
     });
   }
@@ -130,6 +130,7 @@ export default function ComplianceAudits() {
               <h2>Compliance register</h2>
               <p className={`status ${audit.record.status}`}>{RECORD_TEXT[audit.record.status]}</p>
               {audit.record.policy_rule && <p className="note">Policy rule: {audit.record.policy_rule}</p>}
+              {audit.requested_by && <p className="note">Requested by {audit.requested_by}</p>}
               {audit.record.decided_by && <p className="note">Reviewed by {audit.record.decided_by}</p>}
               {audit.record.status === "outcome_unknown" && audit.record.action_id && (
                 <div className="review">
@@ -143,22 +144,14 @@ export default function ComplianceAudits() {
               )}
               {audit.record.status === "awaiting_approval" && (
                 <div className="review">
-                  <label htmlFor="audit-reviewer">Compliance officer</label>
-                  <input
-                    id="audit-reviewer"
-                    value={reviewer}
-                    onChange={(e) => setReviewer(e.target.value)}
-                    placeholder="Your name"
-                  />
+                  <p className="note">
+                    A compliance officer other than the requester certifies or rejects this audit.
+                  </p>
                   <div className="row">
-                    <button disabled={busy || !reviewer.trim()} onClick={() => review(true)}>
+                    <button disabled={busy} onClick={() => review(true)}>
                       Certify
                     </button>
-                    <button
-                      className="secondary"
-                      disabled={busy || !reviewer.trim()}
-                      onClick={() => review(false)}
-                    >
+                    <button className="secondary" disabled={busy} onClick={() => review(false)}>
                       Reject
                     </button>
                   </div>

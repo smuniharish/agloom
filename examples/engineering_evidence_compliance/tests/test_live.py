@@ -4,7 +4,7 @@ Select with `-m live`. Needs `EXPLABS_API_KEY` (and optionally
 `EXPLABS_BASE_URL` and `EXPLABS_MODEL`), Node.js for the `npx` MCP servers, and
 a browser for Playwright MCP, chosen with `BROWSER_CHANNEL` or
 `BROWSER_EXECUTABLE`. Storage stays in memory; the bundled `target/` pages are
-served locally.
+served locally and allowlisted for the egress proxy the browser must use.
 """
 
 from __future__ import annotations
@@ -25,6 +25,7 @@ from backend.changes import runtime as changes_runtime
 from backend.common import chat_model
 from backend.compliance import mcp_servers as compliance_servers
 from backend.compliance import runtime as compliance_runtime
+from backend.egress import EgressProxy, ProxiedProbe
 from backend.observability import AppTelemetry
 from backend.runtime import Runtime
 from backend.settings import Settings
@@ -35,6 +36,10 @@ from .changes.doubles import KeywordEmbeddings
 from .doubles import EventLog
 from .support import (
     APP_ROOT,
+    AUDITOR,
+    INVESTIGATOR,
+    MANAGER,
+    OFFICER,
     OFFLINE_ANALYSIS,
     changes_backends,
     compliance_backends,
@@ -80,45 +85,53 @@ def client(tmp_path: Path, target_site: str) -> Iterator[TestClient]:
         name: os.environ[name] for name in PASSED_THROUGH if name in os.environ
     }
     settings = make_settings(
-        tmp_path, TARGET_SITE_URL=f"{target_site}/changes", **environment
+        tmp_path,
+        TARGET_SITE_URL=f"{target_site}/changes",
+        EGRESS_INTERNAL_HOSTS=target_site.removeprefix("http://"),
+        **environment,
     )
     store = SQLiteRuntimeStore(tmp_path / "agentbarrier.db")
-
-    def audits(
-        settings: Settings, telemetry: AppTelemetry
-    ) -> AbstractAsyncContextManager[compliance_runtime.Runtime]:
-        return compliance_runtime.open_runtime(
-            settings,
-            compliance_backends(store),
-            model=chat_model(settings, timeout=90),
-            mcp_targets=compliance_servers.server_targets(settings),
-            telemetry=telemetry,
-            context_analysis=OFFLINE_ANALYSIS,
-        )
-
-    def investigations(
-        settings: Settings, telemetry: AppTelemetry
-    ) -> AbstractAsyncContextManager[changes_runtime.Runtime]:
-        return changes_runtime.open_runtime(
-            settings,
-            changes_backends(store),
-            model=chat_model(settings, timeout=120),
-            embeddings=KeywordEmbeddings(),
-            mcp_targets=changes_servers.server_targets(settings),
-            telemetry=telemetry,
-            context_analysis=OFFLINE_ANALYSIS,
-        )
+    policy = settings.url_policy()
 
     @asynccontextmanager
     async def runtime() -> AsyncIterator[Runtime]:
-        async with compose(
-            settings,
-            compliance=audits,
-            changes=investigations,
-            events=EventLog(),
-            metrics=InMemoryMetricReader(),
-        ) as started:
-            yield started
+        async with EgressProxy(policy) as proxy:
+            probe = ProxiedProbe(proxy.url)
+
+            def audits(
+                settings: Settings, telemetry: AppTelemetry
+            ) -> AbstractAsyncContextManager[compliance_runtime.Runtime]:
+                return compliance_runtime.open_runtime(
+                    settings,
+                    compliance_backends(store),
+                    model=chat_model(settings, timeout=90),
+                    mcp_targets=compliance_servers.server_targets(settings, proxy.url),
+                    telemetry=telemetry,
+                    context_analysis=OFFLINE_ANALYSIS,
+                    check_url=lambda url: policy.follow(url, probe),
+                )
+
+            def investigations(
+                settings: Settings, telemetry: AppTelemetry
+            ) -> AbstractAsyncContextManager[changes_runtime.Runtime]:
+                return changes_runtime.open_runtime(
+                    settings,
+                    changes_backends(store),
+                    model=chat_model(settings, timeout=120),
+                    embeddings=KeywordEmbeddings(),
+                    mcp_targets=changes_servers.server_targets(settings, proxy.url),
+                    telemetry=telemetry,
+                    context_analysis=OFFLINE_ANALYSIS,
+                )
+
+            async with compose(
+                settings,
+                compliance=audits,
+                changes=investigations,
+                events=EventLog(),
+                metrics=InMemoryMetricReader(),
+            ) as started:
+                yield started
 
     try:
         with TestClient(create_app(runtime)) as started:
@@ -148,7 +161,9 @@ def test_audit_of_the_target_page_is_grounded_and_recorded(
     client: TestClient, target_site: str
 ) -> None:
     response = client.post(
-        "/api/compliance/audits", json={"url": f"{target_site}/compliance/"}
+        "/api/compliance/audits",
+        json={"url": f"{target_site}/compliance/"},
+        headers=AUDITOR,
     )
     assert response.status_code == 200, response.text
     audit = response.json()
@@ -169,13 +184,15 @@ def test_audit_of_the_target_page_is_grounded_and_recorded(
     if record["status"] == "awaiting_approval":
         decided = client.post(
             f"/api/compliance/audits/{audit['audit_id']}/approval",
-            json={"approve": True, "reviewer": "compliance-officer"},
+            json={"approve": True},
+            headers=OFFICER,
         )
         record = decided.json()["record"]
     assert record["status"] == "recorded"
     feedback = client.post(
         f"/api/compliance/audits/{audit['audit_id']}/feedback",
         json={"rating": "up", "correction": None},
+        headers=AUDITOR,
     )
     assert feedback.status_code == 200, feedback.text
 
@@ -186,6 +203,7 @@ def test_investigation_cites_the_workspace_and_awaits_a_go_decision(
     response = client.post(
         "/api/changes/investigate",
         json={"question": "Is release 301 ready to deploy?"},
+        headers=INVESTIGATOR,
     )
     assert response.status_code == 200, response.text
     investigation = response.json()
@@ -199,7 +217,8 @@ def test_investigation_cites_the_workspace_and_awaits_a_go_decision(
     if decision["status"] == "awaiting_approval":
         decided = client.post(
             f"/api/changes/investigations/{investigation['investigation_id']}/approval",
-            json={"approve": False, "reviewer": "release-manager"},
+            json={"approve": False},
+            headers=MANAGER,
         )
         decision = decided.json()["release_decision"]
         assert decision["status"] == "rejected"
@@ -208,5 +227,6 @@ def test_investigation_cites_the_workspace_and_awaits_a_go_decision(
     feedback = client.post(
         f"/api/changes/investigations/{investigation['investigation_id']}/feedback",
         json={"rating": "up"},
+        headers=INVESTIGATOR,
     )
     assert feedback.status_code == 200, feedback.text

@@ -22,6 +22,7 @@ type Investigation = {
   report: Report;
   mcp_checks: Record<string, string>;
   release_decision: ReleaseDecision;
+  requested_by: string | null;
   created_at: string;
 };
 
@@ -38,7 +39,6 @@ export default function ChangeInvestigations() {
     "Is checkout release 4.9 ready to deploy, and what evidence supports the decision?"
   );
   const [investigation, setInvestigation] = useState<Investigation | null>(null);
-  const [reviewer, setReviewer] = useState("");
   const [busy, setBusy] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [error, setError] = useState("");
@@ -57,7 +57,7 @@ export default function ChangeInvestigations() {
   function review(approve: boolean) {
     if (!path) return;
     void run(async () => {
-      setInvestigation(await postJson<Investigation>(`${path}/approval`, { approve, reviewer }));
+      setInvestigation(await postJson<Investigation>(`${path}/approval`, { approve }));
     });
   }
 
@@ -122,6 +122,9 @@ export default function ChangeInvestigations() {
             <h2>Release register</h2>
             <p className={`status ${decision.status}`}>{STATUS_TEXT[decision.status]}</p>
             {decision.policy_rule && <p className="note">Policy rule: {decision.policy_rule}</p>}
+            {investigation.requested_by && (
+              <p className="note">Requested by {investigation.requested_by}</p>
+            )}
             {decision.decided_by && <p className="note">Reviewed by {decision.decided_by}</p>}
             {decision.status === "outcome_unknown" && decision.action_id && (
               <div className="review">
@@ -135,22 +138,14 @@ export default function ChangeInvestigations() {
             )}
             {decision.status === "awaiting_approval" && (
               <div className="review">
-                <label htmlFor="release-reviewer">Release manager</label>
-                <input
-                  id="release-reviewer"
-                  value={reviewer}
-                  onChange={(e) => setReviewer(e.target.value)}
-                  placeholder="Your name"
-                />
+                <p className="note">
+                  A release manager other than the requester approves or rejects this decision.
+                </p>
                 <div className="row">
-                  <button disabled={busy || !reviewer.trim()} onClick={() => review(true)}>
+                  <button disabled={busy} onClick={() => review(true)}>
                     Approve and publish
                   </button>
-                  <button
-                    className="secondary"
-                    disabled={busy || !reviewer.trim()}
-                    onClick={() => review(false)}
-                  >
+                  <button className="secondary" disabled={busy} onClick={() => review(false)}>
                     Reject
                   </button>
                 </div>

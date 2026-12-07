@@ -166,6 +166,7 @@ dependencies = [
     { name = "contextsage", extra = ["langchain"] },
     { name = "fastapi" },
     { name = "feedback-manager", extra = ["langchain"] },
+    { name = "httpx" },
     { name = "langchain" },
     { name = "langchain-core" },
     { name = "langchain-ollama" },
@@ -182,7 +183,6 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "fastmcp" },
-    { name = "httpx" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-timeout" },
@@ -197,6 +197,7 @@ requires-dist = [
     { name = "contextsage", extras = ["langchain"], specifier = ">=2.0.0,<3" },
     { name = "fastapi", specifier = ">=0.165.0,<1" },
     { name = "feedback-manager", extras = ["langchain"], specifier = ">=0.3.1,<0.4" },
+    { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "langchain", specifier = ">=1.5.2,<2" },
     { name = "langchain-core", specifier = ">=1.9.0,<2" },
     { name = "langchain-ollama", specifier = ">=1.2.0,<2" },
@@ -213,7 +214,6 @@ requires-dist = [
 [package.metadata.requires-dev]
 dev = [
     { name = "fastmcp", specifier = ">=4.2.6,<5" },
-    { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "pytest", specifier = ">=9.2.0,<10" },
     { name = "pytest-asyncio", specifier = ">=1.5.0,<2" },
     { name = "pytest-timeout", specifier = ">=2.4.0,<3" },

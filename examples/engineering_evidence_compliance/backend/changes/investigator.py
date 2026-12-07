@@ -34,6 +34,7 @@ from xstructured import ParseError, RepairConfig
 
 from agloom import Agent, AgloomError
 
+from ..auth import Principal
 from ..common import ApiError, recorded_at, text
 from . import APPLICATION_ID, TENANT_ID
 from .evidence import EvidenceSearch
@@ -122,8 +123,8 @@ class Investigator:
         self._timeout = timeout
         self._browser = asyncio.Lock()
 
-    async def investigate(self, question: str) -> Investigation:
-        """Investigate one release question and publish the decision."""
+    async def investigate(self, question: str, principal: Principal) -> Investigation:
+        """Investigate one release question for `principal` and publish the decision."""
         investigation_id = uuid4()
         documents = await asyncio.to_thread(self._evidence.search, question)
         if not documents:
@@ -172,24 +173,34 @@ class Investigator:
             mcp_checks=checks,
             release_decision=decision,
             created_at=datetime.now(UTC),
+            tenant_id=principal.tenant,
+            requested_by=principal.subject,
         )
         await self._investigations.save(investigation)
         return investigation
 
     async def review(
-        self, investigation_id: UUID, request: ApprovalRequest
+        self, investigation_id: UUID, request: ApprovalRequest, reviewer: Principal
     ) -> Investigation:
-        """Apply a release manager's decision to a pending go decision."""
-        investigation = await self.get(investigation_id)
+        """Apply a release manager's decision to a pending go decision.
+
+        The reviewer is the authenticated principal; whoever requested the
+        investigation cannot decide on it.
+        """
+        investigation = await self.get(investigation_id, reviewer)
         pending = investigation.release_decision
         if pending.status != "awaiting_approval" or pending.action_id is None:
             raise InvestigationError(409, "The investigation has no pending decision")
+        if investigation.requested_by == reviewer.subject:
+            raise InvestigationError(
+                403, "The requester of an investigation cannot review it"
+            )
         try:
             action = await asyncio.to_thread(
                 self._policy_store.decide,
                 pending.action_id,
                 Decision.APPROVE if request.approve else Decision.REJECT,
-                decided_by=request.reviewer,
+                decided_by=reviewer.subject,
                 reason=request.reason,
             )
         except RuntimeBarrierError as error:
@@ -204,19 +215,21 @@ class Investigator:
                 action_id=action.action_id,
                 policy_rule=action.policy_rule,
             )
-        decision = decision.model_copy(update={"decided_by": request.reviewer})
+        decision = decision.model_copy(update={"decided_by": reviewer.subject})
         updated = await self._investigations.update_decision(investigation_id, decision)
         if updated is None:
             raise InvestigationError(404, "Investigation not found")
         return updated
 
-    async def publish_reconciled(self, investigation_id: UUID) -> Investigation:
+    async def publish_reconciled(
+        self, investigation_id: UUID, principal: Principal
+    ) -> Investigation:
         """Publish a decision again once an operator reconciled its unknown outcome.
 
         A decision reconciled as committed replays the stored receipt; one
         reconciled as not committed is published exactly once.
         """
-        investigation = await self.get(investigation_id)
+        investigation = await self.get(investigation_id, principal)
         current = investigation.release_decision
         if current.status != "outcome_unknown" or current.action_id is None:
             raise InvestigationError(409, "The decision outcome is not unknown")
@@ -234,18 +247,18 @@ class Investigator:
             raise InvestigationError(404, "Investigation not found")
         return updated
 
-    async def get(self, investigation_id: UUID) -> Investigation:
-        """Return one investigation."""
+    async def get(self, investigation_id: UUID, principal: Principal) -> Investigation:
+        """Return one investigation of the principal's tenant."""
         investigation = await self._investigations.get(investigation_id)
-        if investigation is None:
+        if investigation is None or investigation.tenant_id != principal.tenant:
             raise InvestigationError(404, "Investigation not found")
         return investigation
 
     async def submit_feedback(
-        self, investigation_id: UUID, request: FeedbackRequest
+        self, investigation_id: UUID, request: FeedbackRequest, principal: Principal
     ) -> dict[str, str]:
-        """Record reviewer feedback on an investigation."""
-        await self.get(investigation_id)
+        """Record a reviewer's feedback on an investigation."""
+        await self.get(investigation_id, principal)
         comment = request.comment or ""
         digest = hashlib.sha256(comment.encode("utf-8")).hexdigest()[:16]
         event = await self._feedback.submit(
@@ -256,8 +269,13 @@ class Investigator:
                     type=FeedbackTargetType.THREAD, id=_thread_id(investigation_id)
                 ),
                 payload={"rating": request.rating, "comment": comment},
-                metadata={"investigation_id": str(investigation_id)},
-                idempotency_key=f"{investigation_id}:{request.rating}:{digest}",
+                metadata={
+                    "investigation_id": str(investigation_id),
+                    "submitted_by": principal.subject,
+                },
+                idempotency_key=(
+                    f"{investigation_id}:{principal.subject}:{request.rating}:{digest}"
+                ),
             )
         )
         return {"feedback_id": str(event.feedback_id), "status": event.status.value}

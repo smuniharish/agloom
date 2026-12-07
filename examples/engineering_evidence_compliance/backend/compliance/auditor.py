@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any, Protocol
 from uuid import UUID, uuid4
@@ -32,7 +32,9 @@ from xstructured import ParseError, RepairConfig
 
 from agloom import Agent, AgloomError, PolicyViolationError
 
+from ..auth import Principal
 from ..common import ApiError, recorded_at, text
+from ..egress import UrlRejected, UrlUnreachable
 from . import APPLICATION_ID, TENANT_ID
 from .governance import RECORD_AUDIT, REFERENCE_PROMPT, REFERENCE_RESOURCE
 from .mcp_servers import EVERYTHING, FILESYSTEM, PLAYWRIGHT
@@ -57,6 +59,8 @@ SYSTEM_PROMPT = (
     "applicable requirement is evidenced."
 )
 MAX_OBSERVATION_CHARS = 6000
+# Checks a URL and its redirect hops against the egress policy.
+UrlCheck = Callable[[str], Awaitable[str]]
 UNGROUNDED = "Model returned finding references outside retrieved policy evidence"
 
 
@@ -102,6 +106,7 @@ class Auditor:
         policy_store: RuntimeStore,
         audit_counter: Counter,
         timeout: float,
+        check_url: UrlCheck,
     ) -> None:
         self._agent = agent
         self._structured = agent.with_structured_output(
@@ -115,10 +120,11 @@ class Auditor:
         self._policy_store = policy_store
         self._audit_counter = audit_counter
         self._timeout = timeout
+        self._check_url = check_url
         self._browser = asyncio.Lock()
 
-    async def audit(self, request: AuditRequest) -> Audit:
-        """Audit one URL and publish the verdict."""
+    async def audit(self, request: AuditRequest, principal: Principal) -> Audit:
+        """Audit one URL for `principal` and publish the verdict."""
         audit_id = uuid4()
         url = str(request.url)
         evidence = await asyncio.to_thread(
@@ -166,23 +172,33 @@ class Auditor:
             mcp_checks=checks,
             record=record,
             created_at=datetime.now(UTC),
+            tenant_id=principal.tenant,
+            requested_by=principal.subject,
         )
         await self._audits.save(audit)
         self._audit_counter.add(1, {"verdict": report.verdict})
         return audit
 
-    async def review(self, audit_id: UUID, request: ApprovalRequest) -> Audit:
-        """Apply a compliance officer's decision to a pending passing audit."""
-        audit = await self.get(audit_id)
+    async def review(
+        self, audit_id: UUID, request: ApprovalRequest, reviewer: Principal
+    ) -> Audit:
+        """Apply a compliance officer's decision to a pending passing audit.
+
+        The reviewer is the authenticated principal; whoever requested the
+        audit cannot decide on it.
+        """
+        audit = await self.get(audit_id, reviewer)
         pending = audit.record
         if pending.status != "awaiting_approval" or pending.action_id is None:
             raise AuditError(409, "The audit has no pending compliance record")
+        if audit.requested_by == reviewer.subject:
+            raise AuditError(403, "The requester of an audit cannot review it")
         try:
             action = await asyncio.to_thread(
                 self._policy_store.decide,
                 pending.action_id,
                 Decision.APPROVE if request.approve else Decision.REJECT,
-                decided_by=request.reviewer,
+                decided_by=reviewer.subject,
                 reason=request.reason,
             )
         except RuntimeBarrierError as error:
@@ -197,19 +213,19 @@ class Auditor:
                 action_id=action.action_id,
                 policy_rule=action.policy_rule,
             )
-        record = record.model_copy(update={"decided_by": request.reviewer})
+        record = record.model_copy(update={"decided_by": reviewer.subject})
         updated = await self._audits.update_record(audit_id, record)
         if updated is None:
             raise AuditError(404, "Audit not found")
         return updated
 
-    async def record_reconciled(self, audit_id: UUID) -> Audit:
+    async def record_reconciled(self, audit_id: UUID, principal: Principal) -> Audit:
         """Record an audit again once an operator reconciled its unknown outcome.
 
         A record reconciled as committed replays the stored receipt; one
         reconciled as not committed is written exactly once.
         """
-        audit = await self.get(audit_id)
+        audit = await self.get(audit_id, principal)
         current = audit.record
         if current.status != "outcome_unknown" or current.action_id is None:
             raise AuditError(409, "The compliance record outcome is not unknown")
@@ -227,18 +243,18 @@ class Auditor:
             raise AuditError(404, "Audit not found")
         return updated
 
-    async def get(self, audit_id: UUID) -> Audit:
-        """Return one audit."""
+    async def get(self, audit_id: UUID, principal: Principal) -> Audit:
+        """Return one audit of the principal's tenant."""
         audit = await self._audits.get(audit_id)
-        if audit is None:
+        if audit is None or audit.tenant_id != principal.tenant:
             raise AuditError(404, "Audit not found")
         return audit
 
     async def submit_feedback(
-        self, audit_id: UUID, request: FeedbackRequest
+        self, audit_id: UUID, request: FeedbackRequest, principal: Principal
     ) -> dict[str, str]:
-        """Record reviewer feedback on an audit."""
-        await self.get(audit_id)
+        """Record a reviewer's feedback on an audit."""
+        await self.get(audit_id, principal)
         correction = request.correction or ""
         digest = hashlib.sha256(correction.encode("utf-8")).hexdigest()[:16]
         event = await self._feedback.submit(
@@ -253,8 +269,13 @@ class Auditor:
                     type=FeedbackTargetType.THREAD, id=_thread_id(audit_id)
                 ),
                 payload={"rating": request.rating, "correction": correction},
-                metadata={"audit_id": str(audit_id)},
-                idempotency_key=f"{audit_id}:{request.rating}:{digest}",
+                metadata={
+                    "audit_id": str(audit_id),
+                    "submitted_by": principal.subject,
+                },
+                idempotency_key=(
+                    f"{audit_id}:{principal.subject}:{request.rating}:{digest}"
+                ),
             )
         )
         return {"feedback_id": str(event.feedback_id), "status": "recorded"}
@@ -294,6 +315,16 @@ class Auditor:
         if failed:
             raise AuditError(503, f"MCP verification failed for {failed}")
         checks = dict.fromkeys(verified, "verified")
+        try:
+            await self._check_url(url)
+        except UrlRejected as error:
+            raise AuditError(
+                403, "The egress policy does not allow opening this URL"
+            ) from error
+        except UrlUnreachable as error:
+            checks["playwright"] = "unavailable"
+            page = f"Browser inspection was unavailable ({type(error).__name__})."
+            return checks, {"page_snapshot": page}
         try:
             async with self._browser:
                 await execute(f"{PLAYWRIGHT}__browser_navigate", {"url": url})

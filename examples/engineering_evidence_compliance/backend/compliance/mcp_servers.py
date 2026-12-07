@@ -12,9 +12,14 @@ EVERYTHING = "compliance-everything"
 PLAYWRIGHT = "compliance-playwright"
 
 
-def server_targets(settings: Settings) -> dict[str, dict[str, Any]]:
-    """Return the FastMCP configuration of every server, keyed by server ID."""
-    browser = browser_arguments(settings, settings.browser_output_dir / "compliance")
+def server_targets(settings: Settings, proxy_url: str) -> dict[str, dict[str, Any]]:
+    """Return the FastMCP configuration of every server, keyed by server ID.
+
+    The browser sends all of its traffic through the egress proxy at `proxy_url`.
+    """
+    browser = browser_arguments(
+        settings, settings.browser_output_dir / "compliance", proxy_url
+    )
     return {
         PLAYWRIGHT: stdio_server(settings, PLAYWRIGHT, ServerKind.PLAYWRIGHT, browser),
         FILESYSTEM: stdio_server(

@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from refresh_engine import RefreshRequest
 
 from .. import api
+from ..auth import Principal, Role, require
 from .auditor import Auditor
 from .governance import RECORD_AUDIT
 from .mcp_servers import EVERYTHING, FILESYSTEM, PLAYWRIGHT
@@ -31,6 +32,9 @@ def current_auditor(runtime: Annotated[Runtime, Depends(current_runtime)]) -> Au
 
 RuntimeDependency = Annotated[Runtime, Depends(current_runtime)]
 AuditorDependency = Annotated[Auditor, Depends(current_auditor)]
+Member = Annotated[Principal, Depends(require(Role.AUDITOR, Role.COMPLIANCE_OFFICER))]
+AuditorRole = Annotated[Principal, Depends(require(Role.AUDITOR))]
+Officer = Annotated[Principal, Depends(require(Role.COMPLIANCE_OFFICER))]
 
 router = APIRouter(prefix="/api/compliance", tags=["compliance audits"])
 
@@ -54,12 +58,12 @@ async def area_health(runtime: RuntimeDependency) -> dict[str, Any]:
 
 
 @router.get("/capabilities")
-async def capabilities(runtime: RuntimeDependency) -> dict[str, Any]:
+async def capabilities(_: Member, runtime: RuntimeDependency) -> dict[str, Any]:
     return await api.capabilities(runtime.mcp)
 
 
 @router.get("/governance")
-async def governance(runtime: RuntimeDependency) -> dict[str, Any]:
+async def governance(_: Member, runtime: RuntimeDependency) -> dict[str, Any]:
     return {
         "grounding": "retrieved policy IDs only",
         "mcp_servers": {
@@ -72,34 +76,46 @@ async def governance(runtime: RuntimeDependency) -> dict[str, Any]:
 
 
 @router.post("/audits", response_model=Audit)
-async def audit(request: AuditRequest, auditor: AuditorDependency) -> Audit:
-    return await auditor.audit(request)
+async def audit(
+    request: AuditRequest, principal: AuditorRole, auditor: AuditorDependency
+) -> Audit:
+    return await auditor.audit(request, principal)
 
 
 @router.get("/audits/{audit_id}", response_model=Audit)
-async def stored_audit(audit_id: UUID, auditor: AuditorDependency) -> Audit:
-    return await auditor.get(audit_id)
+async def stored_audit(
+    audit_id: UUID, principal: Member, auditor: AuditorDependency
+) -> Audit:
+    return await auditor.get(audit_id, principal)
 
 
 @router.post("/audits/{audit_id}/approval", response_model=Audit)
 async def approval(
-    audit_id: UUID, request: ApprovalRequest, auditor: AuditorDependency
+    audit_id: UUID,
+    request: ApprovalRequest,
+    reviewer: Officer,
+    auditor: AuditorDependency,
 ) -> Audit:
-    return await auditor.review(audit_id, request)
+    return await auditor.review(audit_id, request, reviewer)
 
 
 @router.post("/audits/{audit_id}/record", response_model=Audit)
-async def record(audit_id: UUID, auditor: AuditorDependency) -> Audit:
-    return await auditor.record_reconciled(audit_id)
+async def record(
+    audit_id: UUID, principal: Officer, auditor: AuditorDependency
+) -> Audit:
+    return await auditor.record_reconciled(audit_id, principal)
 
 
 @router.post("/audits/{audit_id}/feedback")
 async def feedback(
-    audit_id: UUID, request: FeedbackRequest, auditor: AuditorDependency
+    audit_id: UUID,
+    request: FeedbackRequest,
+    principal: Member,
+    auditor: AuditorDependency,
 ) -> dict[str, str]:
-    return await auditor.submit_feedback(audit_id, request)
+    return await auditor.submit_feedback(audit_id, request, principal)
 
 
 @router.post("/policies/refresh")
-async def refresh(runtime: RuntimeDependency) -> dict[str, Any]:
+async def refresh(_: Officer, runtime: RuntimeDependency) -> dict[str, Any]:
     return api.refresh_summary(await runtime.refresh.refresh(RefreshRequest()))

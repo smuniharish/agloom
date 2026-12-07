@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
 from .doubles import EventLog
-from .support import compose, idle_changes, idle_compliance, make_settings
+from .support import AUDITOR, compose, idle_changes, idle_compliance, make_settings
 
 
 def test_health_reports_both_areas_and_an_unconfigured_model(tmp_path: Path) -> None:
@@ -36,8 +36,13 @@ def test_health_reports_both_areas_and_an_unconfigured_model(tmp_path: Path) -> 
             health = client.get("/api/health").json()
             audits = client.get("/api/compliance/health").json()
             investigations = client.get("/api/changes/health").json()
-            refused = client.post(
+            anonymous = client.post(
                 "/api/compliance/audits", json={"url": "http://target-site/"}
+            )
+            refused = client.post(
+                "/api/compliance/audits",
+                json={"url": "http://target-site/"},
+                headers=AUDITOR,
             )
     finally:
         store.close()
@@ -49,4 +54,6 @@ def test_health_reports_both_areas_and_an_unconfigured_model(tmp_path: Path) -> 
     assert health["compliance"]["database"] == {"policies": 3}
     assert health["changes"]["database"] == {"documents": 3}
     assert health["observability"] == audits["observability"]
+    assert anonymous.status_code == 401
+    assert anonymous.headers["www-authenticate"] == "Bearer"
     assert refused.status_code == 503

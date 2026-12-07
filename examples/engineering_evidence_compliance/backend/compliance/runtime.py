@@ -55,7 +55,7 @@ from ..common import summarization
 from ..observability import AppTelemetry
 from ..settings import Settings
 from ..stores import PostgresFeedbackStore, PostgresRefreshStore, table_counts
-from .auditor import SYSTEM_PROMPT, Auditor, AuditRecords
+from .auditor import SYSTEM_PROMPT, Auditor, AuditRecords, UrlCheck
 from .governance import RECORD_AUDIT, policy_manager, runtime_policy
 from .policies import (
     IndexOperation,
@@ -168,13 +168,16 @@ async def open_runtime(
     model: BaseChatModel | None,
     mcp_targets: Mapping[str, Any],
     telemetry: AppTelemetry,
+    check_url: UrlCheck,
     context_analysis: AnalysisConfig | None = None,
 ) -> AsyncIterator[Runtime]:
     """Start the MCP servers, refresh the policy index, and build the agent.
 
     The application can run without a model API key; audits then report that
-    the model is not configured. `context_analysis` overrides ContextSage's
-    content analysis, for example to disable its code detector offline.
+    the model is not configured. `check_url` checks an audited URL and its
+    redirects against the egress policy before the browser opens it.
+    `context_analysis` overrides ContextSage's content analysis, for example
+    to disable its code detector offline.
     """
     async with AsyncExitStack() as stack:
         mcp = await stack.enter_async_context(
@@ -227,6 +230,7 @@ async def open_runtime(
                 policy_store=backends.policy,
                 audit_counter=telemetry.audits,
                 timeout=settings.audit_timeout,
+                check_url=check_url,
             )
         yield Runtime(
             settings=settings,

@@ -8,17 +8,21 @@ composes both areas around one set of observers and one agentbarrier store.
 from __future__ import annotations
 
 import dataclasses
+import json
 import os
 import shutil
-from collections.abc import AsyncIterator, Callable, Iterable
+import socket
+from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from pathlib import Path
 from typing import Any
 
 from agentbarrier.runtime import RuntimeStore
 from agxai import InMemoryProvenanceStore
+from backend.auth import token_digest
 from backend.changes import runtime as changes_runtime
 from backend.compliance import runtime as compliance_runtime
+from backend.compliance.auditor import UrlCheck
 from backend.observability import AppTelemetry, start_telemetry
 from backend.runtime import Runtime
 from backend.settings import Settings
@@ -45,6 +49,71 @@ DOCUMENTS = ("ADR-101.md", "RELEASE-301.md", "RUNBOOK-201.md")
 OFFLINE_ANALYSIS = AnalysisConfig(parsing=ParsingOptions(code_detector=None))
 # A disposable PostgreSQL database with pgvector; its tables are dropped.
 POSTGRES_URL = os.environ.get("EVIDENCE_TEST_DATABASE_URL", "")
+
+ALL_ROLES = ["auditor", "compliance_officer", "investigator", "release_manager"]
+# subject -> (tenant, roles); each principal's bearer token is f"{subject}-token".
+PRINCIPALS: dict[str, tuple[str, list[str]]] = {
+    "ada": ("demo", ["auditor"]),
+    "olu": ("demo", ["compliance_officer"]),
+    "ivy": ("demo", ["investigator"]),
+    "max": ("demo", ["release_manager"]),
+    "sam": ("demo", ALL_ROLES),
+    "eve": ("other", ALL_ROLES),
+}
+API_PRINCIPALS = json.dumps(
+    [
+        {
+            "subject": subject,
+            "tenant": tenant,
+            "roles": roles,
+            "token_sha256": token_digest(f"{subject}-token"),
+        }
+        for subject, (tenant, roles) in PRINCIPALS.items()
+    ]
+)
+
+
+def bearer(subject: str) -> dict[str, str]:
+    """Return the Authorization header of a configured test principal."""
+    return {"Authorization": f"Bearer {subject}-token"}
+
+
+AUDITOR = bearer("ada")
+OFFICER = bearer("olu")
+INVESTIGATOR = bearer("ivy")
+MANAGER = bearer("max")
+EVERY_ROLE = bearer("sam")
+OTHER_TENANT = bearer("eve")
+PUBLIC_ADDRESS = "93.184.215.14"
+
+
+class FakeDns:
+    """A resolver with fixed answers; unknown hosts do not resolve."""
+
+    def __init__(self, answers: Mapping[str, Sequence[str]] | None = None) -> None:
+        self.answers = {name: list(found) for name, found in (answers or {}).items()}
+        self.queries: list[str] = []
+
+    async def __call__(self, host: str, port: int) -> list[str]:
+        del port
+        self.queries.append(host)
+        if host not in self.answers:
+            raise socket.gaierror(socket.EAI_NONAME, "Name or service not known")
+        return list(self.answers[host])
+
+
+def url_check(
+    settings: Settings, dns: FakeDns, redirects: Mapping[str, str] | None = None
+) -> UrlCheck:
+    """Check URLs with the configured policy, `dns`, and scripted redirects."""
+    policy = settings.url_policy(dns)
+    hops = redirects if redirects is not None else {}
+
+    async def probe(url: str) -> str | None:
+        return hops.get(url)
+
+    return lambda url: policy.follow(url, probe)
+
 
 AreaOpener = Callable[[Settings, AppTelemetry], AbstractAsyncContextManager[Any]]
 
@@ -77,6 +146,7 @@ def make_settings(tmp_path: Path, **overrides: str) -> Settings:
             "BROWSER_OUTPUT_DIR": str(tmp_path / "browser"),
             "APPROVAL_TTL_SECONDS": "3600",
             "METRICS_ENABLED": "true",
+            "API_PRINCIPALS": API_PRINCIPALS,
             **overrides,
         }
     )
@@ -142,6 +212,7 @@ def idle_compliance(policy_store: RuntimeStore) -> AreaOpener:
             model=None,
             mcp_targets={},
             telemetry=telemetry,
+            check_url=url_check(settings, FakeDns()),
             context_analysis=OFFLINE_ANALYSIS,
         )
 

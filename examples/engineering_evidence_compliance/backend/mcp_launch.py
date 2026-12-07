@@ -39,12 +39,16 @@ PACKAGES: dict[ServerKind, tuple[str, str, str]] = {
 }
 
 
-def browser_arguments(settings: Settings, output_dir: Path) -> list[str]:
+def browser_arguments(
+    settings: Settings, output_dir: Path, proxy_url: str
+) -> list[str]:
     """Return the Playwright MCP arguments: headless, isolated, and read-mostly.
 
     Visited pages are untrusted, so tools that a page registers through WebMCP
     and image responses are disabled, and output files go to `output_dir`
-    instead of the working directory.
+    instead of the working directory. Every browser request, loopback
+    included, goes through the egress proxy at `proxy_url`, which enforces
+    the outbound URL policy on navigations, redirects, and subresources.
     """
     arguments = [
         "--headless",
@@ -54,6 +58,8 @@ def browser_arguments(settings: Settings, output_dir: Path) -> list[str]:
         "omit",
         "--output-dir",
         str(output_dir),
+        "--proxy-server",
+        proxy_url,
     ]
     if settings.browser_executable:
         arguments += ["--executable-path", settings.browser_executable]

@@ -21,6 +21,7 @@ from refresh_engine import PlanAction, RefreshRequest
 from .doubles import MemoryPolicies
 
 BASE = {"DATABASE_URL": "postgresql://db.invalid/compliance"}
+PROXY = "http://127.0.0.1:3128"
 KINDS = {
     PLAYWRIGHT: ServerKind.PLAYWRIGHT,
     FILESYSTEM: ServerKind.FILESYSTEM,
@@ -37,7 +38,7 @@ def test_the_auditor_registers_its_own_pinned_servers(tmp_path: Path) -> None:
         COMPLIANCE_WORKSPACE_DIR=str(tmp_path / "policies"),
         BROWSER_OUTPUT_DIR=str(tmp_path / "browser"),
     )
-    targets = server_targets(configured)
+    targets = server_targets(configured, PROXY)
 
     assert list(targets) == [PLAYWRIGHT, FILESYSTEM, EVERYTHING]
     for server_id, kind in KINDS.items():
@@ -51,12 +52,13 @@ def test_the_auditor_registers_its_own_pinned_servers(tmp_path: Path) -> None:
     assert browser[browser.index("--output-dir") + 1] == str(
         tmp_path / "browser" / "compliance"
     )
+    assert browser[browser.index("--proxy-server") + 1] == PROXY
     assert targets[EVERYTHING]["mcpServers"][EVERYTHING]["args"][-1] == "stdio"
 
 
 def test_installed_servers_run_without_downloads() -> None:
     configured = settings(MCP_SERVER_LAUNCHER="installed")
-    targets = server_targets(configured)
+    targets = server_targets(configured, PROXY)
 
     server = targets[FILESYSTEM]["mcpServers"][FILESYSTEM]
     assert Path(server["command"]).stem == "mcp-server-filesystem"

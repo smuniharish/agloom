@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from refresh_engine import RefreshRequest
 
 from .. import api
+from ..auth import Principal, Role, require
 from .governance import RELEASE_DECISION
 from .investigator import Investigator
 from .models import (
@@ -37,6 +38,9 @@ def current_investigator(
 
 RuntimeDependency = Annotated[Runtime, Depends(current_runtime)]
 InvestigatorDependency = Annotated[Investigator, Depends(current_investigator)]
+Member = Annotated[Principal, Depends(require(Role.INVESTIGATOR, Role.RELEASE_MANAGER))]
+InvestigatorRole = Annotated[Principal, Depends(require(Role.INVESTIGATOR))]
+Manager = Annotated[Principal, Depends(require(Role.RELEASE_MANAGER))]
 
 router = APIRouter(prefix="/api/changes", tags=["change investigations"])
 
@@ -60,27 +64,29 @@ async def area_health(runtime: RuntimeDependency) -> dict[str, Any]:
 
 
 @router.get("/capabilities")
-async def capabilities(runtime: RuntimeDependency) -> dict[str, Any]:
+async def capabilities(_: Member, runtime: RuntimeDependency) -> dict[str, Any]:
     return await api.capabilities(runtime.mcp)
 
 
 @router.get("/governance")
-async def governance(runtime: RuntimeDependency) -> dict[str, Any]:
+async def governance(_: Member, runtime: RuntimeDependency) -> dict[str, Any]:
     return api.governance(runtime.policy, {RELEASE_DECISION: "investigation_id"})
 
 
 @router.post("/investigate", response_model=Investigation)
 async def investigate(
-    request: InvestigationRequest, investigator: InvestigatorDependency
+    request: InvestigationRequest,
+    principal: InvestigatorRole,
+    investigator: InvestigatorDependency,
 ) -> Investigation:
-    return await investigator.investigate(request.question)
+    return await investigator.investigate(request.question, principal)
 
 
 @router.get("/investigations/{investigation_id}", response_model=Investigation)
 async def investigation(
-    investigation_id: UUID, investigator: InvestigatorDependency
+    investigation_id: UUID, principal: Member, investigator: InvestigatorDependency
 ) -> Investigation:
-    return await investigator.get(investigation_id)
+    return await investigator.get(investigation_id, principal)
 
 
 @router.post(
@@ -89,29 +95,31 @@ async def investigation(
 async def approval(
     investigation_id: UUID,
     request: ApprovalRequest,
+    reviewer: Manager,
     investigator: InvestigatorDependency,
 ) -> Investigation:
-    return await investigator.review(investigation_id, request)
+    return await investigator.review(investigation_id, request, reviewer)
 
 
 @router.post(
     "/investigations/{investigation_id}/publication", response_model=Investigation
 )
 async def publication(
-    investigation_id: UUID, investigator: InvestigatorDependency
+    investigation_id: UUID, principal: Manager, investigator: InvestigatorDependency
 ) -> Investigation:
-    return await investigator.publish_reconciled(investigation_id)
+    return await investigator.publish_reconciled(investigation_id, principal)
 
 
 @router.post("/investigations/{investigation_id}/feedback")
 async def feedback(
     investigation_id: UUID,
     request: FeedbackRequest,
+    principal: Member,
     investigator: InvestigatorDependency,
 ) -> dict[str, str]:
-    return await investigator.submit_feedback(investigation_id, request)
+    return await investigator.submit_feedback(investigation_id, request, principal)
 
 
 @router.post("/refresh")
-async def refresh(runtime: RuntimeDependency) -> dict[str, Any]:
+async def refresh(_: Manager, runtime: RuntimeDependency) -> dict[str, Any]:
     return api.refresh_summary(await runtime.refresh.refresh(RefreshRequest()))

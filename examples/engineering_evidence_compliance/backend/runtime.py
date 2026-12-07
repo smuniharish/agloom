@@ -21,6 +21,7 @@ from .changes import runtime as changes_runtime
 from .common import chat_model
 from .compliance import mcp_servers as compliance_servers
 from .compliance import runtime as compliance_runtime
+from .egress import EgressProxy, ProxiedProbe
 from .observability import AppTelemetry, start_telemetry
 from .settings import Settings
 from .stores import open_pool
@@ -38,11 +39,18 @@ class Runtime:
 
 @asynccontextmanager
 async def production_runtime() -> AsyncIterator[Runtime]:
-    """Run both areas against PostgreSQL, Ollama, and the npm MCP servers."""
+    """Run both areas against PostgreSQL, Ollama, and the npm MCP servers.
+
+    The browsers of both areas reach the network only through one egress proxy
+    that enforces the outbound URL policy.
+    """
     settings = Settings.from_environment()
     telemetry = start_telemetry(settings)
     async with AsyncExitStack() as stack:
         stack.callback(telemetry.shutdown)
+        policy = settings.url_policy()
+        proxy = await stack.enter_async_context(EgressProxy(policy))
+        probe = ProxiedProbe(proxy.url)
         embeddings = OllamaEmbeddings(
             model=settings.embedding_model, base_url=settings.ollama_url
         )
@@ -67,8 +75,9 @@ async def production_runtime() -> AsyncIterator[Runtime]:
                 settings,
                 compliance_backends,
                 model=chat_model(settings, timeout=90),
-                mcp_targets=compliance_servers.server_targets(settings),
+                mcp_targets=compliance_servers.server_targets(settings, proxy.url),
                 telemetry=telemetry,
+                check_url=lambda url: policy.follow(url, probe),
             )
         )
         investigations = await stack.enter_async_context(
@@ -77,7 +86,7 @@ async def production_runtime() -> AsyncIterator[Runtime]:
                 changes_backends,
                 model=chat_model(settings, timeout=120),
                 embeddings=embeddings,
-                mcp_targets=changes_servers.server_targets(settings),
+                mcp_targets=changes_servers.server_targets(settings, proxy.url),
                 telemetry=telemetry,
             )
         )
