@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import logging
 import os
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
@@ -15,8 +14,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
-
-log = logging.getLogger(__name__)
+from starlette.background import BackgroundTask
 
 
 def chat_model() -> BaseChatModel:
@@ -59,11 +57,6 @@ def create_app(model_factory: ModelFactory = chat_model) -> FastAPI:
     async def user_error(_: Request, error: StudioError) -> JSONResponse:
         return JSONResponse({"detail": str(error)}, status_code=error.status)
 
-    @app.exception_handler(RuntimeError)
-    async def unavailable(_: Request, error: RuntimeError) -> JSONResponse:
-        log.warning("Agent unavailable: %s", error)
-        return JSONResponse({"detail": str(error)}, status_code=503)
-
     @app.get("/api/health")
     async def health() -> dict[str, str]:
         return {"status": "ok"}
@@ -78,16 +71,17 @@ def create_app(model_factory: ModelFactory = chat_model) -> FastAPI:
 
     @app.post("/api/threads/{thread_id}/turns")
     async def run_turn(thread_id: str, turn: Turn) -> StreamingResponse:
-        events = studio().start(thread_id, turn.content, turn.context)
+        admitted = studio().start(thread_id, turn.content, turn.context)
 
         async def body(stream: AsyncIterator[dict[str, Any]]) -> AsyncIterator[str]:
             async for event in stream:
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(
-            body(events),
+            body(admitted.events),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+            background=BackgroundTask(admitted.release),
         )
 
     return app

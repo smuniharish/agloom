@@ -191,7 +191,7 @@ export function subscriber(on: Handlers): AgentSubscriber {
     onRunErrorEvent: ({ event }) => {
       on.update((items) => [
         ...items,
-        { kind: 'error', id: `error-${Date.now()}`, text: event.message },
+        { kind: 'error', id: `error-${crypto.randomUUID()}`, text: event.message },
       ])
     },
   }

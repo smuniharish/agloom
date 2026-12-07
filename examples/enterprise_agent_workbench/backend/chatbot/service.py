@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import hashlib
 import json
 import logging
@@ -54,6 +53,7 @@ from agloom import (
 )
 from backend import model
 from backend.chatbot.store import Order, Policy, Store
+from backend.conversations import Conversations
 from backend.governance import policy_summary, read_only_policy
 from backend.observability import AppTelemetry, observability_status
 from backend.runtime import LazyRunner
@@ -68,6 +68,7 @@ ORDER_TOPIC = re.compile(
 )
 MAX_CONVERSATIONS = 100
 MAX_TURNS = 10
+MAX_MESSAGES = MAX_CONVERSATIONS * MAX_TURNS
 FEATURES = [
     "react",
     "local_tools",
@@ -361,10 +362,10 @@ class SupportArea:
             ),
         )
         self.feedback_manager: FeedbackManager | None = None
-        self.conversations: dict[UUID, tuple[str | None, list[tuple[str, str]]]] = {}
         self.messages: dict[UUID, UUID] = {}
-        self.conversation_locks: dict[UUID, asyncio.Lock] = {}
-        self.registry_lock = asyncio.Lock()
+        self.conversations = Conversations[tuple[str | None, list[tuple[str, str]]]](
+            MAX_CONVERSATIONS, on_evict=self._forget_messages
+        )
         self.router = self._routes()
 
     def start(self, telemetry: AppTelemetry) -> None:
@@ -388,6 +389,17 @@ class SupportArea:
             "observability": observability_status(),
         }
 
+    def _forget_messages(self, conversation_id: UUID) -> None:
+        for message_id in [
+            mid for mid, cid in self.messages.items() if cid == conversation_id
+        ]:
+            del self.messages[message_id]
+
+    def _remember_message(self, message_id: UUID, conversation_id: UUID) -> None:
+        self.messages[message_id] = conversation_id
+        while len(self.messages) > MAX_MESSAGES:
+            del self.messages[next(iter(self.messages))]
+
     def feedback_service(self) -> FeedbackManager:
         if self.feedback_manager is None:
             raise HTTPException(503, "The service is not started")
@@ -398,8 +410,6 @@ class SupportArea:
         data = self.store
         conversations = self.conversations
         messages = self.messages
-        conversation_locks = self.conversation_locks
-        registry_lock = self.registry_lock
 
         router.get("/health")(self.health)
 
@@ -426,22 +436,13 @@ class SupportArea:
             if customer_id and customer_id not in data.customers:
                 raise HTTPException(404, "Customer not found in demo records")
             cid = request.conversation_id or uuid4()
-            async with registry_lock:
-                if request.conversation_id and cid not in conversations:
-                    raise HTTPException(404, "Conversation not found")
-                if cid not in conversations:
-                    if len(conversations) >= MAX_CONVERSATIONS:
-                        raise HTTPException(503, "Conversation capacity reached")
-                    conversations[cid] = (customer_id, [])
-                    conversation_locks[cid] = asyncio.Lock()
-                elif conversations[cid][0] != customer_id:
+            create = None if request.conversation_id else lambda: (customer_id, [])
+
+            async with conversations.use(cid, create) as (owner, history):
+                if owner != customer_id:
                     raise HTTPException(
                         409, "Customer ID cannot change in a conversation"
                     )
-                lock = conversation_locks[cid]
-
-            async with lock:
-                history = conversations[cid][1]
                 matched = ORDER_ID.search(question)
                 order_request = bool(ORDER_TOPIC.search(question) or matched)
                 order = (
@@ -523,7 +524,7 @@ class SupportArea:
                 message_id = uuid4()
                 history.extend([("user", question), ("assistant", answer)])
                 del history[: -2 * MAX_TURNS]
-                messages[message_id] = cid
+                self._remember_message(message_id, cid)
                 return ChatResponse(
                     conversation_id=cid,
                     message_id=message_id,

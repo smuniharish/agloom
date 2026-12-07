@@ -5,7 +5,15 @@ from collections.abc import Callable
 from typing import Any
 
 import pytest
-from backend.desk import OPENUI_PROMPT, SYSTEM_PROMPT
+from ag_ui.core import RunAgentInput
+from backend.app import create_app
+from backend.desk import (
+    MAX_INPUT_MESSAGES,
+    OPENUI_PROMPT,
+    SYSTEM_PROMPT,
+    AnalyticsDesk,
+    DeskError,
+)
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
@@ -198,3 +206,76 @@ def test_unknown_threads_are_not_found(
     client = client_for(scripted())
     run(client, "nope", [user("hi")], expect=404)
     assert client.get("/api/threads/nope").status_code == 404
+
+
+def test_abandoned_stream_releases_its_thread(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    desk = AnalyticsDesk(scripted)
+    body = RunAgentInput.model_validate(
+        {
+            "threadId": desk.create_thread(),
+            "runId": "r1",
+            "messages": [user("Top customers")],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }
+    )
+    first = desk.start(body)
+    with pytest.raises(DeskError):
+        desk.start(body)
+    # The stream never started; the transport's release frees the thread.
+    first.release()
+    second = desk.start(body)
+    first.release()
+    with pytest.raises(DeskError):
+        desk.start(body)
+    second.release()
+
+
+def test_oversized_message_list_is_rejected(
+    scripted: Callable[..., ScriptedModel],
+    client_for: Callable[[ScriptedModel], TestClient],
+) -> None:
+    client = client_for(scripted())
+    messages = [user("Top customers", i) for i in range(MAX_INPUT_MESSAGES + 1)]
+    assert run(client, thread(client), messages, expect=422)
+
+
+def test_stored_history_is_bounded(
+    scripted: Callable[..., ScriptedModel],
+    client_for: Callable[[ScriptedModel], TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("backend.desk.MAX_STORED_MESSAGES", 4)
+    client = client_for(scripted(*(AIMessage(content=ANSWER) for _ in range(3))))
+    thread_id = thread(client)
+    for question in ("first", "second", "third"):
+        finished(run(client, thread_id, [user(question)]))
+    messages = client.get(f"/api/threads/{thread_id}").json()["messages"]
+    assert [m["content"] for m in messages if m["role"] == "user"] == [
+        "second",
+        "third",
+    ]
+
+
+def test_only_model_configuration_errors_are_disclosed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unconfigured() -> ScriptedModel:
+        raise RuntimeError("EXPLABS_API_KEY is required")
+
+    with TestClient(create_app(unconfigured)) as client:
+        events = run(client, thread(client), [user("hi")], expect=503)
+        assert "EXPLABS_API_KEY" in events[0]["detail"]
+
+    def broken(self: AnalyticsDesk, thread_id: str) -> list[dict[str, str]]:
+        raise RuntimeError("db-pw")
+
+    monkeypatch.setattr(AnalyticsDesk, "history", broken)
+    with TestClient(create_app(ScriptedModel), raise_server_exceptions=False) as client:
+        response = client.get(f"/api/threads/{thread(client)}")
+        assert response.status_code == 500
+        assert "db-pw" not in response.text

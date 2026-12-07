@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import re
@@ -30,6 +29,7 @@ from agloom import (
     create_agent,
 )
 from backend import model
+from backend.conversations import Conversations
 from backend.governance import policy_summary, read_only_policy
 from backend.knowledge.index import KnowledgeBase, Passage
 from backend.observability import AppTelemetry, observability_status
@@ -192,9 +192,7 @@ class KnowledgeArea:
             policy=tool_policy,
             build=lambda policy, observers: agent_factory(self.kb, policy, observers),
         )
-        self.conversations: dict[UUID, list[tuple[str, str]]] = {}
-        self.conversation_locks: dict[UUID, asyncio.Lock] = {}
-        self.registry_lock = asyncio.Lock()
+        self.conversations = Conversations[list[tuple[str, str]]](MAX_CONVERSATIONS)
         self.router = self._routes()
 
     def start(self, telemetry: AppTelemetry) -> None:
@@ -217,8 +215,6 @@ class KnowledgeArea:
         router = APIRouter(prefix="/api/knowledge", tags=["knowledge"])
         kb = self.kb
         conversations = self.conversations
-        conversation_locks = self.conversation_locks
-        registry_lock = self.registry_lock
 
         router.get("/health")(self.health)
 
@@ -239,18 +235,11 @@ class KnowledgeArea:
 
         @router.get("/conversations/{conversation_id}", response_model=Conversation)
         async def get_conversation(conversation_id: UUID) -> Conversation:
-            async with registry_lock:
-                if conversation_id not in conversations:
-                    raise HTTPException(
-                        status_code=404, detail="Conversation not found"
-                    )
-                lock = conversation_locks[conversation_id]
-            async with lock:
+            async with conversations.use(conversation_id) as turns:
                 return Conversation(
                     conversation_id=conversation_id,
                     messages=[
-                        {"role": role, "content": content}
-                        for role, content in conversations[conversation_id]
+                        {"role": role, "content": content} for role, content in turns
                     ],
                 )
 
@@ -262,21 +251,9 @@ class KnowledgeArea:
                     status_code=422, detail="Question must not be blank"
                 )
             conversation_id = request.conversation_id or uuid4()
-            async with registry_lock:
-                if request.conversation_id and conversation_id not in conversations:
-                    raise HTTPException(
-                        status_code=404, detail="Conversation not found"
-                    )
-                if (
-                    len(conversations) >= MAX_CONVERSATIONS
-                    and not request.conversation_id
-                ):
-                    raise HTTPException(
-                        status_code=503, detail="Conversation capacity reached"
-                    )
-                lock = conversation_locks.get(conversation_id, asyncio.Lock())
+            create = None if request.conversation_id else list
 
-            async with lock:
+            async with conversations.use(conversation_id, create) as turns:
                 passages = kb.search(question)
                 if not passages:
                     answer = (
@@ -286,7 +263,7 @@ class KnowledgeArea:
                     citations: list[dict[str, str]] = []
                 else:
                     agent = await self.runner.get()
-                    history = conversations.get(conversation_id, [])[-2 * MAX_TURNS :]
+                    history = turns[-2 * MAX_TURNS :]
                     messages: list[BaseMessage] = [
                         (
                             HumanMessage(content=text)
@@ -321,21 +298,8 @@ class KnowledgeArea:
                         )
                     citations = [kb.passages[source].citation() for source in cited]
 
-                if not request.conversation_id:
-                    async with registry_lock:
-                        if len(conversations) >= MAX_CONVERSATIONS:
-                            raise HTTPException(
-                                status_code=503,
-                                detail="Conversation capacity reached",
-                            )
-                        conversations[conversation_id] = []
-                        conversation_locks[conversation_id] = lock
-                conversations[conversation_id].extend(
-                    [("user", question), ("assistant", answer)]
-                )
-                conversations[conversation_id] = conversations[conversation_id][
-                    -2 * MAX_TURNS :
-                ]
+                turns.extend([("user", question), ("assistant", answer)])
+                del turns[: -2 * MAX_TURNS]
                 return Answer(
                     conversation_id=conversation_id, answer=answer, citations=citations
                 )

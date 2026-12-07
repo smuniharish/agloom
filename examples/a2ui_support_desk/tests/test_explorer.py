@@ -125,6 +125,30 @@ def test_failed_run_reports_an_error_record(client: TestClient) -> None:
     assert records[-1]["selected"]["topology"] == "react"
 
 
+class BrokenAgent:
+    def astream(self, *args: Any, **kwargs: Any) -> Any:
+        raise OSError("connect to http://10.0.0.7:4000 failed for key sk-secret")
+
+    def close(self) -> None:
+        pass
+
+
+def test_run_failure_does_not_disclose_internal_error_text(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    explorer = TopologyExplorer(scripted, OrderBook())
+    request = ExplorerRequest(task="Anything", mode="explicit", topology="react")
+    admitted = ExplorerRun(BrokenAgent(), lambda: None)  # type: ignore[arg-type]
+
+    async def collect() -> list[dict[str, Any]]:
+        return [record async for record in explorer.run(request, admitted)]
+
+    record = asyncio.run(collect())[-1]
+    assert record["type"] == "error"
+    assert "sk-secret" not in record["message"]
+    assert "10.0.0.7" not in record["message"]
+
+
 @pytest.mark.parametrize(
     ("body", "message"),
     [

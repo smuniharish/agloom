@@ -218,7 +218,7 @@ podman compose up --build
 
 The backend image is based on `python:3.14-slim` and runs as a non-root user.
 The frontend image builds the UI with `node:24-alpine` and serves it with
-`nginx:1.30-alpine`. nginx proxies `/api` with buffering disabled so that the
+the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers and ports published on localhost only. nginx proxies `/api` with buffering disabled so that the
 SSE and NDJSON streams arrive as they are produced, and re-resolves the
 `backend` service name so a recreated backend container is picked up without
 restarting nginx. The UI is served at `http://localhost:3108`.

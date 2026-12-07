@@ -588,3 +588,33 @@ def test_shutdown_closes_the_drafter(store: Store, drafter: FakeDrafter) -> None
         assert http.post("/api/chat", json={"message": "return policy"}).is_success
     assert drafter.closed
     assert received[0].policy.version == "qa-customer-chatbot-v1"
+
+
+def test_conversation_eviction_bounds_conversations_and_message_ids(
+    store: Store, drafter: FakeDrafter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(service, "MAX_CONVERSATIONS", 1)
+    monkeypatch.setattr(service, "MAX_MESSAGES", 2)
+    app = create_app(support_store=store, drafter_factory=lambda *_: drafter)
+    with TestClient(app) as client:
+        question = {"message": "What is the return policy?"}
+        first = client.post("/api/chat", json=question).json()
+        followups = [
+            client.post(
+                "/api/chat",
+                json={**question, "conversation_id": first["conversation_id"]},
+            ).json()
+            for _ in range(2)
+        ]
+        rating = {"rating": "up"}
+        stale = {"message_id": first["message_id"], **rating}
+        assert client.post("/api/chat/feedback", json=stale).status_code == 404
+
+        second = client.post("/api/chat", json=question)
+        assert second.status_code == 200
+        evicted = {"message": "Hello", "conversation_id": first["conversation_id"]}
+        assert client.post("/api/chat", json=evicted).status_code == 404
+        latest = {"message_id": followups[-1]["message_id"], **rating}
+        assert client.post("/api/chat/feedback", json=latest).status_code == 404
+        current = {"message_id": second.json()["message_id"], **rating}
+        assert client.post("/api/chat/feedback", json=current).status_code == 200

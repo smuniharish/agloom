@@ -6,7 +6,13 @@ from typing import Any
 
 import pytest
 from backend.analytics import PRODUCTS, REGIONS, kpis, make_tools, revenue_by
-from backend.studio import OPENUI_PROMPT, SYSTEM_PROMPT
+from backend.app import create_app
+from backend.studio import (
+    OPENUI_PROMPT,
+    SYSTEM_PROMPT,
+    AnalyticsStudio,
+    StudioError,
+)
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
@@ -155,3 +161,72 @@ def test_unknown_threads_are_not_found(
         client.post("/api/threads/nope/turns", json={"content": "hi"}).status_code
         == 404
     )
+
+
+def test_rejected_context_does_not_leave_the_thread_busy(
+    scripted: Callable[..., ScriptedModel],
+    client_for: Callable[[ScriptedModel], TestClient],
+) -> None:
+    client = client_for(scripted(AIMessage(content=ANSWER)))
+    thread_id = thread(client)
+    oversized = {"content": "hi", "context": {"note": "x" * 3_000}}
+    response = client.post(f"/api/threads/{thread_id}/turns", json=oversized)
+    assert response.status_code == 422
+    assert turn(client, thread_id, "Revenue by region")[-1]["type"] == "run_finished"
+
+
+def test_abandoned_stream_releases_its_thread(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    studio = AnalyticsStudio(scripted)
+    thread_id = studio.create_thread()
+    first = studio.start(thread_id, "Revenue by region")
+    with pytest.raises(StudioError):
+        studio.start(thread_id, "Revenue by region")
+    # The stream never started; the transport's release frees the thread.
+    first.release()
+    second = studio.start(thread_id, "Revenue by region")
+    first.release()
+    with pytest.raises(StudioError):
+        studio.start(thread_id, "Revenue by region")
+    second.release()
+
+
+def test_stored_history_is_bounded(
+    scripted: Callable[..., ScriptedModel],
+    client_for: Callable[[ScriptedModel], TestClient],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr("backend.studio.MAX_STORED_MESSAGES", 4)
+    client = client_for(scripted(*(AIMessage(content=ANSWER) for _ in range(3))))
+    thread_id = thread(client)
+    for question in ("first", "second", "third"):
+        assert turn(client, thread_id, question)[-1]["type"] == "run_finished"
+    messages = client.get(f"/api/threads/{thread_id}").json()["messages"]
+    assert [m["content"] for m in messages if m["role"] == "user"] == [
+        "second",
+        "third",
+    ]
+
+
+def test_only_model_configuration_errors_are_disclosed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def unconfigured() -> ScriptedModel:
+        raise RuntimeError("EXPLABS_API_KEY is required")
+
+    with TestClient(create_app(unconfigured)) as client:
+        response = client.post(
+            f"/api/threads/{thread(client)}/turns", json={"content": "hi"}
+        )
+        assert response.status_code == 503
+        assert "EXPLABS_API_KEY" in response.json()["detail"]
+
+    def broken(self: AnalyticsStudio, thread_id: str) -> list[dict[str, str]]:
+        raise RuntimeError("db-pw")
+
+    monkeypatch.setattr(AnalyticsStudio, "history", broken)
+    with TestClient(create_app(ScriptedModel), raise_server_exceptions=False) as client:
+        response = client.get(f"/api/threads/{thread(client)}")
+        assert response.status_code == 500
+        assert "db-pw" not in response.text

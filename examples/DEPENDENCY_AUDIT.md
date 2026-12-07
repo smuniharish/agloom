@@ -1,6 +1,6 @@
 # Reference application dependency audit
 
-This audit covers the direct dependencies of the eleven reference
+This audit covers the direct dependencies of the seven reference
 applications in this directory. Agloom's own dependencies are covered in
 [`docs/project/DEPENDENCY_CAPABILITY_MATRIX.md`](../docs/project/DEPENDENCY_CAPABILITY_MATRIX.md).
 Versions are the ones resolved in each application's `uv.lock` and

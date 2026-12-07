@@ -41,6 +41,10 @@ from agloom import (
 log = logging.getLogger(__name__)
 MAX_MESSAGE_CHARS = 2_000
 MAX_HISTORY_CHARS = 16_000
+# Only recent turns fit in a prompt, so older stored turns are dropped.
+MAX_STORED_MESSAGES = 40
+# Only the newest user message is read; this bounds request size.
+MAX_INPUT_MESSAGES = 50
 OPENUI_PROMPT = (
     (Path(__file__).with_name("openui_prompt.md")).read_text("utf-8").strip()
 )
@@ -83,7 +87,33 @@ def agent_config(model: BaseChatModel) -> AgentConfig:
 class Thread:
     id: str
     messages: list[dict[str, str]] = field(default_factory=list)
-    busy: bool = False
+    lease: object | None = None
+
+    @property
+    def busy(self) -> bool:
+        return self.lease is not None
+
+    def acquire(self) -> Callable[[], None]:
+        """Mark the thread busy and return an idempotent release for this run."""
+        lease = self.lease = object()
+
+        def release() -> None:
+            if self.lease is lease:
+                self.lease = None
+
+        return release
+
+
+@dataclass
+class DeskRun:
+    """An admitted run: its event stream and the release of its thread.
+
+    `release` is idempotent and only frees the thread for this run, so the
+    transport can call it even when the stream never starts or is abandoned.
+    """
+
+    events: AsyncIterator[BaseEvent]
+    release: Callable[[], None]
 
 
 class AnalyticsDesk:
@@ -96,7 +126,12 @@ class AnalyticsDesk:
 
     def agent(self) -> Agent:
         if self._agent is None:
-            self._agent = create_agent(agent_config(self._model_factory()))
+            try:
+                model = self._model_factory()
+            except RuntimeError as error:
+                log.warning("Agent unavailable: %s", error)
+                raise DeskError(str(error), 503) from error
+            self._agent = create_agent(agent_config(model))
         return self._agent
 
     def create_thread(self) -> str:
@@ -118,7 +153,7 @@ class AnalyticsDesk:
             raise DeskError("Unknown or expired thread", 404)
         return thread
 
-    def start(self, run: RunAgentInput) -> AsyncIterator[BaseEvent]:
+    def start(self, run: RunAgentInput) -> DeskRun:
         """Validate a run before streaming, then return its AG-UI event stream.
 
         The desk keeps each thread's history itself, so only the newest user
@@ -128,13 +163,21 @@ class AnalyticsDesk:
         thread = self._thread(run.thread_id)
         if thread.busy:
             raise DeskError("A run is already in progress for this thread")
+        if len(run.messages) > MAX_INPUT_MESSAGES:
+            raise DeskError(
+                f"A run accepts at most {MAX_INPUT_MESSAGES} messages; "
+                "send only the newest user message",
+                422,
+            )
         text = _user_text(run)
         props = run.forwarded_props if isinstance(run.forwarded_props, dict) else {}
         context = _context(props.get("context"))
         agent = self.agent()
-        thread.busy = True
+        release = thread.acquire()
         self._threads.move_to_end(thread.id)
-        return self._stream(thread, run, agent, text, context)
+        return DeskRun(
+            self._stream(thread, run, agent, text, context, release), release
+        )
 
     async def _stream(
         self,
@@ -143,6 +186,7 @@ class AnalyticsDesk:
         agent: Agent,
         text: str,
         context: str,
+        release: Callable[[], None],
     ) -> AsyncIterator[BaseEvent]:
         translator = RunTranslator(self._tools)
         yield RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id)
@@ -172,6 +216,7 @@ class AnalyticsDesk:
                 {"role": "user", "content": text},
                 {"role": "assistant", "content": answer},
             ]
+            del thread.messages[:-MAX_STORED_MESSAGES]
             yield RunFinishedEvent(
                 thread_id=run.thread_id,
                 run_id=run.run_id,
@@ -190,7 +235,7 @@ class AnalyticsDesk:
             log.exception("Desk run %s failed unexpectedly", run.run_id)
             yield RunErrorEvent(message=_failure(error), code="internal_error")
         finally:
-            thread.busy = False
+            release()
 
     async def close(self) -> None:
         if self._agent is not None:

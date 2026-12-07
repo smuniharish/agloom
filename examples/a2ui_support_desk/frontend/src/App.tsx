@@ -6,7 +6,7 @@ import {
   injectBasicCatalogStyles,
   setMarkdownRenderer,
 } from '@a2ui/web_core/catalogs/basic/v1'
-import { renderMarkdown } from '@a2ui/markdown-it'
+import { renderSafeMarkdown } from './markdown'
 import { createSession, eventsUrl, postAction, sessionExists, type ActionPayload } from './api'
 import Explorer from './Explorer'
 
@@ -21,7 +21,7 @@ function initialView(): View {
 }
 
 injectBasicCatalogStyles()
-setMarkdownRenderer(renderMarkdown)
+setMarkdownRenderer(renderSafeMarkdown)
 
 function runNumber(id: string): number {
   return Number(id.replace('run_', '')) || 0
@@ -145,7 +145,7 @@ export default function App() {
     .sort(([a], [b]) => runNumber(b) - runNumber(a))
 
   return (
-    <MarkdownContext.Provider value={renderMarkdown}>
+    <MarkdownContext.Provider value={renderSafeMarkdown}>
       <div className="shell">
         <header className="topbar">
           <div className="brand">

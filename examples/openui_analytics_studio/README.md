@@ -97,7 +97,8 @@ directly into the program, so it does not use `Query()`.
 - History is kept on the server per thread. The client sends only the new
   message and, for a clicked action, its context.
 - Messages are limited to 2,000 characters and action context to 2,000
-  characters of JSON. Earlier conversation is trimmed to 16,000 characters.
+  characters of JSON. Earlier conversation is trimmed to 16,000 characters,
+  and each thread stores at most its 40 most recent messages.
 - The prompt tells the model that tool results are data, not instructions.
 - `open_url` actions are opened only for `http` and `https` URLs, through
   OpenUI's `safeOpenUrl`.
@@ -181,7 +182,7 @@ podman compose up --build
 
 The backend image is based on `python:3.14-slim` and runs as a non-root user.
 The frontend image builds the UI with `node:24-alpine` and serves it with
-`nginx:1.30-alpine`. nginx proxies `/api` with buffering disabled so the
+the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers and ports published on localhost only. nginx proxies `/api` with buffering disabled so the
 stream arrives as it is produced. The UI is served at `http://localhost:3110`
 and the API at `http://localhost:8110`.
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { HttpAgent, Interrupt } from '@ag-ui/client'
-import Markdown from 'react-markdown'
+import Markdown, { type Components } from 'react-markdown'
 import {
   approvalResume,
   createAgent,
@@ -31,6 +31,21 @@ const EXAMPLES = [
   },
 ]
 const MAX_LOG = 200
+const SAFE_LINK = /^(https?:|mailto:)/i
+
+// Agent Markdown may echo prompt-injected log text: never load images, and only
+// render http(s) or mailto links, opened in a new tab without an opener.
+const markdownComponents: Components = {
+  img: ({ alt }) => <>{alt ?? ''}</>,
+  a: ({ href, children }) =>
+    href && SAFE_LINK.test(href) ? (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {children}
+      </a>
+    ) : (
+      <>{children}</>
+    ),
+}
 
 export default function App() {
   const [threadId, setThreadId] = useState<string | null>(null)
@@ -107,7 +122,9 @@ export default function App() {
     const target = agent.current
     if (!trimmed || !target) return
     const id = crypto.randomUUID()
-    target.messages.push({ id, role: 'user', content: trimmed })
+    // The backend reads only the latest user message, so send just that one
+    // instead of re-sending the whole accumulated conversation on every run.
+    target.setMessages([{ id, role: 'user', content: trimmed }])
     setItems((current) => [...current, { kind: 'user', id, text: trimmed }])
     setTask('')
     setTopology(null)
@@ -122,9 +139,10 @@ export default function App() {
           : item,
       ),
     )
-    await execute((a) =>
-      a.runAgent({ resume: approvalResume(interrupt, approved, reason) }, handlers),
-    )
+    await execute((a) => {
+      a.setMessages([])
+      return a.runAgent({ resume: approvalResume(interrupt, approved, reason) }, handlers)
+    })
   }
 
   const pending = items.some((i) => i.kind === 'approval' && !i.decided)
@@ -293,7 +311,7 @@ function TimelineItem({
       if (!item.text.trim()) return item.streaming ? <div className="typing">…</div> : null
       return (
         <div className={`bubble assistant ${item.streaming ? 'streaming' : ''}`}>
-          <Markdown>{item.text}</Markdown>
+          <Markdown components={markdownComponents}>{item.text}</Markdown>
         </div>
       )
     case 'tool':

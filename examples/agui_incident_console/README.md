@@ -45,8 +45,9 @@ flowchart LR
     AG --> LLM
 ```
 
-The frontend contains no incident logic. It sends the conversation and resume
-decisions as AG-UI run input and renders the events it receives.
+The frontend contains no incident logic. It sends only the latest user message
+(each task is a fresh agent run; the backend reads nothing else) and resume
+decisions as AG-UI run input, and renders the events it receives.
 
 ## How a run maps to AG-UI
 
@@ -146,8 +147,9 @@ changed in 1.46, which fails every request.
 
 `POST /api/agent` validates the request before streaming. It returns 404 for
 an unknown thread, 409 while a run is active or an approval is pending (unless
-the request resumes it), and 422 for an empty task or one longer than 2,000
-characters.
+the request resumes it), 422 for an empty task, one longer than 2,000
+characters or more than 50 input messages, and 503 when the model is not
+configured. Other server errors return a generic 500 without details.
 
 ## Tests
 
@@ -181,7 +183,7 @@ podman compose up --build
 
 The backend image is based on `python:3.14-slim` and runs as a non-root user.
 The frontend image builds the UI with `node:24-alpine` and serves it with
-`nginx:1.30-alpine`. nginx proxies `/api` with buffering disabled so that the
+the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers and ports published on localhost only. nginx proxies `/api` with buffering disabled so that the
 SSE stream arrives as it is produced, and re-resolves the `backend` service
 name so a recreated backend container is picked up without restarting nginx.
 The UI is served at `http://localhost:3109`.

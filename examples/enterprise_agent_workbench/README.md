@@ -26,7 +26,9 @@ reports live in process memory; nothing is written to disk.
 - Citations must refer to passages supplied to or read by the agent during the
   request; an answer without valid citations fails with 502.
 - Conversation history: 12 turns per conversation, 100 conversations per
-  process.
+  process. At capacity a new conversation evicts the least recently used idle
+  one (503 only when all are in use); support conversations work the same way
+  with 10 turns.
 
 ### Customer support (`backend/chatbot/`, `frontend/src/chatbot/`)
 
@@ -149,11 +151,13 @@ podman compose up --build
 
 - UI: `http://localhost:3101` (nginx proxies `/api` to the backend).
 - API: `http://localhost:8101`.
+- Feedback resolution stays disabled (503) unless you set `REVIEW_TOKEN`;
+  compose has no default token.
 - Inside the container, `EXPLABS_BASE_URL` defaults to
   `http://host.containers.internal:4000/v1` (a model proxy on the host).
 - The backend image is `python:3.14-slim` with locked uv dependencies, running
   as a non-root user. The frontend is built with `node:24-alpine` and served by
-  `nginx:1.30-alpine`.
+  the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers and ports published on localhost only.
 
 ## Observability
 

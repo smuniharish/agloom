@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
+import pytest
+from ag_ui.core import RunAgentInput
 from backend.agui import RunTranslator
+from backend.app import create_app
+from backend.console import MAX_MESSAGES, ConsoleError, IncidentConsole
+from backend.ops import Fleet
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
 
@@ -350,3 +357,90 @@ def test_translator_streams_chunks_and_hides_unknown_tools() -> None:
     ]
     assert {e.get("toolCallId") for e in events} == {None, "t1"}
     assert translator.texts == {"m1": "Checking logs"}
+
+
+def test_abandoned_stream_releases_its_thread(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        console = IncidentConsole(lambda: ScriptedModel(), state_dir=tmp_path)
+        thread_id = console.create_thread()
+        body = RunAgentInput.model_validate(
+            {
+                "threadId": thread_id,
+                "runId": "r1",
+                "messages": [{"id": "u1", "role": "user", "content": "Investigate"}],
+                "state": {},
+                "tools": [],
+                "context": [],
+                "forwardedProps": {},
+            }
+        )
+        try:
+            first = await console.start(body)
+            with pytest.raises(ConsoleError):
+                await console.start(body)
+            # The stream never started; the transport's release frees the thread.
+            first.release()
+            second = await console.start(body)
+            first.release()
+            with pytest.raises(ConsoleError):
+                await console.start(body)
+            second.release()
+        finally:
+            await console.close()
+
+    asyncio.run(scenario())
+
+
+def test_oversized_message_history_is_rejected(
+    client_for: Callable[[ScriptedModel], TestClient],
+) -> None:
+    client = client_for(ScriptedModel())
+    messages = [
+        {"id": f"u{i}", "role": "user", "content": "Investigate"}
+        for i in range(MAX_MESSAGES + 1)
+    ]
+    response = client.post(
+        "/api/agent",
+        json={
+            "threadId": thread(client),
+            "runId": "r1",
+            "messages": messages,
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_only_model_configuration_errors_are_disclosed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unconfigured() -> ScriptedModel:
+        raise RuntimeError("EXPLABS_API_KEY is required")
+
+    with TestClient(create_app(unconfigured, adaptive=False, state=tmp_path)) as client:
+        response = client.post(
+            "/api/agent",
+            json={
+                "threadId": thread(client),
+                "runId": "r1",
+                "messages": [{"id": "u1", "role": "user", "content": "Investigate"}],
+                "state": {},
+                "tools": [],
+                "context": [],
+                "forwardedProps": {},
+            },
+        )
+        assert response.status_code == 503
+        assert "EXPLABS_API_KEY" in response.json()["detail"]
+
+    monkeypatch.setattr(
+        Fleet, "snapshot", lambda self: (_ for _ in ()).throw(RuntimeError("db-pw"))
+    )
+    app = create_app(ScriptedModel, adaptive=False, state=tmp_path)
+    with TestClient(app, raise_server_exceptions=False) as client:
+        response = client.get("/api/state")
+        assert response.status_code == 500
+        assert "db-pw" not in response.text
