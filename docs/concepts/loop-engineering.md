@@ -164,11 +164,24 @@ suggestion, so the loop continues instead of failing on a judge's hint.
   waiting for a human or an approval. It is checked when each iteration ends:
   an iteration in progress is not interrupted, so set timeouts on your chat
   model and tools for per-call deadlines.
-- **Resumed iterations.** Usage is recorded when an iteration finishes. An
-  iteration that pauses (for an approval or a breakpoint) or crashes and is
-  later resumed counts only its own tool calls and active time from the
-  resume, against the tool-call budget that remained when the iteration
-  started; see [`LoopBudget`](../api/loop.md#agloom.LoopBudget).
+- **Resumed iterations.** With a checkpointer, every tool call an iteration
+  completes is recorded durably in the thread's checkpoints as it finishes,
+  not only when the iteration ends. An iteration that pauses in the middle
+  (for an approval, a reconciliation, or a breakpoint) or whose process
+  crashes resumes with those completed calls already counted, so the
+  remaining tool-call budget is exactly what was left when it stopped.
+- **Interrupted tool calls.** A call that was still running when the
+  iteration paused or crashed did not complete, so it is not counted; when
+  the iteration resumes, LangGraph replays the step, the call is admitted
+  against the budget again, and it runs again. Declare side-effecting tools
+  consequential so the policy returns the recorded result, or holds an
+  unknown outcome for reconciliation, instead of repeating the side effect.
+- **Waiting is not working.** Time spent paused, waiting for a human or an
+  approval, never counts against `max_duration`. A resumed iteration's active
+  time is measured from the resume; see
+  [`LoopBudget`](../api/loop.md#agloom.LoopBudget).
+- **Without a checkpointer** nothing can pause or resume, so each iteration's
+  tool calls are counted in memory for the duration of the run.
 - **Recursion** is bounded separately by
   [`ExecutionLimits`](limits.md): one recursion budget covers the whole
   invocation, including every iteration.

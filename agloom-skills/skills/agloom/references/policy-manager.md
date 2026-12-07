@@ -123,9 +123,11 @@ model as not executed. Without a checkpointer, agentbarrier's
 
 ## Failures and reconciliation
 
-If a consequential tool raises, agentbarrier cannot know whether the side
-effect happened, so it records the outcome as unknown and refuses to run the
-action again until an operator reconciles it. The `ActionFailed` event carries
+If a consequential tool raises after it started, whatever the exception type
+(including Agloom errors raised by the tool), agentbarrier cannot know whether
+the side effect happened, so it records the outcome as unknown and refuses to
+run the action again until an operator reconciles it. A call refused before
+the tool runs leaves no unknown outcome. The `ActionFailed` event carries
 the `action_id`.
 
 With a checkpointer, the run pauses with a `RECONCILIATION_INTERRUPT` payload
@@ -143,13 +145,13 @@ except ExecutionPaused as paused:
     assert request["type"] == RECONCILIATION_INTERRUPT
     store.reconcile(request["action_id"], RuntimeReconciliation.COMMITTED,
                     resolved_by="alice", reason="confirmed with the vendor",
-                    result={"content": "PO-881 created", "status": "success"})
+                    result={"content": "PO-881 created", "po": "PO-881"})
     answer = agent.resume(config)
 ```
 
-- **Committed:** the operator's result is replayed to the model. Agloom's
-  `{"content", "status"}` shape and plain strings are used as-is, and any other
-  value is shown as JSON text.
+- **Committed:** the operator's result is replayed to the model in full:
+  plain strings as-is, and any other value, such as the object above, as JSON
+  text with every field.
 - **Not committed:** the call runs again, exactly once.
 - **Not yet reconciled:** the run pauses again.
 
@@ -164,6 +166,11 @@ chained from the tool's error; its `.action` identifies the action.
 - `policy.execute(tool, arguments, operation)` and `aexecute` run any
   application operation under the policy, outside an agent.
 - MCP tools are named `<server_id>__<tool>`, so rules can target them, for
-  example `tool="github__*"`.
+  example `tool="github__*"`. Names needing sanitizing get a digest suffix;
+  duplicate capability names raise `ConfigurationError`.
+- Provider-native (dict) tools run at the provider, so with a policy they are
+  offered only if a rule allows every call unconditionally and they are not
+  consequential; otherwise the model call raises `PolicyConfigurationError`.
+  They are never offered when tools are withheld.
 - Install `agloom[postgres]` for `PostgresRuntimeStore`; it includes psycopg's
   bundled libpq and does not require a system PostgreSQL client library.

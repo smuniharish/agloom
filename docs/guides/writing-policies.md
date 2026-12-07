@@ -275,6 +275,28 @@ PolicyRule("review stock adjustments", PolicyEffect.REQUIRE_APPROVAL, tool="inve
 Consequential MCP tools can be declared in `consequential=` by these names even
 though they are discovered at run time.
 
+## Provider-native tools
+
+Some model providers run tools themselves, such as hosted web search or code
+execution, declared as dictionaries rather than LangChain tools. The provider
+executes these calls, so Agloom cannot check their arguments, ask for an
+approval, or reconcile their outcome. With a policy, Agloom offers a
+provider-native tool only when a rule allows every call of it
+unconditionally and it is not declared consequential. Rules match the tool's
+`name`, or its `type` when it has no name, so `{"type": "web_search_preview"}`
+is governed as `web_search_preview`:
+
+```python
+PolicyRule("allow hosted search", PolicyEffect.ALLOW, tool="web_search_preview")
+```
+
+Any other provider-native tool, including one that a rule denies, puts behind
+an approval, or allows only for some arguments, stops the model call with a
+`PolicyConfigurationError` before the model is contacted. Provider-native tools
+are never offered when tools are withheld, and each call the provider runs
+counts against the loop's tool-call budget. Prefer a local tool whenever the
+action needs argument checks, approvals, or exactly-once execution.
+
 To run application code outside a tool call under the same rules, use
 `policy.execute(tool_name, arguments, operation)` (or `aexecute`), or
 `agent.execute_capability(name, input)` for a registered capability.

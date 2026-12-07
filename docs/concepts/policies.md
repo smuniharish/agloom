@@ -236,11 +236,13 @@ a checkpointer for approval workflows.
 
 ## Failures and reconciliation
 
-Agloom fails closed when a consequential tool raises. agentbarrier records the
-action's outcome as **unknown**, because the external effect may or may not
-have happened, and refuses to run the action again until an operator checks
-the external system and reconciles it. Agloom emits an `ActionFailed` event
-with the tool, the error, and the `action_id`.
+Agloom fails closed when a consequential tool raises after it started, whatever
+the exception type, including Agloom errors raised by your tool. agentbarrier
+records the action's outcome as **unknown**, because the external effect may
+or may not have happened, and refuses to run the action again until an
+operator checks the external system and reconciles it. A call refused before
+the tool runs, such as a policy denial, leaves no unknown outcome. Agloom
+emits an `ActionFailed` event with the tool, the error, and the `action_id`.
 
 **With a checkpointer, the run pauses**, exactly like an approval. `invoke`
 raises [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused); the interrupt payload has
@@ -314,14 +316,14 @@ rule that requires approval asks for approval again.
         RuntimeReconciliation.COMMITTED,
         resolved_by="alice",
         reason="The payment provider shows refund RF-9 for request R-88.",
-        result={"content": "Refund RF-9 issued."},
+        result={"content": "Refund confirmed", "refund_id": "RF-9"},
     )
     ```
 
 A committed reconciliation carries the proven result (`--result-json` on the
-CLI). The next call replays it to the model: its `content` field when it has
-one, a string as is, and any other value as JSON text. Every reconciliation is
-written to the audit receipts.
+CLI). The next call replays it to the model in full: a string as is, and any
+other value, such as the object above, as JSON text with every field. Every
+reconciliation is written to the audit receipts.
 
 ## Stores and identity
 
