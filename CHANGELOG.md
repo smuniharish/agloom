@@ -207,7 +207,8 @@ maintainer publishes it.
     tenant. Browser navigation goes through an egress proxy that checks every
     request, redirect, and resolved address, so private, loopback,
     link-local, and metadata targets, alternate IP spellings, and DNS
-    rebinding are refused.
+    rebinding are refused. WebRTC is restricted to proxied connections, so it
+    cannot send UDP around the proxy.
   - Project Engineering Studio:
     - The release inventory includes every file and refuses links, special
       files, and oversized or non-portable entries instead of skipping them.
@@ -215,7 +216,10 @@ maintainer publishes it.
       previous release restored on failure and interrupted publications
       recovered.
     - Stalled jobs consume retry attempts.
-    - The browser proxy also checks embedded IPv4 addresses and ports.
+    - The browser proxy also checks embedded IPv4 addresses and ports, and
+      the browser's WebRTC is restricted to proxied connections (the
+      `--force-webrtc-ip-handling-policy` switch alone is ignored by Chrome
+      for Testing).
   - The AG-UI and OpenUI applications release a thread when its client
     disconnects or a request is rejected, and bound message history.
   - The A2UI support desk and the AG-UI console render only http, https, and
