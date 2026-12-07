@@ -15,7 +15,7 @@ from uuid import UUID
 
 import psycopg
 from procrastinate import App, JobContext, RetryStrategy
-from procrastinate.exceptions import JobAborted
+from procrastinate.exceptions import AlreadyEnqueued, JobAborted
 from procrastinate.job_context import AbortReason
 from procrastinate.jobs import Status
 
@@ -104,15 +104,34 @@ async def discard_run(
 
 
 async def recover_stalled_runs(context: JobContext, timestamp: int) -> int:
-    """Requeue run jobs whose worker stopped sending heartbeats."""
+    """Requeue run jobs whose worker stopped sending heartbeats.
+
+    A stalled attempt counts against `RUN_RETRY` like any other interruption:
+    a run whose worker keeps dying (for example out of memory) fails once its
+    attempts are exhausted instead of being requeued forever.
+    """
     del timestamp
     manager = context.app.job_manager
     stalled = await manager.get_stalled_jobs(
         task_name=EXECUTE_RUN_TASK, seconds_since_heartbeat=STALLED_WORKER_SECONDS
     )
     for job in stalled:
-        _LOGGER.warning("requeueing stalled run job %s", job.id)
-        await manager.retry_job(job)
+        interruption = RunInterrupted("the worker stopped sending heartbeats")
+        if RUN_RETRY.get_retry_decision(exception=interruption, job=job) is not None:
+            _LOGGER.warning("requeueing stalled run job %s", job.id)
+            await manager.retry_job(job)
+            continue
+        _LOGGER.error("run job %s stalled on its last attempt; failing it", job.id)
+        await manager.finish_job_by_id_async(job.id, Status.FAILED, delete_job=False)
+        arguments = job.task_kwargs
+        execution = RunExecution(
+            _services(context),
+            UUID(str(arguments["run_id"])),
+            Principal(str(arguments["user_id"]), str(arguments["tenant_id"])),
+        )
+        await execution.record_failure(
+            interruption, retrying=False, attempt=job.attempts + 1
+        )
     return len(stalled)
 
 
@@ -141,14 +160,33 @@ class JobQueue:
     async def enqueue_run(
         self, run_id: UUID, principal: Principal, connection: Any = None
     ) -> int:
+        """Defer the run's job, or return the job already queued for the run.
+
+        A job can already be queued when a stalled attempt was requeued while
+        the run paused for a person; resuming the run then reuses that job.
+        Inside a caller's transaction the deferral runs in a savepoint, so a
+        duplicate does not abort the caller's transaction.
+        """
         lock = f"run:{run_id}"
-        return await self.app.configure_task(
+        deferrer = self.app.configure_task(
             EXECUTE_RUN_TASK, lock=lock, queueing_lock=lock, connection=connection
-        ).defer_async(
-            run_id=str(run_id),
-            tenant_id=principal.tenant_id,
-            user_id=principal.subject,
         )
+        arguments = {
+            "run_id": str(run_id),
+            "tenant_id": principal.tenant_id,
+            "user_id": principal.subject,
+        }
+        try:
+            if connection is None:
+                return await deferrer.defer_async(**arguments)
+            async with connection.transaction():
+                return await deferrer.defer_async(**arguments)
+        except AlreadyEnqueued:
+            for job in await self.app.job_manager.list_jobs_async(
+                task=EXECUTE_RUN_TASK, queueing_lock=lock, status="todo"
+            ):
+                return job.id
+            raise
 
     async def enqueue_discard(self, run_id: UUID, principal: Principal) -> int:
         return await self.app.configure_task(

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
+import threading
 from contextlib import contextmanager
 from uuid import UUID, uuid4
 
@@ -16,12 +16,15 @@ from agloom import (
     LoopState,
 )
 from fastapi import HTTPException
+from pydantic import ValidationError
 
-from backend.product import validation_executor
+from backend.product import safety, validation_executor
 from backend.product.looping import ValidationLoopObserver
 from backend.product.models import AcceptanceCriterion, LoopRun, RunProof
 from backend.product.safety import (
     LocalExecutionBoundary,
+    PublicationConflict,
+    ReleaseInventoryError,
     RunWorkspace,
     SafeWorkspace,
     WorkspaceViolation,
@@ -565,13 +568,13 @@ def test_temporary_copies_are_shorter_than_their_final_directories(
     # Windows limits directory paths to 248 characters; temporary copies must
     # never be the first place a deep workspace path hits that limit.
     destinations: list[str] = []
-    copytree = shutil.copytree
+    materialize = safety.materialize_manifest
 
-    def recording_copytree(source, destination, *args, **kwargs):
+    def recording_materialize(source, destination, manifest):
         destinations.append(os.path.basename(os.fspath(destination)))
-        return copytree(source, destination, *args, **kwargs)
+        return materialize(source, destination, manifest)
 
-    monkeypatch.setattr(shutil, "copytree", recording_copytree)
+    monkeypatch.setattr(safety, "materialize_manifest", recording_materialize)
     projects = tmp_path / "projects"
     project_id, run_id = uuid4(), uuid4()
     SafeWorkspace(projects / str(project_id)).write("app.txt", "active")
@@ -591,6 +594,317 @@ def test_temporary_copies_are_shorter_than_their_final_directories(
     assert SafeWorkspace(projects / str(project_id)).read("app.txt") == "release"
     attempt.discard()
     assert not attempt.run_root.exists()
+
+
+@contextmanager
+def _unguarded():
+    yield
+
+
+def _project_with_run(tmp_path, files: dict[str, str]):
+    projects = tmp_path / "projects"
+    project_id = uuid4()
+    active = SafeWorkspace(projects / str(project_id))
+    for relative, content in files.items():
+        active.write(relative, content)
+    return projects, project_id, active
+
+
+def _snapshot(root) -> dict[str, bytes]:
+    return {
+        path.relative_to(root).as_posix(): path.read_bytes()
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    }
+
+
+def test_failure_mid_copy_leaves_the_previous_release_intact(tmp_path, monkeypatch):
+    projects, project_id, active = _project_with_run(
+        tmp_path, {"a.txt": "v1", "b.txt": "v1"}
+    )
+    before = _snapshot(active.root)
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    attempt.workspace.write("c.txt", "v2")
+    real_read = safety._read_regular
+    real_materialize = safety.materialize_manifest
+    copied: list[object] = []
+
+    def failing_read(path, limit):
+        if copied:
+            copied.append(path)
+            if len(copied) == 3:
+                raise OSError("disk failed mid-copy")
+        return real_read(path, limit)
+
+    def copying(source, destination, manifest):
+        copied.append(destination)
+        return real_materialize(source, destination, manifest)
+
+    monkeypatch.setattr(safety, "_read_regular", failing_read)
+    monkeypatch.setattr(safety, "materialize_manifest", copying)
+    with pytest.raises(OSError, match="mid-copy"):
+        attempt.publish(_unguarded())
+
+    assert _snapshot(active.root) == before
+    assert sorted(path.name for path in projects.iterdir()) == [
+        ".runs",
+        str(project_id),
+    ]
+
+
+def test_failure_during_the_swap_restores_the_previous_release(tmp_path, monkeypatch):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    real_rename = safety._rename
+
+    def failing_rename(source, destination):
+        if source.name.endswith(".new"):
+            raise OSError("rename failed")
+        real_rename(source, destination)
+
+    monkeypatch.setattr(safety, "_rename", failing_rename)
+    with pytest.raises(OSError, match="rename failed"):
+        attempt.publish(_unguarded())
+
+    assert active.read("a.txt") == "v1"
+    assert sorted(path.name for path in projects.iterdir()) == [
+        ".runs",
+        str(project_id),
+    ]
+
+
+def test_a_publication_interrupted_between_renames_is_recovered(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    staging, backup = safety._publication_paths(active.root)
+    # A crash after the active workspace moved to the backup and while a
+    # half-written staging copy existed.
+    active.root.rename(backup)
+    staging.mkdir()
+    (staging / "partial.txt").write_text("partial")
+
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    assert attempt.workspace.read("a.txt") == "v1"
+    assert active.read("a.txt") == "v1"
+    assert not staging.exists()
+    assert not backup.exists()
+
+    # A crash after the swap but before the backup was removed.
+    attempt.workspace.write("a.txt", "v2")
+    attempt.publish(_unguarded())
+    backup.mkdir()
+    (backup / "a.txt").write_text("v1")
+    later = RunWorkspace.open(projects, project_id, uuid4())
+    assert later.workspace.read("a.txt") == "v2"
+    assert not backup.exists()
+
+
+def test_concurrent_publications_from_the_same_base_cannot_interleave(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"shared.txt": "v1"})
+    store = MemoryStudioStore()
+    first = RunWorkspace.open(projects, project_id, uuid4())
+    second = RunWorkspace.open(projects, project_id, uuid4())
+    first.workspace.write("shared.txt", "first")
+    first.workspace.write("first.txt", "first")
+    second.workspace.write("shared.txt", "second")
+    second.workspace.write("second.txt", "second")
+    barrier = threading.Barrier(2)
+    outcomes: dict[str, object] = {}
+
+    def publish(name: str, attempt: RunWorkspace) -> None:
+        barrier.wait()
+        try:
+            outcomes[name] = attempt.publish(store.publication_lock(project_id))
+        except PublicationConflict as error:
+            outcomes[name] = error
+
+    threads = [
+        threading.Thread(target=publish, args=("first", first)),
+        threading.Thread(target=publish, args=("second", second)),
+    ]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+
+    winners = [name for name, value in outcomes.items() if isinstance(value, list)]
+    losers = [
+        name
+        for name, value in outcomes.items()
+        if isinstance(value, PublicationConflict)
+    ]
+    assert len(winners) == 1
+    assert len(losers) == 1
+    winner = first if winners == ["first"] else second
+    assert active.manifest() == winner.workspace.manifest()
+    assert active.inventory() == sorted(["shared.txt", f"{winners[0]}.txt"])
+
+
+def test_republishing_the_active_release_is_idempotent(tmp_path, monkeypatch):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    assert attempt.publish(_unguarded()) == ["a.txt"]
+
+    swaps: list[object] = []
+    monkeypatch.setattr(safety, "_rename", lambda *args: swaps.append(args))
+    assert attempt.publish(_unguarded()) == ["a.txt"]
+    assert swaps == []
+    assert active.read("a.txt") == "v2"
+
+
+def test_publication_refuses_files_that_differ_from_the_validated_set(tmp_path):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "validated")
+    validated = attempt.workspace.fingerprint()
+    attempt.workspace.write("a.txt", "changed after validation")
+
+    with pytest.raises(WorkspaceViolation, match="changed after it was validated"):
+        attempt.publish(_unguarded(), expected_fingerprint=validated)
+    assert active.read("a.txt") == "v1"
+
+
+def test_published_set_is_exactly_the_validated_set_including_deletions(tmp_path):
+    projects, project_id, active = _project_with_run(
+        tmp_path, {"keep.txt": "keep", "gone.txt": "gone", ".gitignore": "dist/\n"}
+    )
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    before = attempt.workspace.fingerprint()
+    attempt.workspace.resolve("gone.txt").unlink()
+    assert attempt.workspace.fingerprint() != before
+
+    files = attempt.publish(
+        _unguarded(), expected_fingerprint=attempt.workspace.fingerprint()
+    )
+    assert files == [".gitignore", "keep.txt"]
+    assert set(_snapshot(active.root)) == {".gitignore", "keep.txt"}
+    assert active.manifest() == attempt.workspace.manifest()
+
+
+@pytest.mark.parametrize(
+    ("relative", "content"),
+    [
+        ("frontend/dist/index.js", b"compiled"),
+        ("backend/.venv/site.py", b"dependency"),
+        ("backend/__pycache__/cached.py", b"cache"),
+        ("frontend/node_modules/react/index.js", b"module"),
+        ("frontend/logo.png", b"\x89PNG\xff binary"),
+        ("bad.txt", b"\xff\xfe\x00"),
+    ],
+)
+def test_release_inventory_names_files_it_cannot_release(tmp_path, relative, content):
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("frontend/src/App.tsx", "export default function App() {}")
+    path = workspace.root / relative
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+
+    with pytest.raises(ReleaseInventoryError) as raised:
+        workspace.fingerprint()
+    assert relative.split("/")[0] in str(raised.value)
+    assert any(relative.startswith(path) for path, _ in raised.value.problems)
+    with pytest.raises(ReleaseInventoryError):
+        workspace.inventory()
+
+
+def test_release_inventory_enforces_file_size_and_count_bounds(tmp_path, monkeypatch):
+    monkeypatch.setattr(SafeWorkspace, "MAX_INVENTORY_FILES", 2)
+    monkeypatch.setattr(SafeWorkspace, "MAX_TEXT_FILE_BYTES", 12)
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("a.txt", "small")
+    workspace.write("b.py", "print('b')")
+    assert workspace.inventory() == ["a.txt", "b.py"]
+    with pytest.raises(WorkspaceViolation, match="12-byte text limit"):
+        workspace.write("large.txt", "x" * 13)
+    (workspace.root / "large.txt").write_text("x" * 13)
+    with pytest.raises(ReleaseInventoryError, match=r"large\.txt: file exceeds"):
+        workspace.inventory()
+    with pytest.raises(WorkspaceViolation, match="text limit"):
+        workspace.read("large.txt")
+    (workspace.root / "large.txt").unlink()
+    workspace.write("c.md", "third")
+    with pytest.raises(ReleaseInventoryError, match="the limit is 2"):
+        workspace.inventory()
+
+
+def test_release_inventory_rejects_links_without_following_them(tmp_path):
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "secret.txt").write_text("secret")
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("app.txt", "app")
+    try:
+        os.symlink(outside, workspace.root / "linked", target_is_directory=True)
+    except OSError:
+        if os.name != "nt":
+            raise
+        import _winapi
+
+        # Unprivileged Windows accounts cannot create symlinks; a directory
+        # junction is the equivalent escape there.
+        _winapi.CreateJunction(str(outside), str(workspace.root / "linked"))
+
+    with pytest.raises(ReleaseInventoryError, match="linked: symbolic links"):
+        workspace.inventory()
+    with pytest.raises(WorkspaceViolation, match="symbolic link"):
+        workspace.read("linked/secret.txt")
+    with pytest.raises(WorkspaceViolation, match="symbolic link"):
+        workspace.write("linked/new.txt", "escape")
+    assert not (outside / "new.txt").exists()
+
+
+@pytest.mark.parametrize(
+    "relative",
+    [
+        ".AGLOOM/playwright.json",
+        ".agloom./playwright.json",
+        "src/.Agloom/release.json",
+        "app.txt:stream",
+        "app.txt.",
+        "app.txt ",
+        "CON",
+        "nul.txt",
+        "a//b.txt",
+        "./a.txt",
+        "a/../../b.txt",
+        "\\\\server\\share\\a.txt",
+        "C:/Windows/a.txt",
+        "/etc/passwd",
+    ],
+)
+def test_writes_reject_non_portable_and_internal_paths(tmp_path, relative):
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    with pytest.raises(WorkspaceViolation):
+        workspace.write(relative, "forged")
+    assert list(workspace.root.iterdir()) == []
+
+
+def test_nested_or_case_variant_internal_directories_block_the_release(tmp_path):
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("app.txt", "app")
+    (workspace.root / "src" / ".agloom").mkdir(parents=True)
+    (workspace.root / "src" / ".agloom" / "release.json").write_text("{}")
+    with pytest.raises(ReleaseInventoryError, match=r"src/\.agloom: the internal"):
+        workspace.fingerprint()
+
+
+def test_acceptance_criteria_targets_are_validated_per_kind():
+    def criterion(kind: str, target: str) -> dict[str, str]:
+        return {"id": "AC-1", "description": "check", "kind": kind, "target": target}
+
+    for kind, target in [
+        ("file", "../outside.txt"),
+        ("content", ".agloom/playwright.json"),
+        ("file", "C:/Windows/win.ini"),
+        ("command", "rm -rf /"),
+        ("browser", "file:///etc/passwd"),
+    ]:
+        with pytest.raises(ValidationError):
+            AcceptanceCriterion.model_validate(criterion(kind, target))
+    assert AcceptanceCriterion.model_validate(criterion("file", "frontend\\App.tsx"))
+    assert AcceptanceCriterion.model_validate(criterion("browser", "http://preview"))
 
 
 def test_fingerprint_tracks_sources_but_not_internal_evidence(tmp_path):
@@ -689,41 +1003,6 @@ def test_backend_rejects_untrusted_dependencies_and_build_hooks(
     workspace.write("backend/pyproject.toml", manifest.strip())
     with pytest.raises(WorkspaceViolation, match=message):
         workspace.run_check("backend-test")
-
-
-def test_inventory_excludes_build_caches_virtualenvs_and_binary_files(tmp_path):
-    workspace = SafeWorkspace(tmp_path / "workspace")
-    workspace.write("frontend/src/App.tsx", "export default function App() {}")
-    workspace.write("frontend/dist/index.js", "compiled")
-    workspace.write("backend/.venv/site.py", "dependency")
-    workspace.write("backend/__pycache__/cached.py", "cache")
-    workspace.resolve("frontend/logo.png").parent.mkdir(parents=True, exist_ok=True)
-    workspace.resolve("frontend/logo.png").write_bytes(b"\x89PNG\x00binary")
-    assert workspace.inventory() == ["frontend/src/App.tsx"]
-    with pytest.raises(WorkspaceViolation, match="bounded text artifact"):
-        workspace.read("frontend/logo.png")
-
-
-def test_inventory_enforces_file_size_and_count_bounds(tmp_path, monkeypatch):
-    monkeypatch.setattr(SafeWorkspace, "MAX_INVENTORY_FILES", 2)
-    monkeypatch.setattr(SafeWorkspace, "MAX_TEXT_FILE_BYTES", 12)
-    workspace = SafeWorkspace(tmp_path / "workspace")
-    workspace.write("a.txt", "small")
-    workspace.write("b.py", "print('b')")
-    workspace.write("c.md", "third")
-    workspace.write("large.txt", "x" * 13)
-    inventory = workspace.inventory()
-    assert len(inventory) == 2
-    assert "large.txt" not in inventory
-    with pytest.raises(WorkspaceViolation, match="bounded text artifact"):
-        workspace.read("large.txt")
-
-
-def test_inventory_skips_invalid_utf8_even_with_text_suffix(tmp_path):
-    workspace = SafeWorkspace(tmp_path / "workspace")
-    path = workspace.resolve("bad.txt")
-    path.write_bytes(b"\xff\xfe\x00")
-    assert workspace.inventory() == []
 
 
 def test_public_write_cannot_forge_internal_browser_evidence(tmp_path):

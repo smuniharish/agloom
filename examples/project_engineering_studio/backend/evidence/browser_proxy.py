@@ -1,4 +1,13 @@
-"""Connection-time outbound policy for the Evidence Lab Chromium process."""
+"""Connection-time outbound policy for the Evidence Lab Chromium process.
+
+Every destination is checked where the connection is made: the proxy
+resolves the host once, requires every resolved address to be public (after
+unwrapping IPv4 addresses embedded in IPv6 ones), and connects to the checked
+numeric address. Each plain-HTTP connection carries exactly one request, so a
+client cannot pipeline or keep-alive a second request to a host that was never
+checked. Tunnels are allowed only to port 443 and plain HTTP only to port 80;
+`target-site` is reachable only at its approved private address on port 80.
+"""
 
 from __future__ import annotations
 
@@ -8,10 +17,54 @@ import ipaddress
 import json
 import os
 import socket
-from urllib.parse import urlsplit
+from urllib.parse import SplitResult, urlsplit
 
 MAX_HEADERS = 65536
+MAX_REQUEST_BODY = 10_000_000
 UNSAFE_TOOL = "browser_run_code_unsafe"
+TUNNEL_PORT = 443
+HTTP_PORT = 80
+_NAT64_NETWORKS = (
+    ipaddress.ip_network("64:ff9b::/96"),
+    ipaddress.ip_network("64:ff9b:1::/48"),
+)
+# Request headers the proxy owns: framing, connection management, and proxy
+# credentials are never forwarded from the browser.
+_PROXY_OWNED_HEADERS = frozenset(
+    {
+        b"connection",
+        b"content-length",
+        b"host",
+        b"keep-alive",
+        b"proxy-authenticate",
+        b"proxy-authorization",
+        b"proxy-connection",
+        b"te",
+        b"trailer",
+        b"transfer-encoding",
+        b"upgrade",
+    }
+)
+
+
+def _embedded_ipv4(
+    ip: ipaddress.IPv4Address | ipaddress.IPv6Address,
+) -> list[ipaddress.IPv4Address]:
+    """IPv4 addresses an IPv6 address can route to (mapped, 6to4, Teredo, NAT64)."""
+    if isinstance(ip, ipaddress.IPv4Address):
+        return []
+    embedded = [ip.ipv4_mapped, ip.sixtofour]
+    if ip.teredo is not None:
+        embedded.extend(ip.teredo)
+    if any(ip in network for network in _NAT64_NETWORKS):
+        embedded.append(ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF))
+    return [address for address in embedded if address is not None]
+
+
+def is_public_address(address: str) -> bool:
+    """Whether `address`, and every IPv4 address it embeds, is globally routable."""
+    ip = ipaddress.ip_address(address)
+    return ip.is_global and all(embedded.is_global for embedded in _embedded_ipv4(ip))
 
 
 def permitted_address(
@@ -20,12 +73,12 @@ def permitted_address(
     if host.lower().rstrip(".") == "target-site":
         ip = ipaddress.ip_address(address)
         return (
-            port == 80
+            port == HTTP_PORT
             and address in approved_targets
             and ip.is_private
             and not (ip.is_loopback or ip.is_link_local)
         )
-    return ipaddress.ip_address(address).is_global
+    return port in {HTTP_PORT, TUNNEL_PORT} and is_public_address(address)
 
 
 async def connect_target(
@@ -33,7 +86,7 @@ async def connect_target(
 ) -> tuple[asyncio.StreamReader, asyncio.StreamWriter]:
     if not host or not 1 <= port <= 65535:
         raise ValueError("invalid destination")
-    if host.lower().rstrip(".") == "target-site" and port != 80:
+    if host.lower().rstrip(".") == "target-site" and port != HTTP_PORT:
         raise ValueError("target-site is approved only on port 80")
     try:
         addresses = await asyncio.get_running_loop().getaddrinfo(
@@ -75,6 +128,56 @@ async def _relay(
             destination.write_eof()
 
 
+def _forwarded_request(
+    method: str, parsed: SplitResult, header_lines: list[bytes]
+) -> tuple[bytes, int]:
+    """The origin-form request to send upstream and its body length.
+
+    The browser's framing and connection headers are dropped and replaced:
+    `Host` names the checked authority, the body length comes from a single
+    `Content-Length`, and the upstream connection closes after one response.
+    """
+    lengths: set[bytes] = set()
+    connection_tokens: set[bytes] = set()
+    kept: list[tuple[bytes, bytes]] = []
+    for line in header_lines:
+        name, separator, value = line.partition(b":")
+        if not separator or not name or name != name.strip() or b" " in name:
+            raise ValueError("malformed request header")
+        lowered = name.lower()
+        value = value.strip()
+        if lowered == b"transfer-encoding":
+            raise ValueError("chunked request bodies are not supported")
+        if lowered == b"content-length":
+            lengths.add(value)
+        elif lowered == b"connection":
+            connection_tokens.update(
+                token.strip().lower() for token in value.split(b",")
+            )
+        kept.append((lowered, line))
+    if len(lengths) > 1 or any(not value.isdigit() for value in lengths):
+        raise ValueError("invalid Content-Length")
+    body_length = int(next(iter(lengths))) if lengths else 0
+    if body_length > MAX_REQUEST_BODY:
+        raise ValueError("request body too large")
+    path = parsed.path or "/"
+    if parsed.query:
+        path += "?" + parsed.query
+    lines = [
+        f"{method} {path} HTTP/1.1".encode("ascii"),
+        b"Host: " + parsed.netloc.encode("ascii"),
+        *(
+            line
+            for lowered, line in kept
+            if lowered not in _PROXY_OWNED_HEADERS and lowered not in connection_tokens
+        ),
+    ]
+    if lengths:
+        lines.append(f"Content-Length: {body_length}".encode("ascii"))
+    lines.append(b"Connection: close")
+    return b"\r\n".join(lines) + b"\r\n\r\n", body_length
+
+
 async def handle_proxy(
     client: asyncio.StreamReader,
     client_writer: asyncio.StreamWriter,
@@ -110,8 +213,8 @@ async def handle_proxy(
             ):
                 raise ValueError("invalid CONNECT authority")
             port = parsed.port
-            if port is None:
-                raise ValueError("CONNECT port is required")
+            if port != TUNNEL_PORT:
+                raise ValueError("tunnels are allowed only to port 443")
         else:
             parsed = urlsplit(target)
             if (
@@ -119,36 +222,38 @@ async def handle_proxy(
                 or not parsed.hostname
                 or parsed.username
                 or parsed.password
+                or parsed.fragment
             ):
                 raise ValueError(
                     "only unauthenticated HTTP proxy requests are supported"
                 )
-            port = parsed.port or 80
+            port = parsed.port or HTTP_PORT
+            if port != HTTP_PORT:
+                raise ValueError("plain HTTP is allowed only to port 80")
+            request, body_length = _forwarded_request(
+                method, parsed, [line for line in lines[1:] if line]
+            )
+            body = await client.readexactly(body_length)
         upstream_reader, upstream = await connect_target(
             parsed.hostname, port, approved_targets
         )
         if method == "CONNECT":
             client_writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
-        else:
-            path = parsed.path or "/"
-            if parsed.query:
-                path += "?" + parsed.query
-            filtered = [
-                line
-                for line in lines[1:-2]
-                if line and not line.lower().startswith((b"proxy-", b"connection:"))
-            ]
-            filtered.append(b"Connection: close")
-            upstream.write(
-                f"{method} {path} {version}\r\n".encode("ascii")
-                + b"\r\n".join(filtered)
-                + b"\r\n\r\n"
+            await client_writer.drain()
+            await asyncio.gather(
+                _relay(client, upstream), _relay(upstream_reader, client_writer)
             )
+        else:
+            # One request per connection: bytes the browser sends after it
+            # (pipelined or keep-alive requests) are never relayed upstream.
+            upstream.write(request + body)
             await upstream.drain()
-        await client_writer.drain()
-        await asyncio.gather(
-            _relay(client, upstream), _relay(upstream_reader, client_writer)
+            await _relay(upstream_reader, client_writer)
+    except ConnectionError:
+        client_writer.write(
+            b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
         )
+        await client_writer.drain()
     except (
         ValueError,
         UnicodeError,

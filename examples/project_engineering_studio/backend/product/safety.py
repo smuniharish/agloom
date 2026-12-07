@@ -5,11 +5,12 @@ import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import threading
 import tomllib
 from collections.abc import Mapping
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Protocol
@@ -18,20 +19,251 @@ from uuid import UUID, uuid4
 import httpx
 
 INTERNAL_DIRECTORY = ".agloom"
+MAX_RELEASE_FILES = 500
+MAX_RELEASE_FILE_BYTES = 256_000
+GENERATED_DIRECTORIES: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".venv",
+        ".pytest_cache",
+        ".ruff_cache",
+        "__pycache__",
+        "node_modules",
+        "dist",
+        "build",
+        "coverage",
+        ".coverage",
+    }
+)
+_FINGERPRINT_DOMAIN = b"agloom-studio-release-v1\0"
+_FORBIDDEN_PATH_CHARACTERS = frozenset('<>:"|?*\\')
+_RESERVED_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"com{index}" for index in range(1, 10)}
+    | {f"lpt{index}" for index in range(1, 10)}
+)
 
 
 class WorkspaceViolation(ValueError):
     pass
 
 
-def _ignored_workspace_entries(directory: str, names: list[str]) -> set[str]:
-    ignored = {name for name in names if (Path(directory) / name).is_symlink()}
-    ignored.update(
-        name
-        for name in names
-        if name in {".git", ".venv", "node_modules", "dist", "build", "__pycache__"}
-    )
-    return ignored
+class ReleaseInventoryError(WorkspaceViolation):
+    """Files that cannot be validated or released; nothing is skipped silently."""
+
+    def __init__(self, problems: list[tuple[str, str]]) -> None:
+        self.problems = sorted(problems)
+        shown = "; ".join(f"{path}: {reason}" for path, reason in self.problems[:20])
+        hidden = len(self.problems) - 20
+        suffix = f"; and {hidden} more" if hidden > 0 else ""
+        super().__init__(f"the workspace cannot be released: {shown}{suffix}")
+
+
+class PublicationConflict(WorkspaceViolation):
+    """The active workspace changed since the run started; nothing was published."""
+
+
+def normalize_relative_path(relative: str) -> str:
+    """Validate a workspace path and return it in `a/b/c` form.
+
+    Rejects absolute, drive, and UNC paths, `.`/`..`/empty segments, characters
+    Windows treats specially (alternate data streams, wildcards), names it
+    silently rewrites (trailing dots or spaces), and reserved device names, so
+    one path names exactly one file on every platform.
+    """
+    if not isinstance(relative, str) or not relative:
+        raise WorkspaceViolation("path must be non-empty and relative")
+    text = relative.replace("\\", "/")
+    if text.startswith("/"):
+        raise WorkspaceViolation("path must be non-empty and relative")
+    parts = text.split("/")
+    for part in parts:
+        if part in {"", ".", ".."}:
+            raise WorkspaceViolation(
+                "path escapes the project workspace or has empty segments"
+            )
+        if any(
+            character in _FORBIDDEN_PATH_CHARACTERS or ord(character) < 32
+            for character in part
+        ):
+            raise WorkspaceViolation(f"path contains a forbidden character: {part}")
+        if part != part.rstrip(" ."):
+            raise WorkspaceViolation(f"path segment ends with a dot or space: {part}")
+        if part.split(".", 1)[0].casefold() in _RESERVED_DEVICE_NAMES:
+            raise WorkspaceViolation(f"path segment is a reserved device name: {part}")
+    return "/".join(parts)
+
+
+def _is_internal(parts: tuple[str, ...] | list[str]) -> bool:
+    return any(part.casefold() == INTERNAL_DIRECTORY for part in parts)
+
+
+@dataclass(frozen=True)
+class ReleaseManifest:
+    """The exact files of a release: sorted `(path, sha256)` pairs."""
+
+    files: tuple[tuple[str, str], ...]
+
+    @property
+    def paths(self) -> list[str]:
+        return [path for path, _ in self.files]
+
+    @property
+    def fingerprint(self) -> str:
+        """Digest over every path and content hash; additions, edits, and
+        deletions all change it."""
+        digest = hashlib.sha256(_FINGERPRINT_DOMAIN)
+        for path, content_digest in self.files:
+            digest.update(path.encode("utf-8"))
+            digest.update(b"\0")
+            digest.update(content_digest.encode("ascii"))
+            digest.update(b"\n")
+        return digest.hexdigest()
+
+
+EMPTY_MANIFEST = ReleaseManifest(())
+
+
+def _open_no_follow(path: Path) -> int:
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0)
+    return os.open(path, flags)
+
+
+def _read_regular(path: Path, limit: int) -> bytes:
+    """Read a regular file without following a final symlink, up to `limit` bytes."""
+    descriptor = _open_no_follow(path)
+    with os.fdopen(descriptor, "rb") as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode) or os.path.islink(path):
+            raise WorkspaceViolation("not a regular file")
+        data = stream.read(limit + 1)
+    if len(data) > limit:
+        raise WorkspaceViolation(f"file exceeds the {limit}-byte text limit")
+    return data
+
+
+def _is_link(entry: os.DirEntry[str]) -> bool:
+    return entry.is_symlink() or entry.is_junction()
+
+
+def scan_release(
+    root: Path,
+    *,
+    max_files: int = MAX_RELEASE_FILES,
+    max_bytes: int = MAX_RELEASE_FILE_BYTES,
+) -> ReleaseManifest:
+    """Inventory every entry under `root` except the top-level `.agloom/`.
+
+    Each file is either part of the manifest (a regular UTF-8 text file within
+    the size limit) or the scan fails naming it: symlinks, junctions, special
+    files, generated directories, oversized or binary files, and paths that
+    are not portable are rejected, never skipped. No link is followed.
+    """
+    files: list[tuple[str, str]] = []
+    problems: list[tuple[str, str]] = []
+    pending: list[tuple[Path, str]] = [(root, "")]
+    while pending:
+        directory, prefix = pending.pop()
+        with os.scandir(directory) as entries:
+            listing = sorted(entries, key=lambda item: item.name)
+        for entry in listing:
+            relative = f"{prefix}{entry.name}"
+            if not prefix and entry.name == INTERNAL_DIRECTORY:
+                if _is_link(entry) or not entry.is_dir(follow_symlinks=False):
+                    problems.append((relative, "internal evidence must be a directory"))
+                continue
+            if _is_link(entry):
+                problems.append((relative, "symbolic links are not allowed"))
+                continue
+            try:
+                normalize_relative_path(relative)
+            except WorkspaceViolation as error:
+                problems.append((relative, str(error)))
+                continue
+            if entry.name.casefold() == INTERNAL_DIRECTORY:
+                problems.append((relative, "the internal directory name is reserved"))
+                continue
+            if entry.is_dir(follow_symlinks=False):
+                if entry.name in GENERATED_DIRECTORIES:
+                    problems.append(
+                        (relative, "generated directories are not part of a release")
+                    )
+                else:
+                    pending.append((Path(entry.path), f"{relative}/"))
+                continue
+            if not entry.is_file(follow_symlinks=False):
+                problems.append((relative, "special files are not allowed"))
+                continue
+            try:
+                data = _read_regular(Path(entry.path), max_bytes)
+                data.decode("utf-8")
+            except UnicodeDecodeError:
+                problems.append((relative, "file is not UTF-8 text"))
+                continue
+            except WorkspaceViolation as error:
+                problems.append((relative, str(error)))
+                continue
+            except OSError as error:
+                problems.append((relative, f"file cannot be read ({error.strerror})"))
+                continue
+            files.append((relative, hashlib.sha256(data).hexdigest()))
+    if len(files) > max_files:
+        problems.append(
+            (".", f"the workspace has {len(files)} files; the limit is {max_files}")
+        )
+    if problems:
+        raise ReleaseInventoryError(problems)
+    return ReleaseManifest(tuple(sorted(files)))
+
+
+def _fsync_directory(path: Path) -> None:
+    """Persist a directory's entries where the platform supports it (POSIX)."""
+    if os.name == "nt":
+        return
+    descriptor = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def materialize_manifest(
+    source: Path, destination: Path, manifest: ReleaseManifest
+) -> None:
+    """Copy exactly the manifest's files from `source` into a new `destination`.
+
+    Every file is re-read without following links and must still match its
+    manifest hash, so the copy is the validated content or the copy fails.
+    Files and directories are fsynced where the platform allows it.
+    """
+    source_root = source.resolve()
+    destination.mkdir(parents=True)
+    directories = {destination}
+    for relative, expected in manifest.files:
+        origin = source_root / relative
+        try:
+            origin.parent.resolve().relative_to(source_root)
+        except ValueError as error:
+            raise WorkspaceViolation(
+                f"{relative}: path escapes the workspace"
+            ) from error
+        data = _read_regular(origin, MAX_RELEASE_FILE_BYTES)
+        if hashlib.sha256(data).hexdigest() != expected:
+            raise WorkspaceViolation(f"{relative}: file changed after it was validated")
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        directories.add(target.parent)
+    for directory in sorted(
+        directories, key=lambda item: len(item.parts), reverse=True
+    ):
+        _fsync_directory(directory)
+
+
+def _rename(source: Path, destination: Path) -> None:
+    os.replace(source, destination)
 
 
 class ExecutionBoundary(Protocol):
@@ -58,11 +290,13 @@ class RemoteExecutionBoundary:
                 "workspace is outside the shared execution root"
             ) from error
         safe_workspace = SafeWorkspace(resolved)
-        files = {
-            relative: safe_workspace.read(relative, SafeWorkspace.MAX_TEXT_FILE_BYTES)
-            for relative in safe_workspace.inventory()
-            if not relative.startswith(f"{INTERNAL_DIRECTORY}/")
-        }
+        manifest = safe_workspace.manifest()
+        files: dict[str, str] = {}
+        for relative, expected in manifest.files:
+            data = _read_regular(resolved / relative, MAX_RELEASE_FILE_BYTES)
+            if hashlib.sha256(data).hexdigest() != expected:
+                raise WorkspaceViolation(f"{relative}: file changed during the check")
+            files[relative] = data.decode("utf-8")
         if (
             sum(len(value.encode("utf-8")) for value in files.values())
             > self.MAX_TRANSFER_BYTES
@@ -107,12 +341,7 @@ class LocalExecutionBoundary:
     ) -> dict[str, object]:
         self.execution_root.mkdir(parents=True, exist_ok=True)
         execution = self.execution_root / uuid4().hex
-        shutil.copytree(
-            workspace,
-            execution,
-            symlinks=False,
-            ignore=_ignored_workspace_entries,
-        )
+        manifest = scan_release(workspace)
         outputs: list[str] = []
         exit_code = 0
         env = {
@@ -130,6 +359,7 @@ class LocalExecutionBoundary:
             }
         )
         try:
+            materialize_manifest(workspace, execution, manifest)
             for original in commands:
                 command = original
                 cwd = execution / ("frontend" if original[0] == "npm" else "backend")
@@ -188,13 +418,6 @@ class LocalExecutionBoundary:
             shutil.rmtree(incoming, ignore_errors=True)
 
 
-def _ignored_release_entries(directory: str, names: list[str]) -> set[str]:
-    ignored = _ignored_workspace_entries(directory, names)
-    if INTERNAL_DIRECTORY in names:
-        ignored.add(INTERNAL_DIRECTORY)
-    return ignored
-
-
 def _transient_name(owner: str, purpose: str) -> str:
     """A hidden sibling name for a temporary copy, shorter than a UUID name.
 
@@ -204,14 +427,59 @@ def _transient_name(owner: str, purpose: str) -> str:
     return f".{owner[:8]}.{purpose}-{uuid4().hex[:8]}"
 
 
+def _publication_paths(active: Path) -> tuple[Path, Path]:
+    """The staging and backup siblings of an active workspace.
+
+    The names are fixed per project (and shorter than the project's UUID), so
+    a publication that crashed can be finished or rolled back by the next one;
+    they are only used under the project's publication guard.
+    """
+    stem = active.name[:28]
+    return active.with_name(f".{stem}.new"), active.with_name(f".{stem}.bak")
+
+
+def _remove_tree(path: Path) -> None:
+    if path.is_symlink() or path.is_file():
+        path.unlink()
+    elif path.exists():
+        shutil.rmtree(path)
+
+
+def recover_publication(active: Path) -> None:
+    """Finish or roll back a publication that stopped part-way (guard held).
+
+    A leftover staging copy is discarded. A backup without an active workspace
+    means the swap stopped between its two renames: the backup is restored. A
+    backup next to an active workspace means the swap completed: it is removed.
+    """
+    staging, backup = _publication_paths(active)
+    if staging.exists() or staging.is_symlink():
+        _remove_tree(staging)
+    if backup.exists():
+        if active.exists():
+            _remove_tree(backup)
+        else:
+            _rename(backup, active)
+            _fsync_directory(active.parent)
+
+
+def _active_manifest(active: Path) -> ReleaseManifest:
+    if active.is_symlink() or (active.exists() and not active.is_dir()):
+        raise ReleaseInventoryError(
+            [(active.name, "the active workspace must be a directory")]
+        )
+    return scan_release(active) if active.is_dir() else EMPTY_MANIFEST
+
+
 @dataclass
 class RunWorkspace:
     """The private working copy of one run, stable across job attempts.
 
-    A run builds in `projects/.runs/<project>/<run>`, a copy of the project's
-    active workspace taken when the run first starts. Retries and resumed runs
-    reopen the same directory, so a run continued from its checkpoint sees the
-    files its earlier tool calls wrote. Only `publish` changes the active
+    A run builds in `projects/.runs/<project>/<run>`, a copy of exactly the
+    released files of the project's active workspace taken when the run first
+    starts; the fingerprint of that copy is the run's base. Retries and resumed
+    runs reopen the same directory, so a run continued from its checkpoint sees
+    the files its earlier tool calls wrote. Only `publish` changes the active
     workspace.
     """
 
@@ -226,106 +494,103 @@ class RunWorkspace:
         project_id: UUID,
         run_id: UUID,
         execution_boundary: ExecutionBoundary | None = None,
+        guard: AbstractContextManager[None] | None = None,
     ) -> RunWorkspace:
+        """Open the run's workspace, copying the active one on first use.
+
+        `guard` (the project's publication lock) keeps the copy from observing
+        a publication half-way.
+        """
         projects = projects_root.resolve()
         active = projects / str(project_id)
         root = projects / ".runs" / str(project_id) / str(run_id)
         if not root.is_dir():
             staging = root.with_name(_transient_name(str(run_id), "staging"))
             staging.parent.mkdir(parents=True, exist_ok=True)
-            if active.is_dir():
-                shutil.copytree(
-                    active, staging, symlinks=False, ignore=_ignored_workspace_entries
-                )
-            else:
-                staging.mkdir()
             try:
+                with guard if guard is not None else nullcontext():
+                    recover_publication(active)
+                    base = _active_manifest(active)
+                    materialize_manifest(active, staging, base)
+                SafeWorkspace(staging).write_base_marker(base.fingerprint)
                 staging.replace(root)
-            except OSError:
+            except BaseException:
                 shutil.rmtree(staging, ignore_errors=True)
                 if not root.is_dir():
                     raise
         return cls(active, root, SafeWorkspace(root, execution_boundary))
 
-    def publish(self, guard: AbstractContextManager[None]) -> list[str]:
-        """Atomically replace the active workspace with this run's files.
+    def publish(
+        self,
+        guard: AbstractContextManager[None],
+        *,
+        expected_fingerprint: str | None = None,
+    ) -> list[str]:
+        """Replace the active workspace with exactly this run's validated files.
 
-        Internal evidence under `.agloom/` stays with the run. `guard` serializes
-        publications of the same project.
+        Under `guard` (which serializes publications of the project), the
+        manifest is copied to a staging sibling and fsynced, the active
+        workspace is renamed to a backup, and staging takes its place; the
+        backup is removed only after the swap succeeded and restored when it
+        failed. Internal evidence under `.agloom/` stays with the run.
+
+        Raises `WorkspaceViolation` when the files differ from
+        `expected_fingerprint` and `PublicationConflict` when another release
+        replaced the run's base since the run started; neither changes the
+        active workspace. Re-publishing a release that is already active is a
+        no-op, so a retried publication never duplicates it.
         """
-        files = [
-            path
-            for path in self.workspace.inventory()
-            if not path.startswith(f"{INTERNAL_DIRECTORY}/")
-        ]
-        parent = self.active_root.parent
-        staging = parent / _transient_name(self.active_root.name, "publishing")
-        backup = parent / _transient_name(self.active_root.name, "previous")
-        shutil.copytree(
-            self.run_root, staging, symlinks=False, ignore=_ignored_release_entries
-        )
+        manifest = self.workspace.manifest()
+        if (
+            expected_fingerprint is not None
+            and manifest.fingerprint != expected_fingerprint
+        ):
+            raise WorkspaceViolation(
+                "the workspace changed after it was validated; nothing was published"
+            )
+        active = self.active_root
+        staging, backup = _publication_paths(active)
+        with guard:
+            recover_publication(active)
+            current = _active_manifest(active)
+            if current.fingerprint != manifest.fingerprint:
+                base = self.workspace.read_base_marker()
+                if base is not None and current.fingerprint != base:
+                    raise PublicationConflict(
+                        "another release replaced the project's workspace after "
+                        "this run started; nothing was published"
+                    )
+                self._swap(manifest, staging, backup)
+            self.workspace.write_base_marker(manifest.fingerprint)
+        return manifest.paths
+
+    def _swap(self, manifest: ReleaseManifest, staging: Path, backup: Path) -> None:
+        active = self.active_root
         try:
-            with guard:
-                if self.active_root.exists():
-                    self.active_root.replace(backup)
-                try:
-                    staging.replace(self.active_root)
-                except BaseException:
-                    if backup.exists():
-                        backup.replace(self.active_root)
-                    raise
+            materialize_manifest(self.run_root, staging, manifest)
+            replaced = active.exists()
+            if replaced:
+                _rename(active, backup)
+            try:
+                _rename(staging, active)
+            except BaseException:
+                if replaced:
+                    _rename(backup, active)
+                raise
+            _fsync_directory(active.parent)
         finally:
-            shutil.rmtree(staging, ignore_errors=True)
-            shutil.rmtree(backup, ignore_errors=True)
-        return files
+            if staging.exists():
+                _remove_tree(staging)
+        if backup.exists():
+            _remove_tree(backup)
 
     def discard(self) -> None:
         shutil.rmtree(self.run_root, ignore_errors=True)
 
 
 class SafeWorkspace:
-    MAX_INVENTORY_FILES: ClassVar[int] = 500
-    MAX_TEXT_FILE_BYTES: ClassVar[int] = 256_000
-    EXCLUDED_DIRECTORIES: ClassVar[frozenset[str]] = frozenset(
-        {
-            ".git",
-            ".venv",
-            ".pytest_cache",
-            ".ruff_cache",
-            "__pycache__",
-            "node_modules",
-            "dist",
-            "build",
-            "coverage",
-            ".coverage",
-        }
-    )
-    TEXT_SUFFIXES: ClassVar[frozenset[str]] = frozenset(
-        {
-            ".css",
-            ".csv",
-            ".env",
-            ".gitignore",
-            ".html",
-            ".ini",
-            ".js",
-            ".json",
-            ".jsx",
-            ".lock",
-            ".md",
-            ".mjs",
-            ".py",
-            ".pyi",
-            ".sql",
-            ".svg",
-            ".toml",
-            ".ts",
-            ".tsx",
-            ".txt",
-            ".yaml",
-            ".yml",
-        }
-    )
+    MAX_INVENTORY_FILES: ClassVar[int] = MAX_RELEASE_FILES
+    MAX_TEXT_FILE_BYTES: ClassVar[int] = MAX_RELEASE_FILE_BYTES
     FRONTEND_PACKAGES: ClassVar[frozenset[str]] = frozenset(
         {
             "react",
@@ -476,9 +741,18 @@ class SafeWorkspace:
         self._check_lock = threading.Lock()
 
     def resolve(self, relative: str) -> Path:
-        if not relative or Path(relative).is_absolute():
-            raise WorkspaceViolation("path must be non-empty and relative")
-        candidate = (self.root / relative).resolve()
+        """Map a validated relative path into the workspace.
+
+        Links are never traversed: any existing component that is a symlink or
+        junction is rejected, and the resolved path must stay inside the root.
+        """
+        normalized = normalize_relative_path(relative)
+        current = self.root
+        for part in normalized.split("/"):
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                raise WorkspaceViolation("path traverses a symbolic link")
+        candidate = current.resolve()
         try:
             candidate.relative_to(self.root)
         except ValueError as error:
@@ -489,21 +763,33 @@ class SafeWorkspace:
         path = self.resolve(relative)
         if not path.is_file():
             raise FileNotFoundError(relative)
-        if not self._is_inventory_file(path):
-            raise WorkspaceViolation("file is not an allowed bounded text artifact")
-        bounded = min(max(limit, 1), self.MAX_TEXT_FILE_BYTES)
         try:
-            with path.open("r", encoding="utf-8") as stream:
-                return stream.read(bounded)
+            data = _read_regular(path, self.MAX_TEXT_FILE_BYTES)
+            text = data.decode("utf-8")
         except UnicodeDecodeError as error:
             raise WorkspaceViolation("file is not valid UTF-8 text") from error
+        return text[: max(limit, 1)]
 
     def write(self, relative: str, content: str) -> Path:
-        path = self.resolve(relative)
-        if INTERNAL_DIRECTORY in path.relative_to(self.root).parts:
+        """Write a release file; internal evidence and generated output are refused."""
+        parts = normalize_relative_path(relative).split("/")
+        if _is_internal(parts):
             raise WorkspaceViolation(".agloom is reserved for internal evidence")
+        generated = GENERATED_DIRECTORIES.intersection(parts[:-1])
+        if generated:
+            raise WorkspaceViolation(
+                f"generated directories are not part of a release: {sorted(generated)}"
+            )
+        data = content.encode("utf-8")
+        if len(data) > self.MAX_TEXT_FILE_BYTES:
+            raise WorkspaceViolation(
+                f"file exceeds the {self.MAX_TEXT_FILE_BYTES}-byte text limit"
+            )
+        path = self.resolve(relative)
+        if path.exists() and not path.is_file():
+            raise WorkspaceViolation("path is not a regular file")
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(content, encoding="utf-8")
+        path.write_bytes(data)
         return path
 
     def write_playwright_evidence(self, payload: Mapping[str, Any]) -> Path:
@@ -539,50 +825,39 @@ class SafeWorkspace:
         path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
         return path
 
+    def write_base_marker(self, fingerprint: str) -> Path:
+        """Record the active release this run's files derive from."""
+        return self._write_internal("base.json", {"fingerprint": fingerprint})
+
+    def read_base_marker(self) -> str | None:
+        path = self.resolve(f"{INTERNAL_DIRECTORY}/base.json")
+        if not path.is_file():
+            return None
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return None
+        fingerprint = value.get("fingerprint") if isinstance(value, dict) else None
+        return fingerprint if isinstance(fingerprint, str) else None
+
+    def manifest(self) -> ReleaseManifest:
+        """The exact release set: every file outside `.agloom/` with its hash.
+
+        Raises `ReleaseInventoryError` naming each file that cannot be part of
+        a release instead of leaving it out.
+        """
+        return scan_release(
+            self.root,
+            max_files=self.MAX_INVENTORY_FILES,
+            max_bytes=self.MAX_TEXT_FILE_BYTES,
+        )
+
     def fingerprint(self) -> str:
-        """Digest of every source file, excluding internal evidence."""
-        digest = hashlib.sha256()
-        for relative in self.inventory():
-            if relative.startswith(f"{INTERNAL_DIRECTORY}/"):
-                continue
-            content = self.resolve(relative).read_bytes()
-            digest.update(relative.encode("utf-8"))
-            digest.update(b"\0")
-            digest.update(hashlib.sha256(content).digest())
-        return digest.hexdigest()
+        """Digest of every release path and its content (see `ReleaseManifest`)."""
+        return self.manifest().fingerprint
 
     def inventory(self) -> list[str]:
-        files: list[str] = []
-        for path in sorted(self.root.rglob("*")):
-            if not self._is_inventory_file(path):
-                continue
-            files.append(str(path.relative_to(self.root)).replace("\\", "/"))
-            if len(files) >= self.MAX_INVENTORY_FILES:
-                break
-        return files
-
-    def _is_inventory_file(self, path: Path) -> bool:
-        if not path.is_file() or path.is_symlink():
-            return False
-        relative = path.relative_to(self.root)
-        if any(part in self.EXCLUDED_DIRECTORIES for part in relative.parts[:-1]):
-            return False
-        if path.stat().st_size > self.MAX_TEXT_FILE_BYTES:
-            return False
-        name = path.name.lower()
-        suffix = path.suffix.lower()
-        if suffix not in self.TEXT_SUFFIXES and name not in {
-            "dockerfile",
-            "containerfile",
-        }:
-            return False
-        try:
-            with path.open("rb") as stream:
-                sample = stream.read(8_192)
-            sample.decode("utf-8")
-        except (OSError, UnicodeDecodeError):
-            return False
-        return b"\x00" not in sample
+        return self.manifest().paths
 
     def run_check(self, name: str, timeout: int = 120) -> dict[str, object]:
         if name not in self.CHECKS:
@@ -602,13 +877,6 @@ class SafeWorkspace:
                 raise WorkspaceViolation(
                     f"frontend package script is required: {script}"
                 )
-            node_modules = self.resolve("frontend/node_modules")
-            if node_modules.exists():
-                if node_modules.is_symlink():
-                    raise WorkspaceViolation(
-                        "frontend/node_modules cannot be a symlink"
-                    )
-                shutil.rmtree(node_modules)
             commands = [
                 (
                     "npm",
@@ -625,7 +893,8 @@ class SafeWorkspace:
             commands = [self.BACKEND_TEST]
         if self.execution_boundary is None:
             raise WorkspaceViolation("an isolated execution boundary is required")
-        key = (name, self.fingerprint())
+        fingerprint = self.fingerprint()
+        key = (name, fingerprint)
         with self._check_lock:
             cached = self._check_results.get(key)
         if cached is not None:
@@ -633,6 +902,12 @@ class SafeWorkspace:
         result = self.execution_boundary.run(
             self.root, commands, min(max(timeout, 1), 300)
         )
+        if self.fingerprint() != fingerprint:
+            return {
+                "passed": False,
+                "exit_code": None,
+                "output": "the workspace changed while the check ran; run it again",
+            }
         with self._check_lock:
             self._check_results[key] = dict(result)
         return result

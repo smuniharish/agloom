@@ -103,6 +103,21 @@ def test_projects_are_seeded_once_per_tenant(tmp_path: Path) -> None:
     assert len(first[0]["acceptance_criteria"]) == 4
 
 
+@pytest.mark.parametrize("query", ["", "x" * 501])
+def test_artifact_search_queries_are_bounded(tmp_path: Path, query: str) -> None:
+    app = create_product_app(
+        memory_services(tmp_path, scripted()), StaticAuthenticator(TEST_PRINCIPAL)
+    )
+    with TestClient(app, headers=AUTHORIZATION) as client:
+        project = client.get("/api/product/projects").json()[0]
+        response = client.get(
+            f"/api/product/projects/{project['id']}/artifacts/search",
+            params={"q": query},
+        )
+
+    assert response.status_code == 422
+
+
 def test_missing_invalid_and_cross_tenant_ids_are_hidden(tmp_path: Path) -> None:
     app = create_product_app(
         memory_services(tmp_path, scripted(), embedded_worker=False),

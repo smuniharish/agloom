@@ -8,7 +8,8 @@
   the job's asyncio task; the task then stops its agent cooperatively with
   `Agent.stop()` and the job ends as aborted.
 * Jobs of workers that died without a graceful shutdown are retried by a
-  periodic task, and the retried job continues from the run's checkpoint.
+  periodic task, and the retried job continues from the run's checkpoint; a
+  job that stalls on its last attempt fails the run instead of looping.
 """
 
 from __future__ import annotations
@@ -21,6 +22,7 @@ from uuid import UUID
 from procrastinate import App, JobContext, RetryStrategy
 from procrastinate.exceptions import AlreadyEnqueued, JobAborted
 from procrastinate.job_context import AbortReason
+from procrastinate.jobs import Status
 from psycopg import AsyncConnection
 
 from ..auth import Principal, principal_scope
@@ -63,6 +65,7 @@ def register_evidence_tasks(app: App, settings: EvidenceSettings) -> None:
         pass_context=True,
     )
     async def recover_stalled_jobs(context: JobContext, timestamp: int) -> int:
+        """Requeue jobs whose worker died; fail those on their last attempt."""
         del timestamp
         manager = context.app.job_manager
         stalled = list(
@@ -73,7 +76,26 @@ def register_evidence_tasks(app: App, settings: EvidenceSettings) -> None:
             )
         )
         for job in stalled:
-            await manager.retry_job(job)
+            stopped = JobAborted("the worker stopped sending heartbeats")
+            if retry.get_retry_decision(exception=stopped, job=job) is not None:
+                await manager.retry_job(job)
+                continue
+            await manager.finish_job_by_id_async(
+                job.id, Status.FAILED, delete_job=False
+            )
+            arguments = job.task_kwargs
+            runner: EvidenceRunner = context.additional_context[RUNNER_CONTEXT]
+            principal = Principal(
+                subject=str(arguments["user_id"]),
+                tenant_id=str(arguments["tenant_id"]),
+            )
+            with principal_scope(principal):
+                await runner.record_transient_failure(
+                    UUID(str(arguments["run_id"])),
+                    stopped,
+                    final=True,
+                    attempt=job.attempts,
+                )
         return len(stalled)
 
 

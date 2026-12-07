@@ -7,7 +7,6 @@ execute in the shared worker.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import os
 import socket
@@ -32,6 +31,7 @@ from ..config import EvidenceSettings
 from ..observability import EvidenceMetrics
 from ..streaming import event_stream_response
 from .agent import loop_policy
+from .browser_proxy import is_public_address
 from .jobs import enqueue_or_reuse
 from .mcp import mcp_servers
 from .models import DecisionRequest, RunRequest, RunView
@@ -73,13 +73,14 @@ def ensure_safe_target(url: str) -> None:
         if parsed.scheme != "http" or parsed.port not in {None, 80}:
             raise ValueError("target-site is approved only on HTTP port 80")
         return
+    if parsed.port not in {None, 80 if parsed.scheme == "http" else 443}:
+        # The browser proxy only connects to the default HTTP(S) ports.
+        raise ValueError("targets must use the default HTTP(S) port")
     try:
         addresses = {item[4][0] for item in socket.getaddrinfo(parsed.hostname, None)}
     except socket.gaierror as exc:
         raise ValueError("target host cannot be resolved") from exc
-    if not addresses or any(
-        not ipaddress.ip_address(address).is_global for address in addresses
-    ):
+    if not addresses or any(not is_public_address(address) for address in addresses):
         raise ValueError("non-public targets are not allowed")
 
 

@@ -308,3 +308,131 @@ def test_browser_runtime_is_isolated_and_pinned():
     # Chromium build exists solely in the isolated browser service.
     assert "chromium-1247" not in backend_containerfile
     assert "browser_bridge_client" in mcp_client
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "::ffff:127.0.0.1",
+        "::ffff:169.254.169.254",
+        "64:ff9b::a9fe:a9fe",
+        "64:ff9b:1::a00:1",
+        "2002:7f00:1::1",
+        "2001:0:4136:e378:8000:63bf:80ff:fffe",
+    ],
+)
+def test_ipv6_addresses_embedding_internal_ipv4_are_not_public(address):
+    assert not browser_proxy.is_public_address(address)
+    assert not browser_proxy.permitted_address("example.com", address, 443, frozenset())
+
+
+def test_public_destinations_are_limited_to_web_ports():
+    assert browser_proxy.permitted_address(
+        "a.example", "93.184.216.34", 80, frozenset()
+    )
+    assert browser_proxy.permitted_address(
+        "a.example", "93.184.216.34", 443, frozenset()
+    )
+    assert not browser_proxy.permitted_address(
+        "a.example", "93.184.216.34", 25, frozenset()
+    )
+
+
+async def _proxied(monkeypatch, payload: bytes, origin_response: bytes) -> tuple:
+    """Send raw `payload` through the proxy to a local origin; return both sides."""
+    received = bytearray()
+    connected: list[tuple[str, int]] = []
+
+    async def origin(reader, writer):
+        received.extend(await reader.read(65536))
+        writer.write(origin_response)
+        await writer.drain()
+        writer.close()
+        await writer.wait_closed()
+
+    origin_server = await asyncio.start_server(origin, "127.0.0.1", 0)
+    origin_port = origin_server.sockets[0].getsockname()[1]
+
+    async def connect(host, port, approved_targets=frozenset()):
+        connected.append((host, port))
+        return await asyncio.open_connection("127.0.0.1", origin_port)
+
+    monkeypatch.setattr(browser_proxy, "connect_target", connect)
+    async with origin_server:
+        proxy = await asyncio.start_server(browser_proxy.handle_proxy, "127.0.0.1", 0)
+        async with proxy:
+            reader, writer = await asyncio.open_connection(
+                "127.0.0.1", proxy.sockets[0].getsockname()[1]
+            )
+            writer.write(payload)
+            await writer.drain()
+            response = await reader.read()
+            writer.close()
+            await writer.wait_closed()
+    return response, bytes(received), connected
+
+
+@pytest.mark.asyncio
+async def test_each_connection_carries_one_request_to_the_checked_host(monkeypatch):
+    payload = (
+        b"POST http://example.com/form HTTP/1.1\r\n"
+        b"Host: 169.254.169.254\r\n"
+        b"Content-Length: 5\r\n"
+        b"Connection: keep-alive, X-Secret\r\n"
+        b"X-Secret: drop\r\n"
+        b"Proxy-Authorization: Basic c2VjcmV0\r\n"
+        b"Accept: text/html\r\n\r\n"
+        b"hello"
+        b"GET http://169.254.169.254/latest/meta-data/ HTTP/1.1\r\n"
+        b"Host: 169.254.169.254\r\n\r\n"
+    )
+    response, received, connected = await _proxied(
+        monkeypatch,
+        payload,
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
+    )
+
+    assert response.endswith(b"ok")
+    assert connected == [("example.com", 80)]
+    head, body = received.split(b"\r\n\r\n", 1)
+    assert body == b"hello"
+    assert head.split(b"\r\n") == [
+        b"POST /form HTTP/1.1",
+        b"Host: example.com",
+        b"Accept: text/html",
+        b"Content-Length: 5",
+        b"Connection: close",
+    ]
+    assert b"169.254.169.254" not in received
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        b"CONNECT example.com:25 HTTP/1.1\r\nHost: example.com:25\r\n\r\n",
+        b"GET http://example.com:8080/ HTTP/1.1\r\nHost: example.com\r\n\r\n",
+        b"POST http://example.com/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+        b"POST http://example.com/ HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\nab",
+        b"GET http://example.com/ HTTP/1.1\r\n Folded: header\r\n\r\n",
+    ],
+)
+async def test_unsafe_framing_and_ports_are_refused_before_connecting(
+    monkeypatch, payload
+):
+    response, received, connected = await _proxied(monkeypatch, payload, b"")
+    assert response.startswith(b"HTTP/1.1 403 Forbidden")
+    assert connected == []
+    assert received == b""
+
+
+@pytest.mark.asyncio
+async def test_unreachable_destinations_answer_bad_gateway(monkeypatch):
+    async def unreachable(host, port, approved_targets=frozenset()):
+        raise ConnectionError("approved destination could not be connected")
+
+    monkeypatch.setattr(browser_proxy, "connect_target", unreachable)
+    proxy = await asyncio.start_server(browser_proxy.handle_proxy, "127.0.0.1", 0)
+    async with proxy:
+        response = await request(proxy.sockets[0].getsockname()[1], "http://a.example/")
+    assert response.startswith(b"HTTP/1.1 502 Bad Gateway")

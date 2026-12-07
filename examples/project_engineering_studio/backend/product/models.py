@@ -2,9 +2,17 @@ from __future__ import annotations
 
 from datetime import datetime
 from typing import Any, Literal
+from urllib.parse import urlsplit
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+
+from .safety import (
+    INTERNAL_DIRECTORY,
+    SafeWorkspace,
+    WorkspaceViolation,
+    normalize_relative_path,
+)
 
 RunStatus = Literal[
     "queued",
@@ -33,6 +41,32 @@ class AcceptanceCriterion(BaseModel):
     kind: Literal["file", "content", "command", "browser"]
     target: str = Field(min_length=1, max_length=500)
     expected: str | None = Field(default=None, max_length=500)
+
+    @model_validator(mode="after")
+    def _valid_target(self) -> AcceptanceCriterion:
+        """Reject targets the validator could never check.
+
+        File and content targets are portable workspace paths outside the
+        internal evidence directory, commands are allowlisted checks, and
+        browser targets are absolute http(s) URLs.
+        """
+        if self.kind in {"file", "content"}:
+            try:
+                parts = normalize_relative_path(self.target).split("/")
+            except WorkspaceViolation as error:
+                raise ValueError(f"invalid workspace path: {error}") from error
+            if any(part.casefold() == INTERNAL_DIRECTORY for part in parts):
+                raise ValueError(f"{INTERNAL_DIRECTORY} is reserved")
+        elif self.kind == "command":
+            if self.target not in SafeWorkspace.CHECKS:
+                raise ValueError(
+                    f"command must be one of {sorted(SafeWorkspace.CHECKS)}"
+                )
+        else:
+            url = urlsplit(self.target)
+            if url.scheme not in {"http", "https"} or not url.hostname:
+                raise ValueError("browser target must be an http(s) URL")
+        return self
 
 
 class ProjectCreate(BaseModel):

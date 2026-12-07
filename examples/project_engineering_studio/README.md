@@ -57,6 +57,25 @@ governance policy, store, MCP setup, and router.
   `publish_release` requires approval. Everything else is denied.
 - Ambiguous releases wait in `awaiting_reconciliation` until an operator
   reconciles them through the UI or API.
+- Release inventory: every file in the run workspace except the top-level
+  `.agloom` directory is part of the release. Links, junctions, special files,
+  files over 256,000 bytes, more than 500 files, non-portable names (reserved device
+  names, `<>:"|?*\`, control characters, trailing dots/spaces), nested or
+  case-variant `.agloom` directories, and generated directories
+  (`.git`, `.venv`, `node_modules`, ...) are never skipped silently: the release
+  gate refuses and names each offending file. The fingerprint is a SHA-256 over
+  the sorted, normalized `path + content hash` pairs, so deletions change it.
+- Publication stages the validated files next to the project workspace,
+  re-checks each file's hash, fsyncs, then swaps it in with renames while the
+  previous version is kept as a backup until the swap succeeds; an interrupted
+  publication is rolled back or completed on the next open/publish. A
+  per-project lock (Postgres advisory lock) serializes publications, a
+  publication whose base changed since the run started is refused, and
+  re-publishing the same fingerprint is a no-op. `publish_release` re-validates
+  every criterion against the exact fingerprint it publishes.
+- Acceptance criteria are validated on input: file/content targets are
+  normalized workspace paths outside `.agloom`, command targets are allowlisted
+  checks, and browser targets are http(s) URLs.
 
 **Evidence Lab**
 
@@ -68,7 +87,11 @@ governance policy, store, MCP setup, and router.
 - MCP: Filesystem (`workspace/evidence`), Everything, and Playwright in the
   isolated `browser` container, reached through a token-authenticated bridge
   that hides the unsafe code tool; Chromium traffic goes through an egress
-  proxy that only reaches public addresses and the pinned `target-site`.
+  proxy that only reaches public addresses (IPv4 embedded in IPv6 mapped,
+  6to4, Teredo, and NAT64 addresses is checked too) on ports 80/443 and the
+  pinned `target-site`. It forwards one request per connection, rebuilds the
+  `Host` header from the checked target, and refuses chunked or ambiguous
+  request framing.
 - `publish_evidence` requires approval (7-day window) and publishes once per
   run; the governance view (`GET /api/evidence/governance`) shows the policy.
 
@@ -90,7 +113,10 @@ scoped to the tenant, and IDs from another tenant return 404.
   so completed iterations, model calls, and tool calls are not repeated.
 - **Crash and stalled-job recovery**: workers send heartbeats; periodic jobs
   (`studio.recover_stalled_runs`, `recover-stalled-evidence-jobs`) requeue the
-  jobs of dead workers (`EVIDENCE_STALLED_JOB_SECONDS` for Evidence).
+  jobs of dead workers (`EVIDENCE_STALLED_JOB_SECONDS` for Evidence). A stall
+  counts as an attempt: once the retry budget is spent the job and run are
+  marked failed instead of being requeued forever. Resuming a paused run
+  reuses a job that is already queued for it.
 - **Retries**: transient database, network, and provider failures retry with
   exponential backoff (5 attempts for Product, `EVIDENCE_JOB_MAX_ATTEMPTS` for
   Evidence) before a run is marked failed.

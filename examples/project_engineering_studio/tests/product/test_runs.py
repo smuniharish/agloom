@@ -8,6 +8,7 @@ import time
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -15,8 +16,10 @@ from agentbarrier.runtime import PolicyEffect, PolicyRule, RuntimePolicy
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
-from backend.auth import StaticAuthenticator
+from backend.auth import StaticAuthenticator, principal_scope
 from backend.product.governance import RELEASE_TOOL, default_policy
+from backend.product.jobs import RUN_RETRY, recover_stalled_runs
+from backend.product.models import AcceptanceCriterion, ProjectCreate, TaskCreate
 from backend.product.safety import RunWorkspace, SafeWorkspace
 from backend.product.services import StudioServices
 from tests.product.conftest import AUTHORIZATION, TEST_PRINCIPAL
@@ -183,11 +186,11 @@ def test_a_failed_release_that_did_not_take_effect_runs_once_more(
     attempts: list[str] = []
     publish = RunWorkspace.publish
 
-    def disk_full_once(self: RunWorkspace, guard: Any) -> list[str]:
+    def disk_full_once(self: RunWorkspace, guard: Any, **kwargs: Any) -> list[str]:
         attempts.append("publish")
         if len(attempts) == 1:
             raise OSError("no space left on device")
-        return publish(self, guard)
+        return publish(self, guard, **kwargs)
 
     monkeypatch.setattr(RunWorkspace, "publish", disk_full_once)
     model = scripted(*build_and_publish(), AIMessage(content="Release published."))
@@ -542,3 +545,75 @@ def test_event_stream_resumes_after_the_last_event_id(tmp_path: Path) -> None:
     assert ids == sorted(ids)
     assert [event["id"] for event in tail] == [ids[-1]]
     assert tail[0]["type"] == "completed"
+
+
+@pytest.mark.parametrize(
+    ("attempts", "job_status", "run_status"),
+    [(0, "todo", "queued"), (5, "failed", "failed")],
+)
+async def test_stalled_runs_are_requeued_until_their_attempts_run_out(
+    tmp_path: Path, attempts: int, job_status: str, run_status: str
+) -> None:
+    factory = memory_services(tmp_path, scripted(), embedded_worker=False)
+    async with factory() as services:
+        with principal_scope(TEST_PRINCIPAL):
+            project = services.store.create_project(
+                ProjectCreate(
+                    name="Pulseboard",
+                    objective="Build a project health dashboard and API",
+                    acceptance_criteria=[AcceptanceCriterion(**CRITERIA[0])],
+                )
+            )
+            task = services.store.create_task(
+                project.id,
+                TaskCreate(title="Build", objective="Build and validate the product"),
+            )
+            run, _ = await services.store.schedule_run(
+                task.id, idempotency_key=None, enqueue=services.jobs.enqueue_run
+            )
+        [job] = services.jobs.app.connector.jobs.values()
+        # The worker died while running its last permitted attempt.
+        job.update(status="doing", worker_id=404, attempts=attempts)
+        context = SimpleNamespace(
+            app=services.jobs.app, additional_context={"services": services}
+        )
+
+        assert await recover_stalled_runs(context, 0) == 1
+        with principal_scope(TEST_PRINCIPAL):
+            current = services.store.get_run(run.id)
+
+    assert job["status"] == job_status
+    assert RUN_RETRY.max_attempts == 5
+    assert current is not None
+    assert current.status == run_status
+
+
+async def test_resuming_a_paused_run_reuses_a_job_already_queued_for_it(
+    tmp_path: Path,
+) -> None:
+    factory = memory_services(tmp_path, scripted(), embedded_worker=False)
+    async with factory() as services:
+        store = services.store
+        with principal_scope(TEST_PRINCIPAL):
+            project = store.create_project(
+                ProjectCreate(
+                    name="Pulseboard",
+                    objective="Build a project health dashboard and API",
+                    acceptance_criteria=[AcceptanceCriterion(**CRITERIA[0])],
+                )
+            )
+            task = store.create_task(
+                project.id,
+                TaskCreate(title="Build", objective="Build and validate the product"),
+            )
+            run, _ = await store.schedule_run(
+                task.id, idempotency_key=None, enqueue=services.jobs.enqueue_run
+            )
+            # A stalled attempt was requeued after the run paused for approval.
+            store.runs[run.id] = run.model_copy(update={"status": "awaiting_approval"})
+            queued = await store.requeue_run(run.id, enqueue=services.jobs.enqueue_run)
+            job_id = store.run_job_id(run.id)
+        jobs = list(services.jobs.app.connector.jobs.values())
+
+    assert queued.status == "queued"
+    assert [job["id"] for job in jobs] == [job_id]

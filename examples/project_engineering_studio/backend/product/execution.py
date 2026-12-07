@@ -113,11 +113,13 @@ class RunExecution:
         if services.checkpointer is None or services.model_factory is None:
             raise RuntimeError("this process is not configured to execute runs")
         scope = RunScope(run, task, project, self.principal)
-        run_workspace = RunWorkspace.open(
+        run_workspace = await asyncio.to_thread(
+            RunWorkspace.open,
             services.settings.projects_root,
             project.id,
             run.id,
             services.execution_boundary,
+            store.publication_lock(project.id),
         )
         counter = UsageCounter()
         agent = build_agent(
