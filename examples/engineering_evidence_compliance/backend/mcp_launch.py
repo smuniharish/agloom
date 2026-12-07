@@ -7,6 +7,7 @@ run them without downloads.
 
 from __future__ import annotations
 
+import json
 import shutil
 from enum import StrEnum
 from pathlib import Path
@@ -39,20 +40,54 @@ PACKAGES: dict[ServerKind, tuple[str, str, str]] = {
 }
 
 
+# WebRTC may only use connections that go through the proxy, so it cannot send
+# UDP around the egress policy. Chrome and Edge read the profile preference;
+# Chromium's headless shell reads only the switch.
+WEBRTC_POLICY = "disable_non_proxied_udp"
+WEBRTC_SWITCH = f"--force-webrtc-ip-handling-policy={WEBRTC_POLICY}"
+
+
+def prepare_browser_profile(output_dir: Path) -> tuple[Path, Path]:
+    """Create a fresh browser profile and launch configuration in `output_dir`.
+
+    Any profile left by an earlier run is removed, so every server start begins
+    without cookies or storage. Returns the profile directory and the Playwright
+    MCP configuration file that adds the WebRTC switch to the browser.
+    """
+    profile = output_dir / "profile"
+    shutil.rmtree(profile, ignore_errors=True)
+    (profile / "Default").mkdir(parents=True)
+    preferences = {"webrtc": {"ip_handling_policy": WEBRTC_POLICY}}
+    (profile / "Default" / "Preferences").write_text(
+        json.dumps(preferences), encoding="utf-8"
+    )
+    config = output_dir / "browser-config.json"
+    launch = {"browser": {"launchOptions": {"args": [WEBRTC_SWITCH]}}}
+    config.write_text(json.dumps(launch), encoding="utf-8")
+    return profile, config
+
+
 def browser_arguments(
     settings: Settings, output_dir: Path, proxy_url: str
 ) -> list[str]:
-    """Return the Playwright MCP arguments: headless, isolated, and read-mostly.
+    """Return the Playwright MCP arguments: headless, fresh profile, read-mostly.
 
     Visited pages are untrusted, so tools that a page registers through WebMCP
     and image responses are disabled, and output files go to `output_dir`
     instead of the working directory. Every browser request, loopback
     included, goes through the egress proxy at `proxy_url`, which enforces
     the outbound URL policy on navigations, redirects, and subresources.
+    WebRTC is restricted to proxied connections, so it cannot bypass the proxy
+    over UDP. The profile is recreated on every call; see
+    `prepare_browser_profile`.
     """
+    profile, config = prepare_browser_profile(output_dir)
     arguments = [
         "--headless",
-        "--isolated",
+        "--user-data-dir",
+        str(profile),
+        "--config",
+        str(config),
         "--no-webmcp",
         "--image-responses",
         "omit",

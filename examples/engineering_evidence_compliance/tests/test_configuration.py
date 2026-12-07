@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -112,7 +113,7 @@ def test_installed_servers_run_without_downloads(kind: ServerKind) -> None:
     assert server["keep_alive"] is False
 
 
-def test_browser_is_headless_isolated_and_writes_only_to_its_output_dir(
+def test_browser_is_headless_and_writes_only_to_its_output_dir(
     tmp_path: Path,
 ) -> None:
     arguments = browser_arguments(
@@ -121,19 +122,44 @@ def test_browser_is_headless_isolated_and_writes_only_to_its_output_dir(
         PROXY,
     )
 
-    assert arguments[:5] == [
-        "--headless",
-        "--isolated",
-        "--no-webmcp",
-        "--image-responses",
-        "omit",
-    ]
+    assert arguments[0] == "--headless"
+    assert "--isolated" not in arguments
+    assert arguments[arguments.index("--user-data-dir") + 1] == str(
+        tmp_path / "profile"
+    )
     assert arguments[arguments.index("--output-dir") + 1] == str(tmp_path)
     assert arguments[arguments.index("--executable-path") + 1] == (
         "/usr/local/bin/chromium"
     )
     assert arguments[arguments.index("--proxy-server") + 1] == PROXY
+    assert "--no-webmcp" in arguments
+    assert arguments[arguments.index("--image-responses") + 1] == "omit"
     assert arguments[-1] == "--no-sandbox"
+
+
+def test_browser_webrtc_cannot_bypass_the_egress_proxy(tmp_path: Path) -> None:
+    arguments = browser_arguments(settings(), tmp_path, PROXY)
+
+    preferences = tmp_path / "profile" / "Default" / "Preferences"
+    assert json.loads(preferences.read_text(encoding="utf-8")) == {
+        "webrtc": {"ip_handling_policy": "disable_non_proxied_udp"}
+    }
+    config = Path(arguments[arguments.index("--config") + 1])
+    launch = json.loads(config.read_text(encoding="utf-8"))
+    assert launch["browser"]["launchOptions"]["args"] == [
+        "--force-webrtc-ip-handling-policy=disable_non_proxied_udp"
+    ]
+
+
+def test_every_launch_starts_from_a_fresh_profile(tmp_path: Path) -> None:
+    browser_arguments(settings(), tmp_path, PROXY)
+    leftover = tmp_path / "profile" / "Default" / "Cookies"
+    leftover.write_text("session=1", encoding="utf-8")
+
+    browser_arguments(settings(), tmp_path, PROXY)
+
+    assert not leftover.exists()
+    assert (tmp_path / "profile" / "Default" / "Preferences").is_file()
 
 
 def test_a_browser_channel_selects_an_installed_browser(tmp_path: Path) -> None:
