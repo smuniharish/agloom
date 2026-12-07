@@ -686,6 +686,42 @@ class TestSwarm:
             )
         )
         assert agent.invoke("Loop").text == "Combined: True"
+        turns = [call for call in scripted.calls if call.wants("SwarmTurn")]
+        assert len(turns) == 3
+
+    @pytest.mark.parametrize("limit", [1, 2])
+    def test_first_peer_turn_is_not_a_handoff(
+        self, model: Callable[..., ScriptedChatModel], limit: int
+    ) -> None:
+        scripted = model(
+            script(
+                (
+                    system_has("You are researcher"),
+                    tool_call(
+                        "SwarmTurn", {"contribution": "Facts.", "next": "writer"}
+                    ),
+                ),
+                (
+                    system_has("You are writer"),
+                    tool_call(
+                        "SwarmTurn",
+                        {
+                            "contribution": "Prose.",
+                            "next": "STOP",
+                            "final_answer": "Done.",
+                        },
+                    ),
+                ),
+            )
+        )
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="swarm", workers=[RESEARCHER, WRITER]),
+                limits=ExecutionLimits(max_handoffs=limit),
+            )
+        )
+        assert agent.invoke("Write a report").text == "Done."
 
 
 class TestPlanner:

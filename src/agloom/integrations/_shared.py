@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from collections import OrderedDict
 from collections.abc import Sequence
 from typing import Any
@@ -28,22 +29,35 @@ def async_only(component: str) -> ConfigurationError:
 
 
 class BoundedCache[V]:
-    """A small least-recently-used cache keyed by text."""
+    """A small, thread-safe least-recently-used cache keyed by text.
+
+    One middleware instance serves every concurrent invocation of an agent, so
+    lookup, promotion, insertion, and eviction happen under one lock.
+    """
 
     def __init__(self, size: int) -> None:
+        if size < 1:
+            raise ConfigurationError("cache_size must be at least 1")
         self._size = size
         self._items: OrderedDict[str, V] = OrderedDict()
+        self._lock = threading.Lock()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._items)
 
     def get(self, key: str) -> V | None:
         """Return the cached value, if any, and mark it as recently used."""
-        value = self._items.get(key)
-        if value is not None:
-            self._items.move_to_end(key)
-        return value
+        with self._lock:
+            value = self._items.get(key)
+            if value is not None:
+                self._items.move_to_end(key)
+            return value
 
     def put(self, key: str, value: V) -> None:
         """Store a value, evicting the least recently used one when full."""
-        self._items[key] = value
-        self._items.move_to_end(key)
-        if len(self._items) > self._size:
-            self._items.popitem(last=False)
+        with self._lock:
+            self._items[key] = value
+            self._items.move_to_end(key)
+            while len(self._items) > self._size:
+                self._items.popitem(last=False)

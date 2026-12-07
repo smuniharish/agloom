@@ -195,6 +195,27 @@ def _selection(
     )
 
 
+def _registry_tool(descriptor: CapabilityDescriptor) -> BaseTool:
+    """Return the tool behind a model-callable registry descriptor."""
+    tool = descriptor.value
+    if not isinstance(tool, BaseTool) or tool.name != descriptor.name:
+        raise ConfigurationError(
+            f"tool capability {descriptor.name!r} must hold a LangChain tool "
+            "with the same name"
+        )
+    return tool
+
+
+async def _mcp_tool(descriptor: CapabilityDescriptor) -> BaseTool:
+    """Return the LangChain tool behind a model-callable MCP descriptor."""
+    capability = descriptor.value
+    if not isinstance(capability, MCPCapability):
+        raise ConfigurationError(
+            f"MCP tool capability {descriptor.name!r} must hold an MCPCapability"
+        )
+    return await capability.as_tool()
+
+
 class Agent(Runnable[Any, Any]):
     """A LangChain Runnable executing requests with DIRECT or one of eight topologies.
 
@@ -238,6 +259,17 @@ class Agent(Runnable[Any, Any]):
             self._base_context, interrupt_before=(), interrupt_after=()
         )
         self._fixed_spec = self._explicit_spec()
+        self._bound_tools = frozenset(
+            tool.name
+            for tool in (
+                *settings.tools,
+                *(
+                    t
+                    for item in settings.middleware
+                    for t in getattr(item, "tools", ())
+                ),
+            )
+        )
         self._planning = self._planning_graph()
         needs_analysis = self._fixed_spec is None or settings.limits.recursion_enabled
         self._analyzer = (
@@ -565,7 +597,7 @@ class Agent(Runnable[Any, Any]):
 
     def route_capabilities(self, task: str) -> CapabilitySelection:
         """Select local and application capabilities for a task."""
-        return self._settings.router.route(task, self._settings.registry.descriptors())
+        return self._settings.router.route(task, self._catalog())
 
     async def aroute_capabilities(self, task: str) -> CapabilitySelection:
         """Select local, application, and MCP capabilities for a task."""
@@ -956,10 +988,8 @@ class Agent(Runnable[Any, Any]):
             _planning_input(request), with_run(config, request.run)
         )
         record = state["record"]
-        selection = _selection(
-            record, request.task, self._settings.registry.descriptors()
-        )
-        return self._plan_from(record, selection, {})
+        selection = _selection(record, request.task, self._catalog())
+        return self._plan_from(record, selection, self._registry_tools(selection))
 
     async def _apinned_plan(
         self, request: _PlanRequest, config: RunnableConfig
@@ -969,12 +999,24 @@ class Agent(Runnable[Any, Any]):
         )
         record = state["record"]
         selection = _selection(record, request.task, await self._acatalog())
-        dynamic = {
-            capability.name: await capability.value.as_tool()
-            for capability in selection.capabilities
-            if capability.kind is CapabilityKind.MCP and capability.model_callable
-        }
+        dynamic = self._registry_tools(selection)
+        for capability in selection.capabilities:
+            if capability.kind is CapabilityKind.MCP and capability.model_callable:
+                dynamic[capability.name] = await _mcp_tool(capability)
         return self._plan_from(record, selection, dynamic)
+
+    def _registry_tools(self, selection: CapabilitySelection) -> dict[str, BaseTool]:
+        """Return selected registry tools that the compiled graphs do not bind.
+
+        They run as dynamic tools, through the same routing, budget, and policy
+        middleware as bound tools.
+        """
+        return {
+            capability.name: _registry_tool(capability)
+            for capability in selection.capabilities
+            if capability.kind is CapabilityKind.TOOL
+            and capability.name not in self._bound_tools
+        }
 
     def _record_node(
         self, state: _PlanningState, config: RunnableConfig
@@ -991,7 +1033,7 @@ class Agent(Runnable[Any, Any]):
         self, request: _PlanRequest, config: RunnableConfig
     ) -> dict[str, Any]:
         """Make the planning decisions of one execution and return them as JSON."""
-        catalog = self._settings.registry.descriptors()
+        catalog = self._catalog()
         selection = self._settings.router.route(request.task, catalog)
         self._routed(request.run, selection, catalog)
         if self._fixed(request):
@@ -1022,18 +1064,43 @@ class Agent(Runnable[Any, Any]):
             request, selection, analysis, candidates, allow_direct
         )
 
-    async def _acatalog(self) -> tuple[CapabilityDescriptor, ...]:
-        local = self._settings.registry.descriptors()
-        if self._settings.mcp is None:
-            return local
+    def _visible(self, descriptor: CapabilityDescriptor) -> bool:
         policy = self._settings.policy
-        remote = tuple(
-            descriptor
-            for descriptor in await mcp_descriptors(self._settings.mcp)
-            if policy is None
+        return (
+            policy is None
             or not descriptor.model_callable
             or policy.visible(descriptor.name)
         )
+
+    def _catalog(self) -> tuple[CapabilityDescriptor, ...]:
+        """Registry capabilities that can run synchronously and that the policy shows.
+
+        MCP capabilities are asynchronous, so synchronous routing leaves them out.
+        """
+        return tuple(
+            descriptor
+            for descriptor in self._settings.registry.descriptors()
+            if descriptor.kind is not CapabilityKind.MCP and self._visible(descriptor)
+        )
+
+    async def _acatalog(self) -> tuple[CapabilityDescriptor, ...]:
+        local = tuple(
+            descriptor
+            for descriptor in self._settings.registry.descriptors()
+            if self._visible(descriptor)
+        )
+        if self._settings.mcp is None:
+            return local
+        names = {descriptor.name for descriptor in local}
+        remote = []
+        for descriptor in await mcp_descriptors(self._settings.mcp):
+            if descriptor.name in names:
+                raise ConfigurationError(
+                    f"MCP capability {descriptor.name!r} collides with a registered "
+                    "capability of the same name"
+                )
+            if self._visible(descriptor):
+                remote.append(descriptor)
         return (*local, *remote)
 
     @staticmethod

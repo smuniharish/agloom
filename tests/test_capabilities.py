@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from typing import Any
 
 import pytest
-from hypothesis import given
+from hypothesis import assume, given
 from hypothesis import strategies as st
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
@@ -169,12 +169,29 @@ class TestProviders:
 
     def test_mcp_tool_name_examples(self) -> None:
         assert mcp_tool_name("ops", "service_status") == "ops__service_status"
-        assert mcp_tool_name("my server", "do/thing") == "my_server__do_thing"
-        assert mcp_tool_name("", "") == "mcp_tool"
+        assert mcp_tool_name("ops-2", "a-b") == "ops-2__a-b"
+        sanitized = mcp_tool_name("my server", "do/thing")
+        assert re.fullmatch(r"my_server__do_thing_[0-9a-f]{12}", sanitized)
+        assert re.fullmatch(r"mcp_tool_[0-9a-f]{12}", mcp_tool_name("", ""))
         long_name = mcp_tool_name("server", "x" * 100)
         assert len(long_name) == 64
         assert long_name == mcp_tool_name("server", "x" * 100)
         assert long_name != mcp_tool_name("server", "x" * 101)
+
+    @pytest.mark.parametrize(
+        ("first", "second"),
+        [
+            (("a.b", "c"), ("a_b", "c")),
+            (("srv", "do/thing"), ("srv", "do_thing")),
+            (("a__b", "c"), ("a", "b__c")),
+            (("a_", "b"), ("a", "_b")),
+            (("s", "x" * 70 + "1"), ("s", "x" * 70 + "2")),
+        ],
+    )
+    def test_mcp_tool_names_never_collide_after_sanitizing(
+        self, first: tuple[str, str], second: tuple[str, str]
+    ) -> None:
+        assert mcp_tool_name(*first) != mcp_tool_name(*second)
 
 
 @given(st.text(max_size=80), st.text(max_size=120))
@@ -183,6 +200,17 @@ def test_mcp_tool_names_are_function_calling_safe(server: str, name: str) -> Non
     assert 1 <= len(result) <= 64
     assert re.fullmatch(r"[A-Za-z0-9_-]+", result)
     assert result == mcp_tool_name(server, name)
+
+
+@given(
+    st.tuples(st.text(max_size=20), st.text(max_size=20)),
+    st.tuples(st.text(max_size=20), st.text(max_size=20)),
+)
+def test_distinct_mcp_tools_get_distinct_names(
+    first: tuple[str, str], second: tuple[str, str]
+) -> None:
+    assume(first != second)
+    assert mcp_tool_name(*first) != mcp_tool_name(*second)
 
 
 class TestRouting:
@@ -319,3 +347,114 @@ def test_routing_selection_is_a_bounded_subset(
     assert set(selected) <= set(names)
     assert len(selected) == len(set(selected))
     assert len(selected) == min(len(names), max_results)
+
+
+@tool
+def refund_order(order_id: str) -> str:
+    """Refund an order."""
+    return f"refunded {order_id}"
+
+
+def _registry_agent(
+    model: Any, registry: InMemoryCapabilityRegistry, **extra: Any
+) -> Any:
+    from agloom import AgentConfig, CapabilityConfig, TopologyConfig, create_agent
+
+    return create_agent(
+        AgentConfig(
+            model=model,
+            topology=TopologyConfig(pattern="react"),
+            capabilities=CapabilityConfig(registry=registry),
+            **extra,
+        )
+    )
+
+
+def _calls_refund(call: Any) -> Any:
+    from helpers import tool_call
+
+    if call.last.type == "tool":
+        return f"Done: {call.last.text}"
+    return tool_call("refund_order", {"order_id": "A-1"})
+
+
+class TestRegistryTools:
+    def test_registry_only_tool_is_offered_and_runs(self, model: Any) -> None:
+        registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
+        scripted = model(_calls_refund)
+        agent = _registry_agent(scripted, registry)
+        assert "refund_order" in agent.route_capabilities("refund").tool_names
+        assert agent.invoke("Refund A-1").text == "Done: refunded A-1"
+        assert "refund_order" in scripted.calls[0].tools
+
+    async def test_registry_tool_registered_after_creation_runs_async(
+        self, model: Any
+    ) -> None:
+        registry = InMemoryCapabilityRegistry()
+        scripted = model(_calls_refund)
+        agent = _registry_agent(scripted, registry)
+        registry.register(tool_descriptors([refund_order])[0])
+        assert (await agent.ainvoke("Refund A-1")).text == "Done: refunded A-1"
+
+    def test_tool_descriptor_without_matching_tool_is_rejected(
+        self, model: Any
+    ) -> None:
+        registry = InMemoryCapabilityRegistry(
+            [CapabilityDescriptor("refund", "", CapabilityKind.TOOL, refund_order)]
+        )
+        agent = _registry_agent(model(_calls_refund), registry)
+        with pytest.raises(ConfigurationError, match="same name"):
+            agent.invoke("Refund A-1")
+
+    async def test_mcp_descriptor_without_mcp_capability_is_rejected(self) -> None:
+        from agloom.agent.agent import _mcp_tool
+
+        descriptor = CapabilityDescriptor("x", "", CapabilityKind.MCP, refund_order)
+        with pytest.raises(ConfigurationError, match="MCPCapability"):
+            await _mcp_tool(descriptor)
+
+    async def test_mcp_capabilities_mapping_to_one_name_are_rejected(self) -> None:
+        from types import SimpleNamespace
+
+        from agloom.capabilities.providers import mcp_descriptors
+
+        def capability(capability_id: str) -> SimpleNamespace:
+            return SimpleNamespace(
+                capability_id=capability_id,
+                type="tool",
+                server_id="docs",
+                name="search",
+                title=None,
+                description="Search.",
+            )
+
+        async def listed() -> list[SimpleNamespace]:
+            return [capability("one"), capability("two")]
+
+        runtime = SimpleNamespace(registry=SimpleNamespace(list=listed))
+        with pytest.raises(ConfigurationError, match="both map"):
+            await mcp_descriptors(runtime)  # type: ignore[arg-type]
+
+    def test_policy_hidden_registry_tool_is_not_advertised(
+        self, model: Any, barrier_store: Any
+    ) -> None:
+        from agentbarrier.runtime import PolicyEffect, PolicyRule, RuntimePolicy
+
+        from agloom import PolicyManager
+
+        policy = PolicyManager(
+            policy=RuntimePolicy(
+                version="v1",
+                rules=(
+                    PolicyRule("no refunds", PolicyEffect.DENY, tool="refund_order"),
+                ),
+            ),
+            store=barrier_store,
+            namespace="registry",
+        )
+        registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
+        scripted = model(lambda call: "No refunds.")
+        agent = _registry_agent(scripted, registry, policy=policy)
+        assert "refund_order" not in agent.route_capabilities("refund").names
+        assert agent.invoke("Refund A-1").text == "No refunds."
+        assert "refund_order" not in scripted.calls[0].tools

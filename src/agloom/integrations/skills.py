@@ -53,8 +53,6 @@ class SkillsMiddleware(AgentMiddleware):
         super().__init__()
         if top_k < 1:
             raise ConfigurationError("top_k must be at least 1")
-        if cache_size < 1:
-            raise ConfigurationError("cache_size must be at least 1")
         self._manager = manager
         self._top_k = top_k
         self._filters = filters or SkillDiscoveryFilters()

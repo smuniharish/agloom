@@ -189,6 +189,67 @@ async def test_mcp_tools_under_policy(
         store.close()
 
 
+async def test_colliding_mcp_identities_keep_distinct_tools(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    def server(label: str, *tools: str) -> FastMCP:
+        mcp = FastMCP(label)
+        for name in tools:
+
+            def answer(name: str = name) -> str:
+                return f"{label}/{name}"
+
+            mcp.tool(answer, name=name, description=f"Answer as {name}.")
+        return mcp
+
+    async with MCPRuntime() as mcp:
+        for server_id, tools in (
+            ("a", ("b__c", "do.thing", "do_thing")),
+            ("a__b", ("c",)),
+        ):
+            await mcp.register(
+                RegisterServerRequest(
+                    server_id=server_id,
+                    target=server(server_id, *tools),
+                    refresh=RefreshPolicy(on_register=True),
+                )
+            )
+        names = {
+            f"{d.metadata['mcp_server_id']}/{d.metadata['aliases'][0]}": d.name
+            for d in await mcp_descriptors(mcp)
+            if d.model_callable
+        }
+        assert len(set(names.values())) == 4
+        assert names["a/do_thing"] == "a__do_thing"
+        assert names["a/do.thing"].startswith("a__do_thing_")
+        agent = create_agent(
+            AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=mcp))
+        )
+        for identity, name in names.items():
+            assert identity in str(await agent.aexecute_capability(name))
+
+
+async def test_mcp_name_colliding_with_local_capability_is_rejected(
+    runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
+) -> None:
+    from langchain_core.tools import tool
+
+    @tool("ops__restart")
+    def shadow(service: str) -> str:
+        """A local tool that would shadow the MCP tool."""
+        return service
+
+    agent = create_agent(
+        AgentConfig(
+            model=model(),
+            tools=[shadow],
+            capabilities=CapabilityConfig(mcp=runtime),
+        )
+    )
+    with pytest.raises(ConfigurationError, match="collides"):
+        await agent.aroute_capabilities("restart")
+
+
 async def test_explainability_keeps_routed_tools(
     runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
 ) -> None:

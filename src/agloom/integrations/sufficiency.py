@@ -8,7 +8,6 @@ from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage
 from sufficiency_engine import AssessmentRequest, AssessmentResult, SufficiencyEngine
 
-from agloom.errors import ConfigurationError
 from agloom.integrations._shared import BoundedCache, async_only, latest_human_text
 
 
@@ -36,8 +35,6 @@ class SufficiencyMiddleware(AgentMiddleware):
 
     def __init__(self, engine: SufficiencyEngine, *, cache_size: int = 128) -> None:
         super().__init__()
-        if cache_size < 1:
-            raise ConfigurationError("cache_size must be at least 1")
         self._engine = engine
         self._cache: BoundedCache[AssessmentResult] = BoundedCache(cache_size)
 

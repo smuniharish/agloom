@@ -54,7 +54,9 @@ class SwarmTopology:
     """Decentralized peers work in turn and choose who continues.
 
     Graph nodes: one `peer_<i>_<name>` node per worker and `finish`. The first
-    worker starts. Handoffs are bounded by `ExecutionLimits.max_handoffs`.
+    worker starts. Each transfer of control to a named peer is one handoff;
+    at most `ExecutionLimits.max_handoffs` transfers happen, so at most
+    `max_handoffs + 1` peer turns run.
     """
 
     name = TopologyName.SWARM
@@ -89,10 +91,15 @@ class SwarmTopology:
 
         def advance(state: State, result: Any, author: str) -> dict[str, Any]:
             decision = structured_response(result)
+            handoffs = state.get("handoffs", 0)
+            # A transfer of control, including back to the same peer, uses one
+            # handoff; the first peer's turn does not. A transfer beyond the
+            # budget is refused and the swarm finishes.
+            transfer = decision.next != STOP and handoffs < limit
             update: dict[str, Any] = {
                 "contributions": [{"author": author, "text": decision.contribution}],
-                "handoffs": state.get("handoffs", 0) + 1,
-                "active": decision.next,
+                "handoffs": handoffs + 1 if transfer else handoffs,
+                "active": decision.next if transfer else STOP,
             }
             if (
                 decision.next == STOP
@@ -104,9 +111,7 @@ class SwarmTopology:
 
         def route(state: State) -> str:
             active = state.get("active", STOP)
-            if active == STOP or state.get("handoffs", 0) >= limit:
-                return "finish"
-            return ids[active]
+            return "finish" if active == STOP else ids[active]
 
         builder = StateGraph[Any](SwarmState)
         for worker in workers:
