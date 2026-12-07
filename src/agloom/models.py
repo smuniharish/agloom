@@ -63,7 +63,8 @@ class ExecutionLimits(BaseModel):
         max_workers: Maximum number of branches executed in parallel by one
             fan-out (Planner steps or Blackboard contributors).
         max_plan_steps: Maximum number of steps in one Planner plan.
-        max_handoffs: Maximum delegations in one Supervisor or Swarm run.
+        max_handoffs: Maximum Supervisor delegations or Swarm peer-to-peer
+            transfers in one run.
         max_execution_time: Wall-clock limit in seconds for recursive work,
             measured from the start of the first child execution.
         worker_timeout: Wall-clock limit in seconds for one Supervisor, Swarm,

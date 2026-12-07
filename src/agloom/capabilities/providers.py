@@ -18,7 +18,9 @@ if TYPE_CHECKING:
     from mcp_capability_router import MCPRuntime
 
 _TOOL_NAME = re.compile(r"[^A-Za-z0-9_-]+")
+_SAFE_PART = re.compile(r"[A-Za-z0-9_-]+")
 _MAX_TOOL_NAME = 64
+_DIGEST = 12
 
 
 def to_tool(value: BaseTool | Callable[..., Any]) -> BaseTool:
@@ -66,16 +68,28 @@ def application_descriptors(
 
 
 def mcp_tool_name(server_id: str, name: str) -> str:
-    """Return a collision-free, function-calling-safe name for one MCP tool.
+    """Return a deterministic, function-calling-safe name for one MCP tool.
 
-    The name is `<server_id>__<tool>` with unsupported characters replaced by
-    `_`. Names longer than 64 characters are shortened with a stable digest.
+    The name is `<server_id>__<tool>` when that text identifies the pair
+    unambiguously: both parts use only letters, digits, `_`, and `-`, the
+    server id contains no `__` and does not end with `_`, and the result fits
+    in 64 characters. Otherwise, unsupported characters become `_` and a
+    digest of the original server id and tool name is appended, so different
+    tools never share a name.
     """
-    candidate = _TOOL_NAME.sub("_", f"{server_id}__{name}").strip("_") or "mcp_tool"
-    if len(candidate) <= _MAX_TOOL_NAME:
+    candidate = f"{server_id}__{name}"
+    if (
+        _SAFE_PART.fullmatch(server_id)
+        and _SAFE_PART.fullmatch(name)
+        and "__" not in server_id
+        and not server_id.endswith("_")
+        and len(candidate) <= _MAX_TOOL_NAME
+    ):
         return candidate
-    digest = hashlib.sha256(candidate.encode("utf-8")).hexdigest()[:8]
-    return f"{candidate[: _MAX_TOOL_NAME - 9]}_{digest}"
+    identity = f"{server_id}\0{name}".encode()
+    digest = hashlib.sha256(identity).hexdigest()[:_DIGEST]
+    readable = _TOOL_NAME.sub("_", candidate).strip("_") or "mcp_tool"
+    return f"{readable[: _MAX_TOOL_NAME - _DIGEST - 1]}_{digest}"
 
 
 @dataclass(frozen=True)
@@ -132,6 +146,7 @@ class MCPCapability:
 async def mcp_descriptors(runtime: MCPRuntime) -> tuple[CapabilityDescriptor, ...]:
     """Describe the capabilities currently registered in an `MCPRuntime`."""
     descriptors: list[CapabilityDescriptor] = []
+    owners: dict[str, str] = {}
     for capability in await runtime.registry.list():
         capability_type = str(capability.type)
         tool_name = (
@@ -139,10 +154,19 @@ async def mcp_descriptors(runtime: MCPRuntime) -> tuple[CapabilityDescriptor, ..
             if capability_type == "tool"
             else None
         )
+        name = tool_name or f"mcp:{capability.capability_id}"
+        if (
+            owners.setdefault(name, capability.capability_id)
+            != capability.capability_id
+        ):
+            raise ConfigurationError(
+                f"MCP capabilities {owners[name]!r} and {capability.capability_id!r} "
+                f"both map to the name {name!r}"
+            )
         aliases = tuple(alias for alias in (capability.name, capability.title) if alias)
         descriptors.append(
             CapabilityDescriptor(
-                name=tool_name or f"mcp:{capability.capability_id}",
+                name=name,
                 description=capability.description or capability.title or "",
                 kind=CapabilityKind.MCP,
                 value=MCPCapability(

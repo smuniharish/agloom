@@ -79,6 +79,42 @@ def test_shared_helpers() -> None:
     assert cache.get("a") == 1
     cache.put("c", 3)
     assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
+    with pytest.raises(ConfigurationError):
+        BoundedCache(0)
+
+
+def test_bounded_cache_is_safe_under_concurrent_access() -> None:
+    import sys
+    import threading
+
+    cache: BoundedCache[int] = BoundedCache(4)
+    errors: list[BaseException] = []
+    start = threading.Barrier(8)
+
+    def hammer(offset: int) -> None:
+        start.wait()
+        try:
+            for i in range(4000):
+                key = str((i + offset) % 9)
+                cache.put(key, i)
+                value = cache.get(str((i + offset + 3) % 9))
+                assert value is None or isinstance(value, int)
+                assert len(cache) <= 4
+        except BaseException as error:  # collected and re-raised by the test
+            errors.append(error)
+
+    interval = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        threads = [threading.Thread(target=hammer, args=(n,)) for n in range(8)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+    finally:
+        sys.setswitchinterval(interval)
+    assert errors == []
+    assert len(cache) == 4
 
 
 # agskillmanager
