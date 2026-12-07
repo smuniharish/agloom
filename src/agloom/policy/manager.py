@@ -8,6 +8,7 @@ import os
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Literal
@@ -41,7 +42,6 @@ from langgraph.types import Command, interrupt
 
 from agloom._runtime import RunContext
 from agloom.errors import (
-    AgloomError,
     ConfigurationError,
     PolicyConfigurationError,
     PolicyViolationError,
@@ -53,7 +53,7 @@ from agloom.policy._arguments import (
     tool_with_validated_arguments,
     use_validated_arguments,
 )
-from agloom.policy._visibility import certainly_denied
+from agloom.policy._visibility import certainly_allowed, certainly_denied
 
 DeniedBehavior = Literal["raise", "inform_model"]
 APPROVAL_INTERRUPT = "agloom.approval"
@@ -70,6 +70,9 @@ _PRE_EXECUTION_DENIALS = (
     ActionBindingError,
 )
 _DEFAULT_RULE = "<default>"
+# Marks results Agloom stores in agentbarrier, so operator-reconciled
+# application results that happen to contain "content" are never mistaken for one.
+_RESULT_ENVELOPE = "agloom_tool_result"
 _FIRST_WAIT_SECONDS = 0.05
 _MAX_WAIT_SECONDS = 1.0
 
@@ -93,15 +96,25 @@ async def _ainvoke_tool_handler(
 
 @dataclass
 class _Attempt:
-    """Tracks whether a consequential operation ran and whether it finished."""
+    """Records the lifecycle of one consequential operation.
+
+    The lifecycle, not the exception type, decides whether a failure happened
+    inside the operation: a tool may raise any exception, including Agloom
+    errors from nested agents, after it has already caused side effects.
+    """
 
     started: bool = False
     executed: bool = False
+    failed: bool = False
 
     def wrap(self, operation: Callable[[], Any]) -> Callable[[], Any]:
         def tracked() -> Any:
             self.started = True
-            result = operation()
+            try:
+                result = operation()
+            except BaseException:
+                self.failed = True
+                raise
             self.executed = True
             return result
 
@@ -112,15 +125,19 @@ class _Attempt:
     ) -> Callable[[], Awaitable[Any]]:
         async def tracked() -> Any:
             self.started = True
-            result = await operation()
+            try:
+                result = await operation()
+            except BaseException:
+                self.failed = True
+                raise
             self.executed = True
             return result
 
         return tracked
 
-    def raised(self, error: Exception) -> bool:
-        """Whether the operation itself failed with an application error."""
-        return self.started and not self.executed and not isinstance(error, AgloomError)
+    def raised(self) -> bool:
+        """Whether the operation started and then raised; its outcome is unknown."""
+        return self.started and self.failed
 
 
 class PolicyManager:
@@ -159,8 +176,9 @@ class PolicyManager:
     the action was committed and runs exactly once when it was not. Without a
     checkpointer, and for direct `execute` calls, agentbarrier's
     `ActionOutcomeUnknown` is raised with the action, chained from the tool's
-    error. Results reconciled as committed reach the model as their `content`,
-    or as JSON text when they have another shape.
+    error, whatever the error type, Agloom errors included. Results reconciled
+    as committed reach the model whole: a string as it is, any other JSON value
+    as JSON text.
 
     Args:
         policy: The policy, a path to a strict JSON policy file, or a mapping.
@@ -255,6 +273,18 @@ class PolicyManager:
     def is_consequential(self, tool_name: str) -> bool:
         """Return whether the tool is durably mediated."""
         return tool_name in self._consequential
+
+    def _permits_unmediated(self, tool_name: str) -> bool:
+        """Whether every call of the tool may run without passing this manager.
+
+        Provider-native tools run at the model provider, so Agloom sees neither
+        their arguments nor their execution. That is consistent with the policy
+        only when it allows every call unconditionally and the tool is not
+        consequential.
+        """
+        return tool_name not in self._consequential and certainly_allowed(
+            self._policy, tool_name
+        )
 
     def execute(
         self,
@@ -371,11 +401,11 @@ class PolicyManager:
             return _invoke_tool_handler(request, handler)
         while True:
             attempt = _Attempt()
-            operation = attempt.wrap(
-                lambda: _tool_payload(name, _invoke_tool_handler(request, handler))
-            )
+            invoke = attempt.wrap(partial(_invoke_tool_handler, request, handler))
             try:
-                payload = self._decided(name, arguments, key, operation, run)
+                payload = self._decided(
+                    name, arguments, key, partial(_run_payload, name, invoke), run
+                )
             except _PRE_EXECUTION_DENIALS as denied:
                 return self._denied(request, name, denied, run)
             except GraphBubbleUp:
@@ -404,14 +434,13 @@ class PolicyManager:
                 return self._denied(request, name, denied, run)
             return await _ainvoke_tool_handler(request, handler)
 
-        async def call() -> dict[str, Any]:
-            return _tool_payload(name, await _ainvoke_tool_handler(request, handler))
-
         while True:
             attempt = _Attempt()
-            operation = attempt.awrap(call)
+            invoke = attempt.awrap(partial(_ainvoke_tool_handler, request, handler))
             try:
-                payload = await self._adecided(name, arguments, key, operation, run)
+                payload = await self._adecided(
+                    name, arguments, key, partial(_arun_payload, name, invoke), run
+                )
             except _PRE_EXECUTION_DENIALS as denied:
                 return self._denied(request, name, denied, run)
             except GraphBubbleUp:
@@ -554,7 +583,7 @@ class PolicyManager:
         agentbarrier marks an action whose operation raised as having an unknown
         outcome; raising `ActionOutcomeUnknown` hands that action to the caller.
         """
-        if not attempt.raised(error):
+        if not attempt.raised():
             return error
         barrier = self._barrier
         for action in barrier.store.list_actions(status=RuntimeStatus.UNKNOWN):
@@ -695,29 +724,59 @@ def _backoff(waits: int) -> float:
     return min(_MAX_WAIT_SECONDS, _FIRST_WAIT_SECONDS * 2**waits)
 
 
+def _run_payload(
+    name: str, invoke: Callable[[], ToolMessage | Command[Any]]
+) -> dict[str, Any]:
+    return _tool_payload(name, invoke())
+
+
+async def _arun_payload(
+    name: str, invoke: Callable[[], Awaitable[ToolMessage | Command[Any]]]
+) -> dict[str, Any]:
+    return _tool_payload(name, await invoke())
+
+
 def _tool_payload(name: str, result: ToolMessage | Command[Any]) -> dict[str, Any]:
     if not isinstance(result, ToolMessage):
         raise PolicyConfigurationError(
             f"consequential tool {name!r} returned a graph Command; consequential "
             "tools must return plain results"
         )
-    return {"content": result.content, "status": result.status}
+    return {_RESULT_ENVELOPE: 1, "content": result.content, "status": result.status}
 
 
 def _tool_message(request: ToolCallRequest, name: str, payload: Any) -> ToolMessage:
-    # Agloom stores {"content", "status"}; results that operators reconcile in
-    # agentbarrier may have any JSON shape, which the model sees as JSON text.
-    if isinstance(payload, Mapping) and "content" in payload:
-        content, status = payload["content"], payload.get("status", "success")
-    elif isinstance(payload, str):
-        content, status = payload, "success"
-    else:
-        content, status = json.dumps(payload, ensure_ascii=False), "success"
+    content, status = _unwrap(payload)
     return ToolMessage(
         content=content,
         status=status,
         tool_call_id=request.tool_call.get("id") or "",
         name=name,
+    )
+
+
+def _unwrap(payload: Any) -> tuple[Any, str]:
+    """Return the content and status of a stored or operator-reconciled result.
+
+    Results Agloom stores carry the envelope marker. Agloom 1.0 stored exactly
+    `{"content", "status"}`, which is still read as an envelope. Anything else,
+    such as an operator-reconciled `{"content": ..., "refund_id": ...}`, is an
+    application result the model receives whole, as JSON text.
+    """
+    if isinstance(payload, Mapping) and (
+        payload.get(_RESULT_ENVELOPE) == 1 or _legacy_envelope(payload)
+    ):
+        return payload["content"], payload["status"]
+    if isinstance(payload, str):
+        return payload, "success"
+    return json.dumps(payload, ensure_ascii=False), "success"
+
+
+def _legacy_envelope(payload: Mapping[Any, Any]) -> bool:
+    return (
+        set(payload) == {"content", "status"}
+        and payload["status"] in ("success", "error")
+        and isinstance(payload["content"], (str, list))
     )
 
 
