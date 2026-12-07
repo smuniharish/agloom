@@ -661,6 +661,69 @@ class TestSwarm:
         )
         assert agent.invoke("Write a report").text == "Swarm answer."
 
+    @pytest.mark.parametrize("limit", [1, 2, 3])
+    def test_handoff_limit_allows_exactly_limit_transfers(
+        self, model: Callable[..., ScriptedChatModel], limit: int
+    ) -> None:
+        events = EventLog()
+        scripted = model(
+            script(
+                (system_has("from the peers' work"), "Synthesized."),
+                (
+                    system_has("You are researcher"),
+                    tool_call("SwarmTurn", {"contribution": "R.", "next": "writer"}),
+                ),
+                (
+                    system_has("You are writer"),
+                    tool_call(
+                        "SwarmTurn", {"contribution": "W.", "next": "researcher"}
+                    ),
+                ),
+            )
+        )
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="swarm", workers=[RESEARCHER, WRITER]),
+                limits=ExecutionLimits(max_handoffs=limit),
+                observability=ObservabilityConfig(observers=[events]),
+            )
+        )
+        assert agent.invoke("Ping-pong").text == "Synthesized."
+        turns = [call for call in scripted.calls if call.wants("SwarmTurn")]
+        assert len(turns) == limit + 1
+        authors = [
+            "researcher" if "You are researcher" in call.system else "writer"
+            for call in turns
+        ]
+        assert authors == [("researcher", "writer")[n % 2] for n in range(limit + 1)]
+
+    def test_zero_handoffs_is_rejected(self) -> None:
+        with pytest.raises(ValueError, match="greater than or equal to 1"):
+            ExecutionLimits(max_handoffs=0)
+
+    def test_unknown_peer_is_never_routed(self) -> None:
+        scripted = ScriptedChatModel(
+            queue=[
+                tool_call("SwarmTurn", {"contribution": "R.", "next": "ghost"}),
+                tool_call(
+                    "SwarmTurn",
+                    {"contribution": "R.", "next": "STOP", "final_answer": "Fixed."},
+                ),
+            ]
+        )
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                topology=TopologyConfig(pattern="swarm", workers=[RESEARCHER, WRITER]),
+                limits=ExecutionLimits(max_handoffs=1),
+            )
+        )
+        assert agent.invoke("Write a report").text == "Fixed."
+        assert len(scripted.calls) == 2
+        assert all("You are researcher" in call.system for call in scripted.calls)
+        assert "ghost" in scripted.calls[1].prompt
+
     def test_stop_without_answer_and_handoff_limit(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:

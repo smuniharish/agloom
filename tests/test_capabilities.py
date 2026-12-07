@@ -178,11 +178,22 @@ class TestProviders:
         assert long_name == mcp_tool_name("server", "x" * 100)
         assert long_name != mcp_tool_name("server", "x" * 101)
 
+    def test_mcp_tool_names_are_stable_across_processes(self) -> None:
+        # Pinned values: the digest is sha256, never the per-process hash().
+        assert mcp_tool_name("my server", "do/thing") == (
+            "my_server__do_thing_ed4577d832cc"
+        )
+        assert mcp_tool_name("srv", "café") == "srv__caf_6e9d11df5b3f"
+
     @pytest.mark.parametrize(
         ("first", "second"),
         [
             (("a.b", "c"), ("a_b", "c")),
+            (("my server", "t"), ("my_server", "t")),
             (("srv", "do/thing"), ("srv", "do_thing")),
+            (("srv", "café"), ("srv", "caf_")),
+            (("srv", "do thing"), ("srv", "do/thing")),
+            (("ops", "status"), ("billing", "status")),
             (("a__b", "c"), ("a", "b__c")),
             (("a_", "b"), ("a", "_b")),
             (("s", "x" * 70 + "1"), ("s", "x" * 70 + "2")),
@@ -458,3 +469,57 @@ class TestRegistryTools:
         assert "refund_order" not in agent.route_capabilities("refund").names
         assert agent.invoke("Refund A-1").text == "No refunds."
         assert "refund_order" not in scripted.calls[0].tools
+
+    def test_registry_tool_conflicting_with_configured_tool_is_rejected(
+        self, model: Any
+    ) -> None:
+        @tool("refund_order")
+        def other_refund(order_id: str) -> str:
+            """Refund differently."""
+            return order_id
+
+        registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
+        with pytest.raises(ConfigurationError, match="already registered"):
+            _registry_agent(model(_calls_refund), registry, tools=[other_refund])
+
+    def test_registry_tool_rejects_invalid_arguments(self, model: Any) -> None:
+        from helpers import tool_call
+
+        executed: list[str] = []
+
+        @tool
+        def charge(amount: int) -> str:
+            """Charge an amount."""
+            executed.append(str(amount))
+            return "charged"
+
+        def respond(call: Any) -> Any:
+            if call.last.type == "tool":
+                return f"Result: {call.last.text}"
+            return tool_call("charge", {"amount": "lots"})
+
+        registry = InMemoryCapabilityRegistry(tool_descriptors([charge]))
+        answer = _registry_agent(model(respond), registry).invoke("Charge").text
+        assert executed == []
+        assert "amount" in answer
+        assert "charged" not in answer
+
+    def test_application_capability_is_discoverable_but_not_callable(
+        self, model: Any
+    ) -> None:
+        registry = InMemoryCapabilityRegistry(
+            [
+                *tool_descriptors([refund_order]),
+                CapabilityDescriptor(
+                    "billing_service", "Billing.", CapabilityKind.APPLICATION, object()
+                ),
+            ]
+        )
+        scripted = model(_calls_refund)
+        agent = _registry_agent(scripted, registry)
+        selection = agent.route_capabilities("billing refund")
+        assert "billing_service" in selection.names
+        assert "billing_service" not in selection.tool_names
+        agent.invoke("Refund A-1")
+        assert "billing_service" not in scripted.calls[0].tools
+        assert "refund_order" in scripted.calls[0].tools

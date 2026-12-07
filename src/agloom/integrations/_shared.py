@@ -61,3 +61,8 @@ class BoundedCache[V]:
             self._items.move_to_end(key)
             while len(self._items) > self._size:
                 self._items.popitem(last=False)
+
+    def clear(self) -> None:
+        """Remove every cached value."""
+        with self._lock:
+            self._items.clear()

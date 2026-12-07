@@ -73,48 +73,97 @@ def test_integrations_are_exported_lazily() -> None:
 def test_shared_helpers() -> None:
     assert latest_human_text([AIMessage(content="only ai")]) == ""
     assert latest_human_text([HumanMessage(content=" a "), AIMessage("b")]) == "a"
-    cache: BoundedCache[int] = BoundedCache(2)
-    cache.put("a", 1)
-    cache.put("b", 2)
-    assert cache.get("a") == 1
-    cache.put("c", 3)
-    assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
-    with pytest.raises(ConfigurationError):
-        BoundedCache(0)
 
 
-def test_bounded_cache_is_safe_under_concurrent_access() -> None:
-    import sys
-    import threading
+class TestBoundedCache:
+    def test_lru_order_capacity_and_clear(self) -> None:
+        cache: BoundedCache[int] = BoundedCache(2)
+        cache.put("a", 1)
+        cache.put("b", 2)
+        assert cache.get("a") == 1
+        cache.put("c", 3)
+        assert (cache.get("a"), cache.get("b"), cache.get("c")) == (1, None, 3)
+        cache.put("a", 10)
+        assert len(cache) == 2
+        cache.put("d", 4)
+        assert (cache.get("a"), cache.get("c"), cache.get("d")) == (10, None, 4)
+        cache.clear()
+        assert len(cache) == 0
+        assert cache.get("a") is None
 
-    cache: BoundedCache[int] = BoundedCache(4)
-    errors: list[BaseException] = []
-    start = threading.Barrier(8)
+    def test_size_is_validated(self) -> None:
+        with pytest.raises(ConfigurationError, match="at least 1"):
+            BoundedCache(0)
 
-    def hammer(offset: int) -> None:
-        start.wait()
+    @staticmethod
+    def _run(workers: int, work: Callable[[int], None]) -> None:
+        import sys
+        import threading
+
+        errors: list[BaseException] = []
+        start = threading.Barrier(workers)
+
+        def body(offset: int) -> None:
+            start.wait()
+            try:
+                work(offset)
+            except BaseException as error:  # re-raised below on the main thread
+                errors.append(error)
+
+        interval = sys.getswitchinterval()
+        sys.setswitchinterval(1e-6)
         try:
+            threads = [threading.Thread(target=body, args=(n,)) for n in range(workers)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+        finally:
+            sys.setswitchinterval(interval)
+        if errors:
+            raise errors[0]
+
+    def test_concurrent_reads_see_stored_values(self) -> None:
+        cache: BoundedCache[int] = BoundedCache(8)
+        for n in range(8):
+            cache.put(str(n), n)
+
+        def read(offset: int) -> None:
+            for i in range(4000):
+                key = (i + offset) % 8
+                assert cache.get(str(key)) == key
+
+        self._run(8, read)
+        assert len(cache) == 8
+
+    def test_concurrent_writes_respect_capacity(self) -> None:
+        cache: BoundedCache[int] = BoundedCache(16)
+
+        def write(offset: int) -> None:
+            for i in range(4000):
+                cache.put(f"{offset}-{i % 40}", i)
+                assert len(cache) <= 16
+
+        self._run(8, write)
+        assert len(cache) == 16
+        assert len(cache._items) == 16
+
+    def test_concurrent_reads_writes_evictions_and_clears(self) -> None:
+        cache: BoundedCache[int] = BoundedCache(4)
+
+        def mixed(offset: int) -> None:
             for i in range(4000):
                 key = str((i + offset) % 9)
-                cache.put(key, i)
+                cache.put(key, int(key))
                 value = cache.get(str((i + offset + 3) % 9))
-                assert value is None or isinstance(value, int)
+                assert value is None or str(value) in "012345678"
                 assert len(cache) <= 4
-        except BaseException as error:  # collected and re-raised by the test
-            errors.append(error)
+                if offset == 0 and i % 500 == 0:
+                    cache.clear()
 
-    interval = sys.getswitchinterval()
-    sys.setswitchinterval(1e-6)
-    try:
-        threads = [threading.Thread(target=hammer, args=(n,)) for n in range(8)]
-        for thread in threads:
-            thread.start()
-        for thread in threads:
-            thread.join()
-    finally:
-        sys.setswitchinterval(interval)
-    assert errors == []
-    assert len(cache) == 4
+        self._run(8, mixed)
+        assert 1 <= len(cache) <= 4
+        assert all(str(value) == key for key, value in cache._items.items())
 
 
 # agskillmanager
