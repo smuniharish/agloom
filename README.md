@@ -248,7 +248,7 @@ interactive charts on the
 ## Learn more
 
 - [Documentation](https://agloom.readthedocs.io/en/latest/): concepts, guides, and integrations.
-- [Examples](https://agloom.readthedocs.io/en/latest/examples/): 46 runnable scripts and eleven reference
+- [Examples](https://agloom.readthedocs.io/en/latest/examples/): 46 runnable scripts and seven reference
   applications built with FastAPI and React.
 - [API reference](https://agloom.readthedocs.io/en/latest/api/): every public class and function.
 - [Changelog](https://github.com/smuniharish/agloom/blob/master/CHANGELOG.md),

@@ -17,7 +17,7 @@ when created.
 | `max_children` | `16` | 1 to 256 | Recursive child executions in one invocation, across all loop iterations |
 | `max_workers` | `4` | 1 to 32 | Branches running in parallel in one fan-out |
 | `max_plan_steps` | `8` | 1 to 64 | Steps in one Planner plan |
-| `max_handoffs` | `8` | 1 to 64 | Supervisor delegations or Swarm turns in one run |
+| `max_handoffs` | `8` | 1 to 64 | Supervisor delegations or Swarm transfers of control in one run |
 | `max_execution_time` | `120.0` | up to 3600 s | Wall-clock time of recursive work in one invocation, from the start of the first child |
 | `worker_timeout` | `None` (no limit) | up to 3600 s | Wall-clock time of one Supervisor, Swarm, or Blackboard worker; async workers are cancelled at the deadline, sync workers stop at their next model or tool boundary, and the run raises [`WorkerTimeoutError`](../api/errors.md#agloom.WorkerTimeoutError) |
 | `allowed_nested_topologies` | all eight | non-empty, unique | Topologies that recursive children may select |
@@ -60,8 +60,9 @@ branches.
   error; if the corrected plan is still invalid, the execution fails with
   [`ExecutionError`](../api/errors.md#agloom.ExecutionError).
 - Supervisor delegations stop at `max_handoffs`; the answer is then synthesized
-  from the work completed so far. Swarm turns stop at `max_handoffs` the same
-  way.
+  from the work completed so far. In a Swarm, each transfer of control to a
+  named peer is one handoff and the first peer's turn is not; a transfer
+  beyond `max_handoffs` is refused and the answer is synthesized the same way.
 
 ## Recursion
 

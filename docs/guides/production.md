@@ -244,7 +244,7 @@ Size the bounds for your workload so no run consumes unbounded time or tools:
 | `LoopPolicy(max_duration=...)` | `300` s | Loop wall-clock time, checked between iterations |
 | `LoopPolicy(max_tool_calls=...)` | `1000` | Tool calls per invocation |
 | `ExecutionLimits(worker_timeout=...)` | none | One Supervisor, Swarm, or Blackboard worker |
-| `ExecutionLimits(max_handoffs=..., max_plan_steps=..., max_workers=...)` | `8`, `8`, `4` | Delegations, plan size, and parallel branches |
+| `ExecutionLimits(max_handoffs=..., max_plan_steps=..., max_workers=...)` | `8`, `8`, `4` | Delegations, Swarm transfers, plan size, and parallel branches |
 | `ExecutionLimits(max_depth=..., max_children=..., max_execution_time=...)` | `0`, `16`, `120` s | Recursive child executions |
 
 Also set timeouts and retries on your model client and tools, since a single

@@ -29,7 +29,9 @@ proceeds. The model is told not to claim them and to say what cannot be done.
 | `blackboard` | Independent contributions to a shared record | `workers` | `contributor_<i>_<name>`, `synthesize` |
 | `hybrid` | Two to four topologies in sequence | `composition` | `child_<i>_<topology>` |
 
-- Supervisor and Swarm stop after `limits.max_handoffs` delegations.
+- Supervisor stops after `limits.max_handoffs` delegations. Swarm allows at
+  most `limits.max_handoffs` peer-to-peer transfers; the first peer's turn is
+  not a handoff.
 - Planner runs independent steps in parallel, at most `limits.max_workers` at
   a time, and gives the model one correction round when a plan is invalid.
   Blackboard runs contributors in groups of `limits.max_workers`. A

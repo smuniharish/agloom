@@ -222,8 +222,11 @@ execution met its objective, and to retry or change approach, use
 
 Peers work in turn and hand control to each other. The first configured worker
 starts; each turn adds a contribution and names the next peer, or stops with
-the complete answer. Turns are bounded by `ExecutionLimits.max_handoffs`; if no
-peer wrote the final answer, it is written from the contributions.
+the complete answer. Each transfer of control to a named peer, including back
+to the same peer, is one handoff; the first peer's turn is not. At most
+`ExecutionLimits.max_handoffs` transfers happen, so at most `max_handoffs + 1`
+turns run. If no peer wrote the final answer, it is written from the
+contributions.
 
 ```python
 agent = create_agent(
