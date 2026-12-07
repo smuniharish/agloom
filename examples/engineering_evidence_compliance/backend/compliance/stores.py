@@ -55,13 +55,25 @@ class AuditLog:
     async def update_record(
         self, audit_id: UUID, record: ComplianceRecord
     ) -> Audit | None:
-        """Replace the compliance record state of an audit."""
-        current = await self.get(audit_id)
-        if current is None:
-            return None
-        updated = current.model_copy(update={"record": record})
-        await self.save(updated)
-        return updated
+        """Replace the compliance record state of an audit in one statement.
+
+        Only the record changes, so a concurrent update of another field is
+        never overwritten with a stale copy of the audit.
+        """
+        return await asyncio.to_thread(self._update_record, audit_id, record)
+
+    def _update_record(self, audit_id: UUID, record: ComplianceRecord) -> Audit | None:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                """
+                UPDATE compliance_audits
+                SET payload = jsonb_set(payload, '{record}', %s), updated_at = now()
+                WHERE audit_id = %s
+                RETURNING payload
+                """,
+                (Jsonb(record.model_dump(mode="json")), audit_id),
+            ).fetchone()
+        return Audit.model_validate(row[0]) if row else None
 
     def _save(self, audit: Audit) -> None:
         with self._pool.connection() as connection:

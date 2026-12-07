@@ -54,11 +54,16 @@ from refresh_engine import RefreshEngine, RefreshEngineConfig, RefreshRequest
 from ..doubles import EventLog, HashEmbeddings, ScriptedChatModel
 from ..support import (
     APP_ROOT,
+    AUDITOR,
+    OFFICER,
     OFFLINE_ANALYSIS,
     POSTGRES_URL,
+    PUBLIC_ADDRESS,
+    FakeDns,
     compose,
     idle_changes,
     make_settings,
+    url_check,
 )
 from .doubles import FakeServers, auditing, report
 
@@ -268,6 +273,9 @@ def test_production_wiring_persists_an_audit(
                     mcp_targets=FakeServers().targets(),
                     telemetry=telemetry,
                     context_analysis=OFFLINE_ANALYSIS,
+                    check_url=url_check(
+                        settings, FakeDns({"target-site": [PUBLIC_ADDRESS]})
+                    ),
                 )
 
             yield await stack.enter_async_context(
@@ -280,7 +288,7 @@ def test_production_wiring_persists_an_audit(
                 )
             )
 
-    with TestClient(create_app(runtime)) as client:
+    with TestClient(create_app(runtime), headers=AUDITOR) as client:
         body = client.post(
             "/api/compliance/audits", json={"url": "http://target-site/"}
         )
@@ -289,7 +297,8 @@ def test_production_wiring_persists_an_audit(
         assert body.json()["record"]["status"] == "awaiting_approval"
         approved = client.post(
             f"/api/compliance/audits/{audit_id}/approval",
-            json={"approve": True, "reviewer": "compliance-officer"},
+            json={"approve": True},
+            headers=OFFICER,
         )
         client.post(
             f"/api/compliance/audits/{audit_id}/feedback",
@@ -298,6 +307,7 @@ def test_production_wiring_persists_an_audit(
         health = client.get("/api/compliance/health").json()
 
     assert approved.json()["record"]["status"] == "recorded"
+    assert approved.json()["record"]["decided_by"] == "olu"
     assert health["database"] == {
         "policies": 3,
         "refresh_states": 3,

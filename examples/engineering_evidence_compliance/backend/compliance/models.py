@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field, HttpUrl
+from pydantic import BaseModel, ConfigDict, Field, HttpUrl
 
 Verdict = Literal["pass", "fail", "needs_review"]
 
@@ -15,7 +15,9 @@ class AuditRequest(BaseModel):
     """A URL to audit, optionally limited to some policies."""
 
     url: HttpUrl
-    policy_ids: list[str] = Field(default_factory=list, max_length=20)
+    policy_ids: list[Annotated[str, Field(min_length=1, max_length=100)]] = Field(
+        default_factory=list, max_length=20
+    )
 
 
 class Evidence(BaseModel):
@@ -80,13 +82,19 @@ class Audit(BaseModel):
     mcp_checks: dict[str, str]
     record: ComplianceRecord
     created_at: datetime
+    tenant_id: str = "demo"
+    requested_by: str | None = None
 
 
 class ApprovalRequest(BaseModel):
-    """A compliance officer's decision on a pending passing audit."""
+    """A compliance officer's decision on a pending passing audit.
+
+    The reviewer is the authenticated caller; a `reviewer` field is refused.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     approve: bool
-    reviewer: str = Field(min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
 
 

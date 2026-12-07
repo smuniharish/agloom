@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 CITATION = re.compile(r"\[((?:ADR|RUNBOOK|RELEASE)-\d+)\]")
 
@@ -76,13 +76,19 @@ class Investigation(BaseModel):
     mcp_checks: dict[str, str]
     release_decision: ReleaseDecision
     created_at: datetime
+    tenant_id: str = "demo"
+    requested_by: str | None = None
 
 
 class ApprovalRequest(BaseModel):
-    """A release manager's decision on a pending go decision."""
+    """A release manager's decision on a pending go decision.
+
+    The reviewer is the authenticated caller; a `reviewer` field is refused.
+    """
+
+    model_config = ConfigDict(extra="forbid")
 
     approve: bool
-    reviewer: str = Field(min_length=1, max_length=200)
     reason: str | None = Field(default=None, max_length=2000)
 
 

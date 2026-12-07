@@ -4,13 +4,22 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
 from agentbarrier.runtime import RuntimeReconciliation, RuntimeStatus
 from backend.changes.governance import EVIDENCE_SEARCH, RELEASE_DECISION
 from backend.changes.mcp_servers import EVERYTHING, FILESYSTEM, PLAYWRIGHT
 from fastapi.testclient import TestClient
 
 from ..doubles import Call
-from ..support import TARGET_SITE
+from ..support import (
+    AUDITOR,
+    EVERY_ROLE,
+    INVESTIGATOR,
+    MANAGER,
+    OTHER_TENANT,
+    TARGET_SITE,
+    bearer,
+)
 from .conftest import HarnessFactory
 from .doubles import investigating, report, structured
 
@@ -25,7 +34,7 @@ def investigate(client: TestClient) -> dict[str, Any]:
 
 def test_health_reports_runtime_state(make_harness: HarnessFactory) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = client.get("/api/changes/health").json()
 
     assert body["status"] == "ok"
@@ -39,12 +48,12 @@ def test_startup_indexes_the_workspace_with_the_refresh_engine(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         (harness.workspace / "RUNBOOK-201.md").write_text(
             "# RUNBOOK-201\n\nRoll back within five minutes.", encoding="utf-8"
         )
         (harness.workspace / "ADR-101.md").unlink()
-        refreshed = client.post("/api/changes/refresh").json()
+        refreshed = client.post("/api/changes/refresh", headers=MANAGER).json()
 
     assert sorted(harness.evidence.upserts[:3]) == [
         "ADR-101",
@@ -61,7 +70,7 @@ def test_no_go_decision_is_published_once_with_verified_mcp_evidence(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         stored = client.get(
             f"/api/changes/investigations/{body['investigation_id']}"
@@ -91,7 +100,7 @@ def test_prompt_carries_untrusted_mcp_evidence_and_allowed_citations(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         investigate(client)
 
     assert harness.model is not None
@@ -109,7 +118,7 @@ def test_model_is_never_offered_unsafe_or_application_tools(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         investigate(client)
 
     assert harness.model is not None
@@ -129,7 +138,7 @@ def test_model_is_offered_routed_mcp_evidence_tools(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         investigate(client)
 
     assert harness.model is not None
@@ -139,7 +148,7 @@ def test_model_is_offered_routed_mcp_evidence_tools(
 
 def test_explainability_keeps_routed_tools(make_harness: HarnessFactory) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
 
     assert body["release_decision"]["status"] == "recorded"
@@ -153,7 +162,7 @@ def test_go_decision_waits_for_a_release_manager_and_publishes_once(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(investigating(report("go")))
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         pending = body["release_decision"]
         assert pending["status"] == "awaiting_approval"
@@ -162,17 +171,19 @@ def test_go_decision_waits_for_a_release_manager_and_publishes_once(
 
         approved = client.post(
             f"/api/changes/investigations/{body['investigation_id']}/approval",
-            json={"approve": True, "reviewer": "release-manager"},
+            json={"approve": True},
+            headers=MANAGER,
         )
         repeated = client.post(
             f"/api/changes/investigations/{body['investigation_id']}/approval",
-            json={"approve": True, "reviewer": "release-manager"},
+            json={"approve": True},
+            headers=MANAGER,
         )
 
     assert approved.status_code == 200, approved.text
     decision = approved.json()["release_decision"]
     assert decision["status"] == "recorded"
-    assert decision["decided_by"] == "release-manager"
+    assert decision["decided_by"] == "max"
     assert repeated.status_code == 409
     assert len(harness.register.published) == 1
     assert harness.events.names.count("ApprovalRequired") == 1
@@ -182,15 +193,12 @@ def test_rejected_go_decision_is_never_published(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(investigating(report("go")))
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         rejected = client.post(
             f"/api/changes/investigations/{body['investigation_id']}/approval",
-            json={
-                "approve": False,
-                "reviewer": "release-manager",
-                "reason": "No load test",
-            },
+            json={"approve": False, "reason": "No load test"},
+            headers=MANAGER,
         )
 
     assert rejected.status_code == 200
@@ -203,12 +211,13 @@ def test_failed_publication_is_outcome_unknown_and_never_retried(
 ) -> None:
     harness = make_harness()
     harness.register.failure = ConnectionError("release register unavailable")
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         decision = body["release_decision"]
         review = client.post(
             f"/api/changes/investigations/{body['investigation_id']}/approval",
-            json={"approve": True, "reviewer": "release-manager"},
+            json={"approve": True},
+            headers=MANAGER,
         )
         action = harness.policy_store.get_action(decision["action_id"])
 
@@ -225,13 +234,12 @@ def test_approved_go_whose_publication_fails_is_outcome_unknown(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(investigating(report("go")))
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         harness.register.failure = ConnectionError("release register unavailable")
         approval = f"/api/changes/investigations/{body['investigation_id']}/approval"
-        reviewer = {"approve": True, "reviewer": "release-manager"}
-        approved = client.post(approval, json=reviewer)
-        repeated = client.post(approval, json=reviewer)
+        approved = client.post(approval, json={"approve": True}, headers=MANAGER)
+        repeated = client.post(approval, json={"approve": True}, headers=MANAGER)
         stored = client.get(
             f"/api/changes/investigations/{body['investigation_id']}"
         ).json()
@@ -240,7 +248,7 @@ def test_approved_go_whose_publication_fails_is_outcome_unknown(
     decision = approved.json()["release_decision"]
     assert decision["status"] == "outcome_unknown"
     assert decision["action_id"] == body["release_decision"]["action_id"]
-    assert decision["decided_by"] == "release-manager"
+    assert decision["decided_by"] == "max"
     assert repeated.status_code == 409
     assert stored["release_decision"] == decision
     assert harness.register.attempts == 1
@@ -252,12 +260,12 @@ def test_decision_reconciled_as_not_committed_is_published_once(
 ) -> None:
     harness = make_harness()
     harness.register.failure = ConnectionError("release register unavailable")
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         publication = (
             f"/api/changes/investigations/{body['investigation_id']}/publication"
         )
-        early = client.post(publication)
+        early = client.post(publication, headers=MANAGER)
         harness.policy_store.reconcile(
             body["release_decision"]["action_id"],
             RuntimeReconciliation.NOT_COMMITTED,
@@ -265,8 +273,8 @@ def test_decision_reconciled_as_not_committed_is_published_once(
             reason="No register row exists",
         )
         harness.register.failure = None
-        published = client.post(publication)
-        repeated = client.post(publication)
+        published = client.post(publication, headers=MANAGER)
+        repeated = client.post(publication, headers=MANAGER)
 
     assert early.status_code == 409
     assert "Reconcile agentbarrier action" in early.json()["detail"]
@@ -282,7 +290,7 @@ def test_decision_reconciled_as_committed_replays_the_receipt(
 ) -> None:
     harness = make_harness()
     harness.register.failure = ConnectionError("release register unavailable")
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         harness.policy_store.reconcile(
             body["release_decision"]["action_id"],
@@ -292,7 +300,8 @@ def test_decision_reconciled_as_committed_replays_the_receipt(
             result={"recorded_at": "2026-10-06T09:30:00+00:00"},
         )
         published = client.post(
-            f"/api/changes/investigations/{body['investigation_id']}/publication"
+            f"/api/changes/investigations/{body['investigation_id']}/publication",
+            headers=MANAGER,
         )
 
     assert published.status_code == 200, published.text
@@ -306,7 +315,7 @@ def test_ungrounded_report_is_corrected_once_then_rejected(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(lambda call: structured(report(citations=("[ADR-999]",))))
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         response = client.post("/api/changes/investigate", json={"question": QUESTION})
 
     assert response.status_code == 502
@@ -324,7 +333,7 @@ def test_corrected_report_is_accepted(make_harness: HarnessFactory) -> None:
         return structured(report(citations=("ADR-101.md",)))
 
     harness = make_harness(respond)
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
 
     assert body["release_decision"]["status"] == "recorded"
@@ -334,7 +343,7 @@ def test_invalid_structured_output_is_an_explicit_error(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(lambda call: "The release looks fine.")
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         response = client.post("/api/changes/investigate", json={"question": QUESTION})
 
     assert response.status_code == 502
@@ -347,7 +356,7 @@ def test_feedback_is_recorded_for_the_investigation_thread(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         body = investigate(client)
         first = client.post(
             f"/api/changes/investigations/{body['investigation_id']}/feedback",
@@ -367,7 +376,7 @@ def test_feedback_is_recorded_for_the_investigation_thread(
 
 def test_unknown_investigation_is_not_found(make_harness: HarnessFactory) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         response = client.get(
             "/api/changes/investigations/00000000-0000-4000-8000-000000000000"
         )
@@ -379,7 +388,7 @@ def test_without_a_model_key_investigations_are_unavailable(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness(responder=None)
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         health = client.get("/api/changes/health").json()
         response = client.post("/api/changes/investigate", json={"question": QUESTION})
 
@@ -392,7 +401,7 @@ def test_capabilities_and_governance_describe_the_runtime(
     make_harness: HarnessFactory,
 ) -> None:
     harness = make_harness()
-    with TestClient(harness.app()) as client:
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
         capabilities = client.get("/api/changes/capabilities").json()
         governance = client.get("/api/changes/governance").json()
 
@@ -406,3 +415,120 @@ def test_capabilities_and_governance_describe_the_runtime(
     assert governance["default_effect"] == "deny"
     assert governance["consequential"] == {RELEASE_DECISION: "investigation_id"}
     assert governance["rules"][0]["effect"] == "require_approval"
+
+
+INVESTIGATION_ID = "00000000-0000-4000-8000-000000000000"
+PROTECTED = [
+    ("POST", "/api/changes/investigate"),
+    ("GET", f"/api/changes/investigations/{INVESTIGATION_ID}"),
+    ("POST", f"/api/changes/investigations/{INVESTIGATION_ID}/approval"),
+    ("POST", f"/api/changes/investigations/{INVESTIGATION_ID}/publication"),
+    ("POST", f"/api/changes/investigations/{INVESTIGATION_ID}/feedback"),
+    ("POST", "/api/changes/refresh"),
+    ("GET", "/api/changes/capabilities"),
+    ("GET", "/api/changes/governance"),
+]
+
+
+@pytest.mark.parametrize(("method", "path"), PROTECTED)
+@pytest.mark.parametrize("headers", [{}, bearer("nobody")])
+def test_endpoints_require_a_valid_bearer_token(
+    make_harness: HarnessFactory,
+    method: str,
+    path: str,
+    headers: dict[str, str],
+) -> None:
+    harness = make_harness()
+    with TestClient(harness.app()) as client:
+        response = client.request(method, path, json={}, headers=headers)
+
+    assert response.status_code == 401
+    assert response.headers["www-authenticate"] == "Bearer"
+    assert harness.register.published == []
+
+
+def test_roles_limit_what_a_principal_may_do(make_harness: HarnessFactory) -> None:
+    harness = make_harness(investigating(report("go")))
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
+        by_auditor = client.post(
+            "/api/changes/investigate",
+            json={"question": "Can 2.4 ship?"},
+            headers=AUDITOR,
+        )
+        body = investigate(client)
+        path = f"/api/changes/investigations/{body['investigation_id']}"
+        by_investigator = client.post(f"{path}/approval", json={"approve": True})
+        publication = client.post(f"{path}/publication")
+        refresh = client.post("/api/changes/refresh")
+
+    assert by_auditor.status_code == 403
+    assert by_investigator.status_code == 403
+    assert publication.status_code == 403
+    assert refresh.status_code == 403
+    assert harness.register.published == []
+
+
+def test_the_reviewer_is_the_authenticated_release_manager(
+    make_harness: HarnessFactory,
+) -> None:
+    harness = make_harness(investigating(report("go")))
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
+        body = investigate(client)
+        approval = f"/api/changes/investigations/{body['investigation_id']}/approval"
+        spoofed = client.post(approval, json={"approve": True, "reviewer": "max"})
+        named = client.post(
+            approval, json={"approve": True, "reviewer": "ceo"}, headers=MANAGER
+        )
+        approved = client.post(approval, json={"approve": True}, headers=MANAGER)
+
+    assert body["requested_by"] == "ivy"
+    assert spoofed.status_code == 403
+    assert named.status_code == 422
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["release_decision"]["decided_by"] == "max"
+    assert len(harness.register.published) == 1
+
+
+def test_the_requester_cannot_approve_their_own_decision(
+    make_harness: HarnessFactory,
+) -> None:
+    harness = make_harness(investigating(report("go")))
+    with TestClient(harness.app(), headers=EVERY_ROLE) as client:
+        body = investigate(client)
+        response = client.post(
+            f"/api/changes/investigations/{body['investigation_id']}/approval",
+            json={"approve": True},
+        )
+
+    assert response.status_code == 403
+    assert (
+        response.json()["detail"]
+        == "The requester of an investigation cannot review it"
+    )
+    assert harness.register.published == []
+
+
+def test_investigations_are_invisible_to_other_tenants(
+    make_harness: HarnessFactory,
+) -> None:
+    harness = make_harness(investigating(report("go")))
+    with TestClient(harness.app(), headers=INVESTIGATOR) as client:
+        body = investigate(client)
+        path = f"/api/changes/investigations/{body['investigation_id']}"
+        read = client.get(path, headers=OTHER_TENANT)
+        review = client.post(
+            f"{path}/approval", json={"approve": True}, headers=OTHER_TENANT
+        )
+        publication = client.post(f"{path}/publication", headers=OTHER_TENANT)
+        feedback = client.post(
+            f"{path}/feedback", json={"rating": "up"}, headers=OTHER_TENANT
+        )
+
+    assert body["tenant_id"] == "demo"
+    assert [
+        read.status_code,
+        review.status_code,
+        publication.status_code,
+        feedback.status_code,
+    ] == [404, 404, 404, 404]
+    assert harness.register.published == []

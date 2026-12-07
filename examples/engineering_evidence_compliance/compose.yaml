@@ -9,7 +9,8 @@ services:
       interval: 5s
       timeout: 5s
       retries: 60
-    ports: ["11435:11434"]
+    ports: ["127.0.0.1:11435:11434"]
+    security_opt: ["no-new-privileges:true"]
     volumes: [ollama_data:/root/.ollama]
   db:
     image: pgvector/pgvector:pg18
@@ -22,11 +23,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 20
-    ports: ["55433:5432"]
+    ports: ["127.0.0.1:55433:5432"]
+    security_opt: ["no-new-privileges:true"]
     volumes: [postgres_data:/var/lib/postgresql]
   # Serves the audit target at /compliance/ and the release status page at /changes/.
+  # It is internal: browsers reach it only because EGRESS_INTERNAL_HOSTS allows it.
   target-site:
     image: nginx:1.30-alpine
+    read_only: true
+    tmpfs: [/var/cache/nginx, /var/run, /tmp]
+    cap_drop: [ALL]
+    cap_add: [CHOWN, SETGID, SETUID, NET_BIND_SERVICE]
+    security_opt: ["no-new-privileges:true"]
     volumes:
       - ./target:/usr/share/nginx/html:ro
   backend:
@@ -39,6 +47,9 @@ services:
     environment:
       DATABASE_URL: postgresql://evidence:${POSTGRES_PASSWORD}@db:5432/evidence
       TARGET_SITE_URL: http://target-site/changes
+      # The only non-public host the browsers may reach through the egress proxy.
+      EGRESS_INTERNAL_HOSTS: target-site
+      API_PRINCIPALS: ${API_PRINCIPALS:?Set API_PRINCIPALS in .env}
       OLLAMA_URL: http://ollama:11434
       OLLAMA_EMBED_MODEL: all-minilm
       METRICS_ENABLED: "true"
@@ -57,7 +68,9 @@ services:
         condition: service_healthy
       target-site:
         condition: service_started
-    ports: ["8003:8003"]
+    ports: ["127.0.0.1:8003:8003"]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     networks:
       default: {}
       observability:
@@ -67,7 +80,11 @@ services:
       context: ../..
       dockerfile: examples/engineering_evidence_compliance/frontend/Containerfile
     depends_on: [backend]
-    ports: ["5176:80"]
+    ports: ["127.0.0.1:5176:8080"]
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
 volumes:
   postgres_data: {}
   ollama_data: {}

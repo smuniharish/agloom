@@ -8,6 +8,15 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from .auth import Credential, CredentialsError, parse_principals
+from .egress import (
+    DEFAULT_MAX_REDIRECTS,
+    Resolver,
+    UrlPolicy,
+    UrlRejected,
+    parse_internal_host,
+)
+
 ROOT = Path(__file__).resolve().parent.parent
 APPLICATION_ID = "engineering-evidence-compliance"
 
@@ -24,7 +33,8 @@ class Settings:
     """Non-secret runtime configuration of both feature areas.
 
     Credentials (the model API key and Langfuse keys) are read from the
-    environment where they are used and are never stored here.
+    environment where they are used and are never stored here; API principals
+    hold only SHA-256 digests of their bearer tokens.
     """
 
     database_url: str
@@ -45,6 +55,19 @@ class Settings:
     audit_timeout: float
     investigation_timeout: float
     approval_ttl_seconds: float
+    egress_allowed_ports: frozenset[int] = frozenset({80, 443})
+    egress_internal_hosts: tuple[str, ...] = ()
+    egress_max_redirects: int = DEFAULT_MAX_REDIRECTS
+    credentials: tuple[Credential, ...] = ()
+
+    def url_policy(self, resolver: Resolver | None = None) -> UrlPolicy:
+        """Return the outbound URL policy this configuration describes."""
+        return UrlPolicy(
+            allowed_ports=self.egress_allowed_ports,
+            internal_hosts=self.egress_internal_hosts,
+            max_redirects=self.egress_max_redirects,
+            resolver=resolver,
+        )
 
     @classmethod
     def from_environment(cls, environ: Mapping[str, str] | None = None) -> Settings:
@@ -63,8 +86,27 @@ class Settings:
         target = (
             env.get("TARGET_SITE_URL", "http://target-site/changes").strip().rstrip("/")
         )
-        if not target.startswith(("http://", "https://")):
-            raise SettingsError("TARGET_SITE_URL must be an http(s) URL")
+        ports = frozenset(
+            _port(item) for item in _items(env.get("EGRESS_ALLOWED_PORTS", "80,443"))
+        )
+        if not ports:
+            raise SettingsError("EGRESS_ALLOWED_PORTS needs at least one port")
+        internal_hosts = tuple(_items(env.get("EGRESS_INTERNAL_HOSTS", "")))
+        try:
+            for entry in internal_hosts:
+                parse_internal_host(entry)
+        except UrlRejected as error:
+            raise SettingsError(f"EGRESS_INTERNAL_HOSTS: {error}") from error
+        try:
+            UrlPolicy(allowed_ports=ports, internal_hosts=internal_hosts).endpoint(
+                target
+            )
+        except UrlRejected as error:
+            raise SettingsError(f"TARGET_SITE_URL: {error}") from error
+        try:
+            credentials = parse_principals(env.get("API_PRINCIPALS", ""))
+        except CredentialsError as error:
+            raise SettingsError(str(error)) from error
         workspace = ROOT / "workspace"
         return cls(
             database_url=database_url,
@@ -98,6 +140,12 @@ class Settings:
             audit_timeout=_number(env, "AUDIT_TIMEOUT_SECONDS", 240.0),
             investigation_timeout=_number(env, "INVESTIGATION_TIMEOUT_SECONDS", 240.0),
             approval_ttl_seconds=_number(env, "APPROVAL_TTL_SECONDS", 86_400.0),
+            egress_allowed_ports=ports,
+            egress_internal_hosts=internal_hosts,
+            egress_max_redirects=_number(
+                env, "EGRESS_MAX_REDIRECTS", DEFAULT_MAX_REDIRECTS, int
+            ),
+            credentials=credentials,
         )
 
 
@@ -105,6 +153,16 @@ def model_api_key(environ: Mapping[str, str] | None = None) -> str | None:
     """Return the model API key from the environment, if it is configured."""
     env = os.environ if environ is None else environ
     return env.get("EXPLABS_API_KEY") or None
+
+
+def _items(raw: str) -> list[str]:
+    return [item.strip() for item in raw.split(",") if item.strip()]
+
+
+def _port(raw: str) -> int:
+    if not raw.isdigit() or not 0 < int(raw) < 65536:
+        raise SettingsError(f"EGRESS_ALLOWED_PORTS has an invalid port {raw!r}")
+    return int(raw)
 
 
 def _flag(env: Mapping[str, str], name: str, *, default: bool) -> bool:

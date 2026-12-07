@@ -12,9 +12,14 @@ EVERYTHING = "changes-everything"
 PLAYWRIGHT = "changes-playwright"
 
 
-def server_targets(settings: Settings) -> dict[str, dict[str, Any]]:
-    """Return the FastMCP configuration of every server, keyed by server ID."""
-    browser = browser_arguments(settings, settings.browser_output_dir / "changes")
+def server_targets(settings: Settings, proxy_url: str) -> dict[str, dict[str, Any]]:
+    """Return the FastMCP configuration of every server, keyed by server ID.
+
+    The browser sends all of its traffic through the egress proxy at `proxy_url`.
+    """
+    browser = browser_arguments(
+        settings, settings.browser_output_dir / "changes", proxy_url
+    )
     return {
         FILESYSTEM: stdio_server(
             settings,

@@ -41,7 +41,7 @@ The two areas share these modules:
 - `backend/mcp_launch.py`: MCP server launch specs.
 - `backend/common.py`: model factory and helpers.
 - `backend/stores.py`: PostgreSQL and in-memory stores and the feedback store.
-- `backend/api.py`: error mapping.
+- `backend/api.py`: response bodies both areas' routers share.
 
 Each area keeps its own agent, governance, MCP servers, and tables. The two
 areas never share state.
@@ -69,8 +69,11 @@ Audit flow:
    - an Everything echo, resource, and prompt check;
    - a Playwright navigation and accessibility snapshot of the URL.
 
-   If the page is unreachable, it is reported as unavailable and the model is
-   told to answer `needs_review`.
+   Before the browser opens the URL, the outbound URL policy checks it and
+   follows its redirects hop by hop (see [Outbound requests](#outbound-requests));
+   a refused URL or redirect is answered with HTTP 403. If the page is
+   unreachable, it is reported as unavailable and the model is told to answer
+   `needs_review`.
 3. Ask the agent for the audit, passing the snapshot as untrusted data. An
    ungrounded report gets one correction round and is otherwise rejected with
    HTTP 502.
@@ -129,10 +132,46 @@ Compliance policy (`backend/compliance/governance.py`, version
 | deny | `compliance-playwright__*` | A `filename` argument is present. |
 | deny | `compliance-playwright__browser_navigate` | `url` starts with `http://169.254.169.254`. |
 | allow | `compliance-playwright__browser_navigate` | `url` starts with `http://` or `https://`. |
+
+These URL prefix rules are defence in depth only. The outbound URL policy and
+the egress proxy below are what stop requests to internal destinations.
 | allow | `compliance-playwright__browser_snapshot`, `search_policies`, `compliance-filesystem__list_allowed_directories` | |
 | allow | `compliance-everything__echo`, the architecture resource, `simple-prompt` | |
 
 If the policy refuses a URL, the API answers with HTTP 403.
+
+### Outbound requests
+
+Both areas' browsers (Playwright MCP) are started with `--proxy-server` pointing
+at an egress proxy that the backend runs on `127.0.0.1` (`backend/egress.py`).
+Every request the browser makes (navigations, redirects, subresources, and
+`CONNECT` tunnels for HTTPS) goes through it, and the proxy applies one URL
+policy to each:
+
+- only `http` and `https`, parsed with a URL parser; URLs with user info are refused;
+- only ports in `EGRESS_ALLOWED_PORTS` (default `80,443`);
+- host names are resolved and **every** address must be public. Loopback,
+  private (RFC 1918), CGNAT `100.64.0.0/10`, link-local (including
+  `169.254.169.254` and `fd00:ec2::254`), unique-local `fc00::/7`, IPv4-mapped
+  and NAT64-embedded addresses, multicast, unspecified, and reserved ranges are
+  refused. Alternate IPv4 spellings (`2130706433`, `0177.0.0.1`, `0x7f.1`,
+  `127.1`), bracketed IPv6, and trailing dots are normalized first;
+- the proxy resolves the name again when it connects and connects only to the
+  address it just checked, so DNS rebinding cannot swap in an internal address;
+- before navigation, the compliance auditor follows the audited URL's redirects
+  hop by hop (at most `EGRESS_MAX_REDIRECTS`, default 5) through the same proxy.
+  This sends one extra `GET` to the audited site.
+
+Refused requests get HTTP 403 with `X-Egress-Policy: blocked`; the browser sees
+them as failed loads. `EGRESS_INTERNAL_HOSTS` is the explicit list of internal
+hosts (`host` or `host:port`) the browsers may reach anyway; compose sets it to
+`target-site`. Those hosts may resolve to private addresses, but never to
+link-local, metadata, multicast, or unspecified ones. `TARGET_SITE_URL` must
+itself pass the policy.
+
+Residual risk: Chromium WebRTC can send UDP outside the HTTP proxy. The audited
+pages are untrusted, so run the backend on a network whose egress firewall also
+blocks internal ranges.
 
 Changes policy (`backend/changes/governance.py`, version
 `engineering-change-2026-10`):
@@ -181,34 +220,67 @@ With Compose, run the CLI inside the backend container:
 
 ## API
 
-| Method | Path | Purpose |
-|---|---|---|
-| `GET` | `/api/health` | Status of both areas: runtime, table counts, MCP servers, telemetry. |
-| `GET` | `/api/compliance/health` | Compliance area health. |
-| `GET` | `/api/compliance/capabilities` | MCP server health and discovered capabilities. |
-| `GET` | `/api/compliance/governance` | Policy rules and consequential actions. |
-| `POST` | `/api/compliance/audits` | Send `{"url": ..., "policy_ids": [...]}`; returns the audit with its report and record state. |
-| `GET` | `/api/compliance/audits/{id}` | Returns a stored audit. |
-| `POST` | `/api/compliance/audits/{id}/approval` | Send `{"approve": true, "reviewer": "..."}` to decide a pending passing audit. |
-| `POST` | `/api/compliance/audits/{id}/record` | Records an `outcome_unknown` audit after reconciliation. |
-| `POST` | `/api/compliance/audits/{id}/feedback` | Send `{"rating": "up" \| "down", "correction": ...}`. |
-| `POST` | `/api/compliance/policies/refresh` | Re-indexes changed policies. |
-| `GET` | `/api/changes/health` | Changes area health. |
-| `GET` | `/api/changes/capabilities` | MCP server health and discovered capabilities. |
-| `GET` | `/api/changes/governance` | Policy rules and consequential actions. |
-| `POST` | `/api/changes/investigate` | Send `{"question": ...}`; returns the investigation with its report and decision state. |
-| `GET` | `/api/changes/investigations/{id}` | Returns a stored investigation. |
-| `POST` | `/api/changes/investigations/{id}/approval` | Send `{"approve": true, "reviewer": "..."}` to decide a pending go decision. |
-| `POST` | `/api/changes/investigations/{id}/publication` | Publishes an `outcome_unknown` decision after reconciliation. |
-| `POST` | `/api/changes/investigations/{id}/feedback` | Send `{"rating": "up" \| "down", "comment": ...}`. |
-| `POST` | `/api/changes/refresh` | Re-indexes changed workspace documents. |
+Except for the health endpoints, every endpoint needs
+`Authorization: Bearer <token>` and one of the listed roles. A missing or unknown
+token gets 401; a missing role gets 403.
+
+| Method | Path | Roles | Purpose |
+|---|---|---|---|
+| `GET` | `/api/health` | public | Status of both areas: runtime, table counts, MCP servers, telemetry. |
+| `GET` | `/api/compliance/health` | public | Compliance area health. |
+| `GET` | `/api/compliance/capabilities` | auditor, compliance officer | MCP server health and discovered capabilities. |
+| `GET` | `/api/compliance/governance` | auditor, compliance officer | Policy rules and consequential actions. |
+| `POST` | `/api/compliance/audits` | auditor | Send `{"url": ..., "policy_ids": [...]}`; returns the audit with its report and record state. |
+| `GET` | `/api/compliance/audits/{id}` | auditor, compliance officer | Returns a stored audit of your tenant. |
+| `POST` | `/api/compliance/audits/{id}/approval` | compliance officer | Send `{"approve": true, "reason": ...}` to decide a pending passing audit. |
+| `POST` | `/api/compliance/audits/{id}/record` | compliance officer | Records an `outcome_unknown` audit after reconciliation. |
+| `POST` | `/api/compliance/audits/{id}/feedback` | auditor, compliance officer | Send `{"rating": "up" \| "down", "correction": ...}`. |
+| `POST` | `/api/compliance/policies/refresh` | compliance officer | Re-indexes changed policies. |
+| `GET` | `/api/changes/health` | public | Changes area health. |
+| `GET` | `/api/changes/capabilities` | investigator, release manager | MCP server health and discovered capabilities. |
+| `GET` | `/api/changes/governance` | investigator, release manager | Policy rules and consequential actions. |
+| `POST` | `/api/changes/investigate` | investigator | Send `{"question": ...}`; returns the investigation with its report and decision state. |
+| `GET` | `/api/changes/investigations/{id}` | investigator, release manager | Returns a stored investigation of your tenant. |
+| `POST` | `/api/changes/investigations/{id}/approval` | release manager | Send `{"approve": true, "reason": ...}` to decide a pending go decision. |
+| `POST` | `/api/changes/investigations/{id}/publication` | release manager | Publishes an `outcome_unknown` decision after reconciliation. |
+| `POST` | `/api/changes/investigations/{id}/feedback` | investigator, release manager | Send `{"rating": "up" \| "down", "comment": ...}`. |
+| `POST` | `/api/changes/refresh` | release manager | Re-indexes changed workspace documents. |
 
 Without a model key the API still starts, but audits and investigations return
 503.
 
-The API has no authentication or rate limiting. Before using this design beyond
-a demo, put the approval endpoints behind reviewer authentication and restrict
-which URLs may be audited.
+### Authentication and reviewers
+
+Principals are configured in `API_PRINCIPALS`, a JSON list. Only the SHA-256
+digest of each token is stored:
+
+```json
+[{"subject": "olu", "tenant": "demo", "roles": ["compliance_officer"],
+  "token_sha256": "<sha256 hex of the token>"}]
+```
+
+Roles are `auditor`, `compliance_officer`, `investigator`, and
+`release_manager`; `tenant` defaults to `demo`. Generate a token and its digest
+with:
+
+```powershell
+python -c "import hashlib,secrets;t=secrets.token_urlsafe(32);print(t);print(hashlib.sha256(t.encode()).hexdigest())"
+```
+
+Without `API_PRINCIPALS` every protected endpoint answers 401.
+
+- The reviewer is always the authenticated principal: `decided_by` and the
+  agentbarrier decision record its subject. Approval bodies accept only
+  `approve` and `reason`; a body that still sends `reviewer` is rejected with
+  422.
+- The principal who requested an audit or investigation (`requested_by`) cannot
+  approve it (403), even with the reviewer role.
+- Audits, investigations, and feedback belong to the requester's tenant;
+  other tenants get 404.
+- Feedback is kept per submitter.
+
+The UI asks for the API token, keeps it in memory only, and sends it as a
+bearer token. There is no rate limiting.
 
 ## Run
 
@@ -226,12 +298,20 @@ podman compose up --build
 The stack runs these services:
 
 - `backend`: the API on port 8003. The image installs the pinned MCP servers
-  and runs them without downloads (`MCP_SERVER_LAUNCHER=installed`).
-- `frontend`: the UI at `http://localhost:5176`, served by nginx.
+  and runs them without downloads (`MCP_SERVER_LAUNCHER=installed`). It runs as
+  the unprivileged `pwuser` with no capabilities.
+- `frontend`: the UI at `http://localhost:5176`, served by unprivileged nginx
+  (container port 8080, read-only file system) with a strict Content Security
+  Policy.
 - `db`: `pgvector/pgvector:pg18`.
 - `ollama`: Ollama with `all-minilm`.
-- `target-site`: nginx serving `target/`. Audit `http://target-site/compliance/`;
-  the release status page is `http://target-site/changes/`.
+- `target-site`: nginx serving `target/` from a read-only file system. Audit
+  `http://target-site/compliance/`; the release status page is
+  `http://target-site/changes/`. It is reachable only because compose sets
+  `EGRESS_INTERNAL_HOSTS=target-site`.
+
+Published ports bind to `127.0.0.1` only, and every service runs with
+`no-new-privileges`. Set `API_PRINCIPALS` in `.env` before starting the stack.
 
 The model defaults to `http://host.containers.internal:4000/v1`, a model proxy
 on the host. Set `EXPLABS_BASE_URL` to use a different one.
@@ -268,6 +348,7 @@ python -m http.server 8080 --directory target    # in a separate terminal
 $env:DATABASE_URL = "postgresql://evidence:<password>@127.0.0.1:55433/evidence"
 $env:OLLAMA_URL = "http://127.0.0.1:11435"
 $env:TARGET_SITE_URL = "http://127.0.0.1:8080/changes"
+$env:EGRESS_INTERNAL_HOSTS = "127.0.0.1:8080"    # lets the browsers reach the local target
 $env:BROWSER_CHANNEL = "chrome"                  # or msedge, or BROWSER_EXECUTABLE
 uv run --frozen uvicorn backend.app:app --host 127.0.0.1 --port 8003 --env-file .env
 cd frontend; npm install; npm run dev            # http://localhost:5176
@@ -283,7 +364,11 @@ The local audit target is `http://127.0.0.1:8080/compliance/`.
 | `POLICIES_FILE` | `./data/policies.json` | Approved web policies. |
 | `COMPLIANCE_WORKSPACE_DIR` | `./workspace/compliance` | Compliance filesystem MCP root. |
 | `CHANGES_WORKSPACE_DIR` | `./workspace/changes` | Evidence documents (read-only MCP root). |
-| `TARGET_SITE_URL` | `http://target-site/changes` | The only site the change investigator's browser may open. |
+| `TARGET_SITE_URL` | `http://target-site/changes` | The only site the change investigator's browser may open. It must pass the outbound URL policy. |
+| `API_PRINCIPALS` | empty (every protected endpoint answers 401) | Bearer-token principals, tenants, and roles. |
+| `EGRESS_ALLOWED_PORTS` | `80,443` | Ports the browsers may reach. |
+| `EGRESS_INTERNAL_HOSTS` | empty (compose: `target-site`) | Comma-separated `host` or `host:port` entries the browsers may reach although they are not public. |
+| `EGRESS_MAX_REDIRECTS` | `5` | Redirect hops followed when checking an audited URL. |
 | `MCP_SERVER_LAUNCHER` | `npx` | `installed` runs preinstalled server executables. |
 | `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. |
 | `METRICS_ENABLED` | `false` | Turns on the structured log, OpenTelemetry, and Langfuse observers. |
@@ -319,7 +404,8 @@ uv run --frozen pytest
 ```
 
 The live tests (`-m live`) call a real model and real MCP servers. They serve
-`target/` locally and run one audit and one investigation end to end. They are
+`target/` locally, allowlist it for the egress proxy, and run one audit and one
+investigation end to end. They are
 skipped unless `EXPLABS_API_KEY` is set.
 
 ```powershell

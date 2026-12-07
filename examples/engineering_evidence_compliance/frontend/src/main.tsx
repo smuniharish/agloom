@@ -2,6 +2,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import ChangeInvestigations from "./ChangeInvestigations";
 import ComplianceAudits from "./ComplianceAudits";
+import { setApiToken } from "./api";
 import "./styles.css";
 
 const AREAS = {
@@ -22,6 +23,7 @@ function areaFromHash(): Area {
 
 function App() {
   const [area, setArea] = useState<Area>(areaFromHash);
+  const [token, setToken] = useState("");
 
   useEffect(() => {
     const follow = () => setArea(areaFromHash());
@@ -38,6 +40,23 @@ function App() {
           <p>{AREAS[area].summary}</p>
         </div>
       </header>
+      <section className="card token">
+        <label htmlFor="api-token">API token</label>
+        <input
+          id="api-token"
+          type="password"
+          autoComplete="off"
+          value={token}
+          onChange={(e) => {
+            setToken(e.target.value);
+            setApiToken(e.target.value);
+          }}
+          placeholder="Bearer token issued by your operator"
+        />
+        <p className="note">
+          Your token identifies you and your role; reviewers are always the signed-in principal.
+        </p>
+      </section>
       <nav className="tabs" aria-label="Feature areas">
         {(Object.keys(AREAS) as Area[]).map((key) => (
           <a key={key} href={`#${key}`} aria-current={key === area ? "page" : undefined}>

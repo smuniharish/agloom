@@ -13,6 +13,7 @@ from typing import Any
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from .auth import Authenticator
 from .changes import api as changes_api
 from .common import ApiError
 from .compliance import api as compliance_api
@@ -28,6 +29,7 @@ def create_app(runtime_factory: RuntimeFactory = production_runtime) -> FastAPI:
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         async with runtime_factory() as runtime:
             app.state.runtime = runtime
+            app.state.authenticator = Authenticator(runtime.settings.credentials)
             yield
 
     app = FastAPI(

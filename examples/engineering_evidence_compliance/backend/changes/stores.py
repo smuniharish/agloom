@@ -524,13 +524,30 @@ class InvestigationLog:
     async def update_decision(
         self, investigation_id: UUID, decision: ReleaseDecision
     ) -> Investigation | None:
-        """Replace the release decision state of an investigation."""
-        current = await self.get(investigation_id)
-        if current is None:
-            return None
-        updated = current.model_copy(update={"release_decision": decision})
-        await self.save(updated)
-        return updated
+        """Replace the release decision state of an investigation in one statement.
+
+        Only the decision changes, so a concurrent update of another field is
+        never overwritten with a stale copy of the investigation.
+        """
+        return await asyncio.to_thread(
+            self._update_decision, investigation_id, decision
+        )
+
+    def _update_decision(
+        self, investigation_id: UUID, decision: ReleaseDecision
+    ) -> Investigation | None:
+        with self._pool.connection() as connection:
+            row = connection.execute(
+                """
+                UPDATE engineering_investigations
+                SET payload = jsonb_set(payload, '{release_decision}', %s),
+                    updated_at = now()
+                WHERE investigation_id = %s
+                RETURNING payload
+                """,
+                (Jsonb(decision.model_dump(mode="json")), investigation_id),
+            ).fetchone()
+        return Investigation.model_validate(row[0]) if row else None
 
     def _save(self, investigation: Investigation) -> None:
         with self._pool.connection() as connection:

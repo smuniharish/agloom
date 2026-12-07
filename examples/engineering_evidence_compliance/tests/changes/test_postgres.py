@@ -82,6 +82,8 @@ from ..doubles import EventLog, HashEmbeddings, ScriptedChatModel
 from ..support import (
     APP_ROOT,
     DOCUMENTS,
+    INVESTIGATOR,
+    MANAGER,
     OFFLINE_ANALYSIS,
     POSTGRES_URL,
     TARGET_SITE,
@@ -473,7 +475,7 @@ def test_production_wiring_persists_an_investigation(
                 )
             )
 
-    with TestClient(create_app(runtime)) as client:
+    with TestClient(create_app(runtime), headers=INVESTIGATOR) as client:
         body = client.post(
             "/api/changes/investigate", json={"question": "Ready to deploy?"}
         )
@@ -482,11 +484,13 @@ def test_production_wiring_persists_an_investigation(
         assert body.json()["release_decision"]["status"] == "awaiting_approval"
         approved = client.post(
             f"/api/changes/investigations/{investigation_id}/approval",
-            json={"approve": True, "reviewer": "release-manager"},
+            json={"approve": True},
+            headers=MANAGER,
         )
         health = client.get("/api/changes/health").json()
 
     assert approved.json()["release_decision"]["status"] == "recorded"
+    assert approved.json()["release_decision"]["decided_by"] == "max"
     counts = health["database"]
     assert counts["documents"] == 3
     assert counts["investigations"] == 1
