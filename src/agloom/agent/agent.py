@@ -41,6 +41,7 @@ from agloom._runtime import (
     PAUSED_WORKERS,
     RunContext,
     configured_run,
+    current_run,
     scoped,
     with_run,
     write_stream,
@@ -722,10 +723,14 @@ class Agent(Runnable[Any, Any]):
         handlers = self._observers.callback_handlers
         if handlers:
             resolved = _with_handlers(resolved, handlers)
-        run.emit(
-            EventName.EXECUTION_STARTED,
-            {"resume": input is None or isinstance(input, Command)},
-        )
+        started: dict[str, Any] = {
+            "resume": input is None or isinstance(input, Command)
+        }
+        # An agent invoked inside another agent's run, for example from a tool.
+        parent = current_run()
+        if parent is not None:
+            started["parent_run_id"] = parent.run_id
+        run.emit(EventName.EXECUTION_STARTED, started)
         return _Prepared(
             run=run,
             config=with_run(resolved, run),

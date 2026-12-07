@@ -170,6 +170,14 @@ All notable changes to Agloom are documented in this file. The format follows
 - A2A server input text is limited to 32,000 characters, the same limit the
   remote-client tool applies; longer messages are rejected as invalid
   parameters.
+- With a checkpointer, tool calls that finished before an iteration paused or
+  crashed count toward the loop's tool-call budget and recorded usage after it
+  resumes. Each finished call is recorded durably in the iteration's own
+  checkpoint namespace, and a call interrupted by a pause is counted once.
+- An agent invoked inside another Agloom run, for example from a tool, nests
+  its `agloom.execution` span under the calling execution span, across
+  observer instances. `ExecutionStarted` carries the caller's `parent_run_id`,
+  which the span records as `agloom.parent_run.id`.
 
 ## [1.0.1] - 2026-10-06
 

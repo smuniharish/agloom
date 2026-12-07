@@ -11,6 +11,8 @@ from typing import Any
 
 import grpc
 import pytest
+from langchain_core.messages import ToolMessage
+from langchain_core.tools import tool
 from opentelemetry import trace
 from opentelemetry.proto.collector.metrics.v1 import (
     metrics_service_pb2,
@@ -49,7 +51,7 @@ from agloom import (
 )
 from agloom.observability.events import AgentEvent, EventName
 from agloom.observability.opentelemetry import OpenTelemetryObserver
-from helpers import ScriptedChatModel
+from helpers import Call, ScriptedChatModel, analysis, tool_call
 
 
 def make_provider() -> tuple[TracerProvider, InMemorySpanExporter]:
@@ -680,3 +682,85 @@ async def test_agents_share_one_telemetry_provider_concurrently(
         ({"agloom.execution.status": "completed", "agloom.topology": "react"}, 20)
     ]
     assert metrics["agloom.executions.active"] == [({}, 0)]
+
+
+def test_agent_invoked_from_a_tool_nests_under_the_calling_execution(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    provider, exporter = make_provider()
+    inner = create_agent(
+        AgentConfig(
+            model=model(None, "inner answer"),
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(
+                observers=[OpenTelemetryObserver(tracer_provider=provider)]
+            ),
+        )
+    )
+
+    @tool
+    def delegate() -> str:
+        """Ask the specialist agent."""
+        return inner.invoke("specialist question").text
+
+    def respond(call: Call) -> Any:
+        if call.wants("TaskAnalysis"):
+            return analysis()
+        if isinstance(call.last, ToolMessage):
+            return "outer answer"
+        return tool_call("delegate")
+
+    outer = create_agent(
+        AgentConfig(
+            model=model(respond),
+            tools=[delegate],
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(
+                observers=[OpenTelemetryObserver(tracer_provider=provider)]
+            ),
+        )
+    )
+
+    assert outer.invoke("question").text == "outer answer"
+    executions = [
+        span
+        for span in exporter.get_finished_spans()
+        if span.name == "agloom.execution"
+    ]
+    by_agent = {span.attributes["agloom.agent.id"]: span for span in executions}
+    parent, child = by_agent[outer.id], by_agent[inner.id]
+    assert child.parent is not None
+    assert child.parent.span_id == parent.context.span_id
+    assert child.context.trace_id == parent.context.trace_id
+    assert (
+        child.attributes["agloom.parent_run.id"] == parent.attributes["agloom.run.id"]
+    )
+    assert parent.parent is None
+
+
+def test_a_finished_observer_keeps_another_observers_span_for_the_same_run() -> None:
+    first, _, _ = _observer()
+    second, second_exporter, _ = _observer()
+    first.on_event(_event(EventName.EXECUTION_STARTED, run_id="shared"))
+    second.on_event(_event(EventName.EXECUTION_STARTED, run_id="shared"))
+    first.on_event(_event(EventName.EXECUTION_COMPLETED, run_id="shared"))
+
+    second.on_event(
+        AgentEvent(
+            name=EventName.EXECUTION_STARTED,
+            agent_id="inner",
+            run_id="nested",
+            payload={"parent_run_id": "shared"},
+        )
+    )
+    second.on_event(_event(EventName.EXECUTION_COMPLETED, run_id="nested"))
+    second.on_event(_event(EventName.EXECUTION_COMPLETED, run_id="shared"))
+
+    spans = {
+        span.attributes["agloom.run.id"]: span
+        for span in second_exporter.get_finished_spans()
+        if span.name == "agloom.execution"
+    }
+    nested, shared = spans["nested"], spans["shared"]
+    assert nested.parent is not None
+    assert nested.parent.span_id == shared.context.span_id

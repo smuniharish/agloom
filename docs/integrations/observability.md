@@ -100,7 +100,10 @@ Each run gets an `agloom.execution` span, from `ExecutionStarted` to its
 completion, failure (status `ERROR`), cancellation, or pause, and every event
 becomes an `agloom.event` child span. The execution span nests under the span
 that is current when the run starts, such as an HTTP or
-[A2A server span](a2a.md#a2a-tracing), so a trace continues across agents.
+[A2A server span](a2a.md#a2a-tracing), so a trace continues across agents. An
+agent invoked inside another Agloom run, for example from a tool, nests under
+the calling run's `agloom.execution` span and records its run identifier as
+`agloom.parent_run.id`.
 Spans carry the event name, agent and run identifiers, and topology; event
 payloads are never exported.
 
