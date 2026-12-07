@@ -110,6 +110,7 @@ examples = [
 ]
 
 [tool.uv]
+required-version = ">=0.13,<0.14"
 default-groups = ["dev", "docs", "examples"]
 
 [tool.uv.sources]
