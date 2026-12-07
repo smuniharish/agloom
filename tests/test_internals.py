@@ -176,6 +176,7 @@ class TestRoutingMiddleware:
         assert _routed_tools(request, run_context()) == [builtin]  # type: ignore[arg-type]
         offered = run_context(tool_names=frozenset({"ping"}))
         assert _routed_tools(request, offered) == [builtin, ping]  # type: ignore[arg-type]
+        assert _routed_tools(request, offered.without_tools()) == []  # type: ignore[arg-type]
         call = SimpleNamespace(
             runtime=SimpleNamespace(config=with_run({}, run_context())),
             tool_call={"name": "external", "id": "1"},

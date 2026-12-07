@@ -3,20 +3,36 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+import threading
+from collections.abc import Callable, Sequence
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from agentbarrier.runtime import (
+    ArgumentCondition,
+    ConditionOperator,
+    PolicyEffect,
+    PolicyRule,
+    RuntimePolicy,
+    SQLiteRuntimeStore,
+)
 from hypothesis import assume, given
 from hypothesis import strategies as st
+from langchain.agents.middleware import AgentMiddleware, ModelRequest
+from langchain.agents.middleware.types import ExtendedModelResponse, ModelResponse
 from langchain_core.callbacks import CallbackManagerForRetrieverRun
 from langchain_core.documents import Document
 from langchain_core.documents.compressor import BaseDocumentCompressor
+from langchain_core.messages import AIMessage
 from langchain_core.retrievers import BaseRetriever
 from langchain_core.tools import BaseTool, tool
 
 from agloom import (
+    AgentConfig,
     AllowAllCapabilities,
+    CapabilityConfig,
     CapabilityDescriptor,
     CapabilityFilter,
     CapabilityKind,
@@ -25,14 +41,21 @@ from agloom import (
     ConfigurationError,
     DefaultCapabilityRouter,
     InMemoryCapabilityRegistry,
+    LoopBudgetExceededError,
+    PolicyConfigurationError,
+    PolicyManager,
+    TopologyConfig,
+    create_agent,
 )
+from agloom._runtime import RunContext, ToolBudget, scoped
+from agloom.capabilities._middleware import ProviderToolGuard, provider_tool_name
 from agloom.capabilities.providers import (
     application_descriptors,
     mcp_tool_name,
     to_tool,
     tool_descriptors,
 )
-from helpers import KeywordEmbeddings
+from helpers import Call, KeywordEmbeddings, ScriptedChatModel, analysis
 
 
 @tool
@@ -203,6 +226,39 @@ class TestProviders:
         self, first: tuple[str, str], second: tuple[str, str]
     ) -> None:
         assert mcp_tool_name(*first) != mcp_tool_name(*second)
+
+    def test_plain_names_cannot_impersonate_digest_names(self) -> None:
+        digested = mcp_tool_name("x!", "y")
+        assert re.fullmatch(r"x___y_[0-9a-f]{12}", digested)
+        crafted = digested.removeprefix("x__")
+        assert mcp_tool_name("x", crafted) != digested
+        assert re.fullmatch(
+            r"x___y_[0-9a-f]{12}_[0-9a-f]{12}", mcp_tool_name("x", crafted)
+        )
+        assert mcp_tool_name("x", "y_0123456789") == "x__y_0123456789"
+
+    def test_unicode_and_empty_identities_stay_distinct_and_safe(self) -> None:
+        names = {
+            mcp_tool_name(server, tool)
+            for server, tool in (
+                ("srv", "名前"),
+                ("srv", "名称"),
+                ("srv", ""),
+                ("", "srv"),
+                ("srv", "café"),
+                ("srv", "cafe"),
+                ("srv", "cafe\u0301"),
+            )
+        }
+        assert len(names) == 7
+        assert all(re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name) for name in names)
+
+    def test_long_names_sharing_a_prefix_stay_distinct(self) -> None:
+        prefix = "s" * 60
+        names = {mcp_tool_name(prefix, f"tool{i}") for i in range(50)}
+        names |= {mcp_tool_name(f"{prefix}{i}", "tool") for i in range(50)}
+        assert len(names) == 100
+        assert all(len(name) == 64 for name in names)
 
 
 @given(st.text(max_size=80), st.text(max_size=120))
@@ -523,3 +579,243 @@ class TestRegistryTools:
         agent.invoke("Refund A-1")
         assert "billing_service" not in scripted.calls[0].tools
         assert "refund_order" in scripted.calls[0].tools
+
+
+class DuplicatingRegistry(InMemoryCapabilityRegistry):
+    """A custom registry that, incorrectly, reports one name twice."""
+
+    def descriptors(self) -> tuple[CapabilityDescriptor, ...]:
+        (first,) = super().descriptors()
+        return (first, replace(first, provider="shadow"))
+
+
+async def test_duplicate_capability_names_are_rejected_not_overwritten(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    router = DefaultCapabilityRouter()
+    duplicate = (describe("billing"), describe("billing", "Shadow billing."))
+    with pytest.raises(ConfigurationError, match="share the name 'billing'"):
+        router.route("refund", duplicate)
+    with pytest.raises(ConfigurationError, match="share the name 'billing'"):
+        await router.aroute("refund", duplicate)
+    registry = DuplicatingRegistry(tool_descriptors([lookup_order]))
+    agent = create_agent(
+        AgentConfig(
+            model=model(finish),
+            capabilities=CapabilityConfig(registry=registry),
+        )
+    )
+    with pytest.raises(ConfigurationError, match="'langchain' and 'shadow'"):
+        agent.route_capabilities("look up order 7")
+    with pytest.raises(ConfigurationError, match="share the name"):
+        await agent.aroute_capabilities("look up order 7")
+
+
+class InjectTools(AgentMiddleware):
+    """Middleware that adds tools after Agloom routed them."""
+
+    def __init__(self, *extra: Any) -> None:
+        super().__init__()
+        self._extra = extra
+
+    def wrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        return handler(request.override(tools=[*request.tools, *self._extra]))
+
+    async def awrap_model_call(self, request: ModelRequest, handler: Any) -> Any:
+        return await handler(request.override(tools=[*request.tools, *self._extra]))
+
+
+@tool
+def secret() -> str:
+    """A tool Agloom never routed."""
+    return "secret"
+
+
+WEB_SEARCH = {"type": "web_search_preview"}
+
+
+def finish(call: Call) -> Any:
+    if call.wants("TaskAnalysis"):
+        return analysis()
+    return "done"
+
+
+def governed(*rules: PolicyRule, store: SQLiteRuntimeStore) -> PolicyManager:
+    return PolicyManager(
+        policy=RuntimePolicy(version="v", rules=rules),
+        store=store,
+        namespace="tests",
+        organization_id="acme",
+        requested_by="agent",
+    )
+
+
+class TestProviderNativeTools:
+    """Tools offered to the model pass Agloom's routing and governance boundary."""
+
+    def react(
+        self, scripted: ScriptedChatModel, policy: PolicyManager | None = None
+    ) -> Any:
+        return create_agent(
+            AgentConfig(
+                model=scripted,
+                tools=[lookup_order],
+                middleware=[InjectTools(WEB_SEARCH, secret)],
+                topology=TopologyConfig(pattern="react"),
+                policy=policy,
+            )
+        )
+
+    async def test_middleware_cannot_offer_unrouted_tools(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        scripted = model(finish)
+        agent = self.react(scripted)
+        assert agent.invoke("Go").text == "done"
+        assert (await agent.ainvoke("Go")).text == "done"
+        for call in scripted.calls:
+            assert set(call.tools) == {"lookup_order", "web_search_preview"}
+
+    async def test_withheld_requests_offer_no_provider_tools(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        scripted = model(finish)
+        agent = create_agent(
+            AgentConfig(
+                model=scripted,
+                tools=[lookup_order],
+                middleware=[InjectTools(WEB_SEARCH, secret)],
+            )
+        )
+        assert agent.invoke("Hi").text == "done"
+        assert (await agent.ainvoke("Hi")).text == "done"
+        answers = [call for call in scripted.calls if not call.wants("TaskAnalysis")]
+        assert [call.tools for call in answers] == [(), ()]
+
+    def test_streamed_runs_apply_the_same_boundary(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        scripted = model(finish)
+        list(self.react(scripted).stream("Go"))
+        assert set(scripted.calls[-1].tools) == {"lookup_order", "web_search_preview"}
+
+    @pytest.mark.parametrize(
+        "rules",
+        [
+            (),
+            (PolicyRule("deny", PolicyEffect.DENY, tool="web_*"),),
+            (
+                PolicyRule(
+                    "some",
+                    PolicyEffect.ALLOW,
+                    tool="web_search_preview",
+                    conditions=(ArgumentCondition("query", ConditionOperator.EQ, "x"),),
+                ),
+            ),
+            (PolicyRule("review", PolicyEffect.REQUIRE_APPROVAL, tool="web_*"),),
+        ],
+        ids=["default-deny", "deny", "conditional", "approval"],
+    )
+    async def test_ungoverned_provider_tools_fail_closed(
+        self,
+        model: Callable[..., ScriptedChatModel],
+        barrier_store: SQLiteRuntimeStore,
+        rules: tuple[PolicyRule, ...],
+    ) -> None:
+        allow = PolicyRule("lookups", PolicyEffect.ALLOW, tool="lookup_order")
+        scripted = model(finish)
+        agent = self.react(scripted, governed(allow, *rules, store=barrier_store))
+        with pytest.raises(PolicyConfigurationError, match="web_search_preview"):
+            agent.invoke("Go")
+        with pytest.raises(PolicyConfigurationError, match="web_search_preview"):
+            await agent.ainvoke("Go")
+        assert scripted.calls == []
+
+    def test_unconditionally_allowed_provider_tools_are_offered(
+        self,
+        model: Callable[..., ScriptedChatModel],
+        barrier_store: SQLiteRuntimeStore,
+    ) -> None:
+        scripted = model(finish)
+        policy = governed(
+            PolicyRule("all", PolicyEffect.ALLOW, tool="*"), store=barrier_store
+        )
+        assert self.react(scripted, policy).invoke("Go").text == "done"
+        assert set(scripted.calls[-1].tools) == {"lookup_order", "web_search_preview"}
+
+    def test_consequential_and_unnamed_provider_tools_are_never_unmediated(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = PolicyManager(
+            policy=RuntimePolicy(
+                version="v", rules=(PolicyRule("all", PolicyEffect.ALLOW, tool="*"),)
+            ),
+            store=barrier_store,
+            namespace="tests",
+            organization_id="acme",
+            requested_by="agent",
+            consequential={"web_search_preview": "query"},
+        )
+        guard = ProviderToolGuard(policy)
+        run = RunContext("a", "r", threading.Event(), lambda *_: None)
+        for definition in (WEB_SEARCH, {"strict": True}):
+            request = SimpleNamespace(tools=[definition], override=None)
+            with pytest.raises(PolicyConfigurationError, match="provider-native"):
+                guard._governed(request, run)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("definition", "name"),
+        [
+            ({"type": "web_search_20250305", "name": "web_search"}, "web_search"),
+            ({"type": "function", "function": {"name": "f"}}, "f"),
+            ({"type": "code_interpreter"}, "code_interpreter"),
+            ({"type": " ", "name": ""}, None),
+        ],
+    )
+    def test_provider_tool_names(self, definition: dict[str, Any], name: str) -> None:
+        assert provider_tool_name(definition) == name
+
+    async def test_provider_executed_calls_count_against_the_budget(self) -> None:
+        reply = AIMessage(
+            content=[
+                {"type": "server_tool_call", "id": "s1", "name": "web", "args": {}},
+                {"type": "server_tool_call", "id": "s2", "name": "web", "args": {}},
+                {"type": "text", "text": "done"},
+            ]
+        )
+        guard = ProviderToolGuard()
+        request = SimpleNamespace(tools=[], override=lambda **_: request)
+        for response in (
+            reply,
+            ModelResponse(result=[reply]),
+            ExtendedModelResponse(model_response=ModelResponse(result=[reply])),
+        ):
+            budget = ToolBudget(limit=5)
+            run = RunContext(
+                "a", "r", threading.Event(), lambda *_: None, tool_budget=budget
+            )
+            with scoped(run):
+                assert (
+                    guard.wrap_model_call(request, lambda _, r=response: r) is response
+                )  # type: ignore[arg-type]
+
+                async def handler(_: Any, r: Any = response) -> Any:
+                    return r
+
+                assert await guard.awrap_model_call(request, handler) is response  # type: ignore[arg-type]
+            assert budget.used == 4
+        exhausted = RunContext(
+            "a", "r", threading.Event(), lambda *_: None, tool_budget=ToolBudget(1)
+        )
+        with scoped(exhausted), pytest.raises(LoopBudgetExceededError):
+            guard.wrap_model_call(request, lambda _: reply)  # type: ignore[arg-type]
+
+        async def answer(_: Any) -> Any:
+            return reply
+
+        assert guard.wrap_model_call(request, lambda _: reply) is reply  # type: ignore[arg-type]
+        assert await guard.awrap_model_call(request, answer) is reply  # type: ignore[arg-type]
+        unbudgeted = RunContext("a", "r", threading.Event(), lambda *_: None)
+        with scoped(unbudgeted):
+            assert guard.wrap_model_call(request, lambda _: reply) is reply  # type: ignore[arg-type]
+            assert await guard.awrap_model_call(request, answer) is reply  # type: ignore[arg-type]

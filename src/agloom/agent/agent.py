@@ -49,14 +49,18 @@ from agloom._runtime import (
 from agloom.agent._inputs import answer_message, normalize_input, shape_result
 from agloom.agent._recursion import RecursionSession
 from agloom.analysis.analyzer import TaskAnalyzer
-from agloom.capabilities._middleware import ToolRoutingMiddleware
+from agloom.capabilities._middleware import ProviderToolGuard, ToolRoutingMiddleware
 from agloom.capabilities.providers import MCPCapability, mcp_descriptors
 from agloom.capabilities.registry import (
     CapabilityDescriptor,
     CapabilityKind,
     CapabilityRegistry,
 )
-from agloom.capabilities.router import CapabilityRouter, CapabilitySelection
+from agloom.capabilities.router import (
+    CapabilityRouter,
+    CapabilitySelection,
+    unique_catalog,
+)
 from agloom.compiler.compiler import ArchitectureCompiler
 from agloom.errors import (
     AgloomError,
@@ -244,6 +248,7 @@ class Agent(Runnable[Any, Any]):
                 ToolRoutingMiddleware(),
                 *settings.middleware,
                 *policy_middleware,
+                ProviderToolGuard(settings.policy),
             ),
             workers=settings.workers,
             stages=settings.stages,
@@ -1078,16 +1083,25 @@ class Agent(Runnable[Any, Any]):
         MCP capabilities are asynchronous, so synchronous routing leaves them out.
         """
         return tuple(
-            descriptor
-            for descriptor in self._settings.registry.descriptors()
-            if descriptor.kind is not CapabilityKind.MCP and self._visible(descriptor)
+            unique_catalog(
+                [
+                    descriptor
+                    for descriptor in self._settings.registry.descriptors()
+                    if descriptor.kind is not CapabilityKind.MCP
+                    and self._visible(descriptor)
+                ]
+            )
         )
 
     async def _acatalog(self) -> tuple[CapabilityDescriptor, ...]:
         local = tuple(
-            descriptor
-            for descriptor in self._settings.registry.descriptors()
-            if self._visible(descriptor)
+            unique_catalog(
+                [
+                    descriptor
+                    for descriptor in self._settings.registry.descriptors()
+                    if self._visible(descriptor)
+                ]
+            )
         )
         if self._settings.mcp is None:
             return local
@@ -1316,7 +1330,7 @@ class Agent(Runnable[Any, Any]):
         context_text = compose_prompt(plan.notes, context)
         if plan.spec is None:
             run.emit(EventName.DIRECT_EXECUTION_STARTED, {})
-            direct = run.derive(tool_names=frozenset(), dynamic_tools={})
+            direct = run.without_tools()
             return _Execution(
                 runnable=self._direct,
                 input=self._direct_input(messages, context_text),
@@ -1325,7 +1339,9 @@ class Agent(Runnable[Any, Any]):
                 topology=None,
             )
         scoped_run = run.derive(
-            tool_names=plan.selection.tool_names, dynamic_tools=plan.dynamic_tools
+            tool_names=plan.selection.tool_names,
+            dynamic_tools=plan.dynamic_tools,
+            tools_offered=True,
         )
         topology = plan.spec.topology
         return _Execution(

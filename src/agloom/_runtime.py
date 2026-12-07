@@ -191,6 +191,7 @@ class RunContext:
     emit: Emit
     tool_names: frozenset[str] = frozenset()
     dynamic_tools: Mapping[str, BaseTool] = field(default_factory=dict)
+    tools_offered: bool = True
     tool_budget: ToolBudget | None = None
     pausable: bool = False
     depth: int = 0
@@ -218,6 +219,12 @@ class RunContext:
     def derive(self, **changes: Any) -> RunContext:
         """Return a copy with selected fields replaced."""
         return replace(self, **changes)
+
+    def without_tools(self) -> RunContext:
+        """Return a copy that offers the model no tools at all."""
+        return replace(
+            self, tool_names=frozenset(), dynamic_tools={}, tools_offered=False
+        )
 
 
 _SCOPE: ContextVar[RunContext | None] = ContextVar("agloom_scope", default=None)
@@ -259,13 +266,9 @@ def scoped(run: RunContext | None) -> Generator[None]:
 
 @contextmanager
 def tools_withheld() -> Generator[None]:
-    """Offer no tools to the model inside the block."""
+    """Offer no tools to the model inside the block, provider-native tools included."""
     run = current_run()
-    with scoped(
-        run.derive(tool_names=frozenset(), dynamic_tools={})
-        if run is not None
-        else None
-    ):
+    with scoped(run.without_tools() if run is not None else None):
         yield
 
 

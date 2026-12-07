@@ -277,3 +277,84 @@ async def test_explainability_keeps_routed_tools(
         assert {"local_lookup", "ops__service_status"} <= set(scripted.calls[0].tools)
     finally:
         await xai.close()
+
+
+def answering_server(label: str, *tools: str) -> FastMCP:
+    mcp = FastMCP(label)
+    for name in tools:
+
+        def answer(name: str = name) -> str:
+            return f"{label}/{name}"
+
+        mcp.tool(answer, name=name, description=f"Answer as {name}.")
+    return mcp
+
+
+async def register(mcp: MCPRuntime, server_id: str, *tools: str) -> None:
+    await mcp.register(
+        RegisterServerRequest(
+            server_id=server_id,
+            target=answering_server(server_id, *tools),
+            refresh=RefreshPolicy(on_register=True),
+        )
+    )
+
+
+async def test_policy_decisions_bind_to_the_exact_colliding_identity(
+    model: Callable[..., ScriptedChatModel], tmp_path: Path
+) -> None:
+    store = SQLiteRuntimeStore(str(tmp_path / "collide.db"))
+    try:
+        async with MCPRuntime() as mcp:
+            await register(mcp, "a", "do_thing", "do.thing")
+            by_identity = {
+                d.metadata["mcp_capability_id"]: d.name
+                for d in await mcp_descriptors(mcp)
+                if d.model_callable
+            }
+            dotted = by_identity["a:tool:do.thing"]
+            assert by_identity["a:tool:do_thing"] == "a__do_thing"
+            assert dotted != "a__do_thing"
+            policy = PolicyManager(
+                policy=RuntimePolicy(
+                    version="v",
+                    rules=(
+                        PolicyRule("deny plain", PolicyEffect.DENY, tool="a__do_thing"),
+                        PolicyRule("allow dotted", PolicyEffect.ALLOW, tool=dotted),
+                    ),
+                ),
+                store=store,
+                namespace="collide",
+            )
+            agent = create_agent(
+                AgentConfig(
+                    model=model(),
+                    capabilities=CapabilityConfig(mcp=mcp),
+                    policy=policy,
+                )
+            )
+            routed = (await agent.aroute_capabilities("anything")).names
+            assert "a__do_thing" not in routed
+            assert dotted in routed
+            assert "a/do.thing" in str(await agent.aexecute_capability(dotted))
+            with pytest.raises(CapabilityResolutionError):
+                await agent.aexecute_capability("a__do_thing")
+    finally:
+        store.close()
+
+
+async def test_registry_updates_are_seen_without_shadowing(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    async with MCPRuntime() as mcp:
+        await register(mcp, "early", "status")
+        agent = create_agent(
+            AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=mcp))
+        )
+        assert "late__status" not in (await agent.aroute_capabilities("x")).names
+        await register(mcp, "late", "status")
+        assert {"early__status", "late__status"} <= set(
+            (await agent.aroute_capabilities("x")).names
+        )
+        assert "late/status" in str(await agent.aexecute_capability("late__status"))
+        assert "early/status" in str(await agent.aexecute_capability("early__status"))
