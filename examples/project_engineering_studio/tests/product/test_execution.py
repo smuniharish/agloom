@@ -7,7 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 from agentbarrier.runtime import (
@@ -22,7 +22,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from backend.auth import Principal
 from backend.product.agent import MODEL_CALLS_PER_ITERATION
 from backend.product.execution import RunExecution
-from backend.product.governance import RELEASE_TOOL, default_policy
+from backend.product.governance import REBASE_TOOL, RELEASE_TOOL, default_policy
 from backend.product.jobs import JobQueue
 from backend.product.models import ProjectCreate, TaskCreate
 from backend.product.safety import RunWorkspace, SafeWorkspace
@@ -262,3 +262,50 @@ async def test_an_unsupported_pause_fails_the_run(tmp_path: Path) -> None:
     assert finished.proof.termination_reason == "unsupported_pause"
     assert "agloom.breakpoint" in finished.result["error"]
     assert not workspace.run_root.exists()
+
+
+async def test_a_stale_release_is_refused_until_rebased_and_approved_again(
+    tmp_path: Path,
+) -> None:
+    model = scripted(
+        tool_call(
+            "write_workspace_file", path="backend/pyproject.toml", content=MANIFEST
+        ),
+        tool_call("run_allowlisted_check", name="backend-test"),
+        tool_call(RELEASE_TOOL, summary="stale release"),
+        tool_call(REBASE_TOOL),
+        tool_call("run_allowlisted_check", name="backend-test"),
+        tool_call(RELEASE_TOOL, summary="rebased release"),
+        AIMessage(content="Release published."),
+    )
+    with services_for(
+        tmp_path, model, RecordingBoundary(), allow_releases()
+    ) as services:
+        run_id = await queued_run(services)
+        store = services.store
+        project_id = store.get_task(store.get_run(run_id).task_id).project_id
+        projects = services.settings.projects_root
+        # The run's copy is taken from the empty project; another release
+        # lands before the run publishes.
+        stale_base = RunWorkspace.open(projects, project_id, run_id).base_fingerprint
+        other = RunWorkspace.open(projects, project_id, uuid4())
+        other.workspace.write("README.md", "# Other release")
+        other.publish(store.publication_lock(project_id))
+
+        outcome = await RunExecution(services, run_id, TEST_PRINCIPAL).run()
+        run = store.get_run(run_id)
+        events = store.read_events(run_id)
+        actions = services.policy_store.list_actions()
+        active = SafeWorkspace(projects / str(project_id))
+
+    assert outcome == "completed"
+    [conflict] = [event for event in events if event["type"] == "publication_conflict"]
+    assert conflict["conflict"]["base_fingerprint"] == stale_base
+    types = [event["type"] for event in events]
+    assert types.index("publication_conflict") < types.index("rebased")
+    assert types.count("published") == 1
+    # The rebased release is a new release: it needed its own approval.
+    assert len(actions) == 2
+    assert active.inventory() == ["README.md", "backend/pyproject.toml"]
+    assert run.base_fingerprint == active.fingerprint()
+    assert run.result["release"]["fingerprint"] == active.fingerprint()

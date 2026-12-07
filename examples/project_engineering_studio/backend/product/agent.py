@@ -53,11 +53,11 @@ from langgraph.types import Command
 from mcp_capability_router import ExecuteRequest, MCPRuntime
 
 from ..auth import Principal
-from .governance import RELEASE_TOOL, policy_manager
+from .governance import REBASE_TOOL, RELEASE_TOOL, ReleaseCandidate, policy_manager
 from .looping import IterationListener, ValidationLoopObserver
 from .mcp import RUN_CODE_CAPABILITY
 from .models import LoopRun, Project, Task
-from .safety import RunWorkspace, WorkspaceViolation
+from .safety import PublicationConflict, RunWorkspace, WorkspaceViolation
 from .validation import ObjectiveValidator, release_is_current, validation_feedback
 
 _LOGGER = logging.getLogger(__name__)
@@ -92,7 +92,9 @@ Browser evidence is recorded only by validate_preview, which accepts exactly
 When every acceptance criterion passes, call publish_release once with a short
 summary of the release. A human reviewer approves every release before it
 replaces the project's workspace. Never call publish_release while a criterion
-fails.
+fails. If publish_release reports a conflict (another release replaced the
+project's workspace), call rebase_workspace, validate again, and call
+publish_release once more; the rebased release needs a new approval.
 """
 
 ObserverLike = Observer | Callable[[AgentEvent], object]
@@ -270,6 +272,48 @@ def build_agent(
     workspace = run_workspace.workspace
     validator = ObjectiveValidator(workspace)
     run_id = scope.run.id
+    candidate = ReleaseCandidate()
+
+    def _emit(event_type: str, **payload: Any) -> None:
+        try:
+            publish_event(run_id, event_type, **payload)
+        except Exception:
+            _LOGGER.exception(
+                "the %s event of run %s was not recorded", event_type, run_id
+            )
+
+    def _record_base(fingerprint: str) -> None:
+        try:
+            store.record_run_base(run_id, fingerprint)
+        except Exception:
+            # The workspace marker still records the base; a stale stored base
+            # only makes the next publication fail closed.
+            _LOGGER.exception("the base release of run %s was not recorded", run_id)
+
+    def _conflict(error: PublicationConflict) -> dict[str, Any]:
+        """Record a refused stale publication or rebase and explain the next step."""
+        conflict = {
+            "published": False,
+            "conflict": True,
+            "error": str(error),
+            "candidate_fingerprint": candidate.fingerprint,
+            "base_fingerprint": error.base,
+            "current_fingerprint": error.current,
+            "conflicting_paths": list(error.paths),
+            "detected_at": datetime.now(UTC).isoformat(),
+        }
+        workspace.write_conflict_marker(conflict)
+        _emit("publication_conflict", message=str(error), conflict=conflict)
+        return {
+            **conflict,
+            "next_step": (
+                f"call {REBASE_TOOL} to rebase onto the current release, "
+                "validate again, then call publish_release for a new approval"
+                if not error.paths
+                else "the files listed changed in the current release too; "
+                "the run cannot be rebased automatically"
+            ),
+        }
 
     @tool
     def inspect_workspace() -> str:
@@ -344,6 +388,37 @@ def build_agent(
         workspace.write_playwright_evidence(payload)
         return json.dumps(payload)
 
+    @tool(REBASE_TOOL)
+    def rebase_workspace() -> str:
+        """Rebase this run's files onto the project's current release.
+
+        Use it only after publish_release reported a conflict: another release
+        replaced the project's workspace since this run started. Changes of
+        the current release are merged into the workspace; the rebased release
+        must be validated again and needs a new approval.
+        """
+        try:
+            base = run_workspace.rebase(store.publication_lock(scope.project.id))
+        except PublicationConflict as error:
+            return json.dumps({"rebased": False, **_conflict(error)})
+        except WorkspaceViolation as error:
+            return json.dumps({"rebased": False, "error": str(error)})
+        _record_base(base)
+        _emit(
+            "rebased",
+            message="The run was rebased onto the current release; it needs "
+            "validation and a new approval.",
+            base_fingerprint=base,
+        )
+        return json.dumps(
+            {
+                "rebased": True,
+                "base_fingerprint": base,
+                "next_step": "call read_validation_feedback and repair failures, "
+                "then call publish_release for a new approval",
+            }
+        )
+
     @tool(RELEASE_TOOL)
     def publish_release(summary: str) -> str:
         """Publish the validated workspace as the project's new release.
@@ -352,7 +427,16 @@ def build_agent(
         approves each release before it replaces the project's workspace.
         """
         try:
+            approved = candidate.fingerprint
             fingerprint = workspace.fingerprint()
+            if approved is None or fingerprint != approved:
+                return json.dumps(
+                    {
+                        "published": False,
+                        "error": "the workspace changed after the release was "
+                        "approved; call publish_release again for a new approval",
+                    }
+                )
             failed = [
                 result.criterion_id
                 for result in validator.validate(scope.project.acceptance_criteria)
@@ -366,13 +450,18 @@ def build_agent(
                         "failed_criteria": failed,
                     }
                 )
+            run = store.get_run(run_id)
             files = run_workspace.publish(
                 store.publication_lock(scope.project.id),
-                expected_fingerprint=fingerprint,
+                expected_fingerprint=approved,
+                base_fingerprint=run.base_fingerprint if run is not None else None,
             )
+        except PublicationConflict as error:
+            return json.dumps(_conflict(error))
         except WorkspaceViolation as error:
             # Raised before the active workspace was touched: nothing published.
             return json.dumps({"published": False, "error": str(error)})
+        _record_base(fingerprint)
         indexed, failures = 0, 0
         for relative in files:
             try:
@@ -419,6 +508,7 @@ def build_agent(
                 run_allowlisted_check,
                 read_validation_feedback,
                 validate_preview,
+                rebase_workspace,
                 publish_release,
             ],
             system_prompt=SYSTEM_PROMPT.format(preview_url=preview_url),
@@ -436,6 +526,7 @@ def build_agent(
                 principal=scope.principal,
                 run_id=run_id,
                 workspace=workspace,
+                candidate=candidate,
             ),
             checkpoint=CheckpointConfig(
                 checkpointer=checkpointer, authorizer=TenantRunAuthorizer(store, run_id)

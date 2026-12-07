@@ -121,6 +121,10 @@ class RunExecution:
             services.execution_boundary,
             store.publication_lock(project.id),
         )
+        if run.base_fingerprint is None and run_workspace.base_fingerprint:
+            # The release the run builds on; a release is refused unless it is
+            # still active when the run publishes.
+            store.record_run_base(run.id, run_workspace.base_fingerprint)
         counter = UsageCounter()
         agent = build_agent(
             scope=scope,
@@ -216,6 +220,9 @@ class RunExecution:
         }
         if outcome.error is not None:
             result["error"] = f"{type(outcome.error).__name__}: {outcome.error}"
+        conflict = None if released else workspace.read_conflict_marker()
+        if conflict is not None:
+            result["publication_conflict"] = conflict
         await self._finish(run, status, proof, result, run_workspace)
         return status
 
@@ -389,4 +396,9 @@ def _terminal_message(status: str, result: dict[str, Any]) -> str:
         return "Run cancelled."
     if status == "rejected":
         return "The reviewer rejected the release."
+    if "publication_conflict" in result and not result.get("error"):
+        return (
+            "Another release replaced the project's workspace; this run's "
+            "release was refused as stale."
+        )
     return str(result.get("error") or "The loop budget ended before the objective.")

@@ -69,6 +69,7 @@ _REQUIRED_TABLES: dict[str, set[str]] = {
         "proof",
         "result",
         "approvals",
+        "base_fingerprint",
         "job_id",
         "idempotency_key",
         "created_at",
@@ -169,6 +170,7 @@ def _run(row: dict[str, Any]) -> LoopRun:
                 "proof",
                 "result",
                 "approvals",
+                "base_fingerprint",
                 "created_at",
                 "finished_at",
             )
@@ -560,6 +562,20 @@ class StudioStore:
             )
             yield
 
+    def record_run_base(self, run_id: UUID, fingerprint: str) -> LoopRun | None:
+        """Record the active release a run builds on (its copy, a rebase, or its
+        own publication); its next release is refused unless that release is
+        still active."""
+        tenant = current_principal().tenant_id
+        with self.connect() as db:
+            row = db.execute(
+                """UPDATE studio_loop_runs SET base_fingerprint=%s
+                   WHERE id=%s AND tenant_id=%s AND status = ANY(%s)
+                   RETURNING *""",
+                (fingerprint, run_id, tenant, list(_ACTIVE)),
+            ).fetchone()
+        return _run(row) if row else None
+
     def add_evidence(
         self,
         run_id: UUID,
@@ -900,6 +916,15 @@ class MemoryStudioStore:
             lock = self._publication_locks.setdefault(project_id, threading.Lock())
         with lock:
             yield
+
+    def record_run_base(self, run_id: UUID, fingerprint: str) -> LoopRun | None:
+        with self._lock:
+            run = self.get_run(run_id)
+            if run is None or run.status not in ACTIVE_RUN_STATUSES:
+                return None
+            updated = run.model_copy(update={"base_fingerprint": fingerprint})
+            self.runs[run_id] = updated
+            return updated
 
     def add_evidence(
         self,

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -29,7 +30,9 @@ from backend.product.agent import (
 from backend.product.governance import (
     CHECK_NAMES,
     POLICY_NAMESPACE,
+    REBASE_TOOL,
     RELEASE_TOOL,
+    ReleaseCandidate,
     approvals_from_interrupts,
     default_policy,
     load_policy,
@@ -64,6 +67,7 @@ from tests.product.support import PREVIEW_URL, scripted
         ),
         ("read_workspace_file", {"path": "README.md"}, PolicyEffect.ALLOW),
         ("inspect_workspace", {}, PolicyEffect.ALLOW),
+        (REBASE_TOOL, {}, PolicyEffect.ALLOW),
         ("read_validation_feedback", {}, PolicyEffect.ALLOW),
         *[
             ("run_allowlisted_check", {"name": name}, PolicyEffect.ALLOW)
@@ -138,6 +142,30 @@ def test_release_key_identifies_the_run_files_and_request(tmp_path: Path) -> Non
     assert release_key(uuid4(), workspace)({"summary": "v1"}) != select(
         {"summary": "v1"}
     )
+
+
+def test_release_key_binds_the_approval_to_the_candidate_and_its_rebases(
+    tmp_path: Path,
+) -> None:
+    projects = tmp_path / "projects"
+    project_id = uuid4()
+    SafeWorkspace(projects / str(project_id)).write("app.py", "print('v1')")
+    run = RunWorkspace.open(projects, project_id, uuid4())
+    run.workspace.write("app.py", "print('run')")
+    candidate = ReleaseCandidate()
+    select = release_key(uuid4(), run.workspace, candidate)
+    before = select({"summary": "v1"})
+    assert candidate.fingerprint == run.workspace.fingerprint()
+    assert candidate.fingerprint in before
+
+    # A newer release lands; rebasing the same candidate files still needs a
+    # new approval, because the rebased release replaces a different base.
+    other = RunWorkspace.open(projects, project_id, uuid4())
+    other.workspace.write("other.py", "print('other')")
+    other.publish(nullcontext())
+    run.rebase(nullcontext())
+    assert select({"summary": "v1"}) != before
+    assert candidate.fingerprint == run.workspace.fingerprint()
 
 
 def test_approval_interrupts_become_approval_records() -> None:
@@ -293,6 +321,7 @@ def test_build_agent_wires_the_policy_loop_and_tools(tmp_path: Path) -> None:
         "run_allowlisted_check",
         "read_validation_feedback",
         "validate_preview",
+        REBASE_TOOL,
         RELEASE_TOOL,
     }
     assert policy is not None
