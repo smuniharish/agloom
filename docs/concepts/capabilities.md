@@ -73,6 +73,15 @@ To use your own catalog implementation or pre-registered descriptors, pass a
 middleware tools, and application capabilities into it. The default is an
 [`InMemoryCapabilityRegistry`](../api/capabilities.md#agloom.InMemoryCapabilityRegistry).
 
+A `CapabilityKind.TOOL` descriptor that exists only in your registry,
+including one registered after the agent was created, is offered to the model
+when routing selects it. It runs through the same routing, budget, and policy
+middleware as a tool passed in `tools`. Its `value` must be a LangChain tool
+whose name equals the descriptor name; anything else fails with
+`ConfigurationError` when the descriptor is selected. With a policy, tool
+descriptors the policy hides are left out of routing, so they are never
+advertised.
+
 ## MCP servers
 
 MCP tools, resources, and prompts join the same catalog when you pass an

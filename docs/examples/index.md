@@ -1,6 +1,6 @@
 # Examples
 
-The repository ships 46 runnable example scripts and eleven reference
+The repository ships 46 runnable example scripts and seven reference
 applications. Every script runs against a live model and asserts facts about
 the result, so each one doubles as an end-to-end check of the feature it shows.
 

@@ -6,7 +6,9 @@ All notable changes to Agloom are documented in this file. The format follows
 
 ## [Unreleased]
 
-## [3.0.0] - 2026-12-04
+The changes below are planned for Agloom 3.0.0. That version has not been
+released: no tag or package exists yet, and the entries stay here until the
+maintainer publishes it.
 
 ### Breaking
 
@@ -178,8 +180,60 @@ All notable changes to Agloom are documented in this file. The format follows
   its `agloom.execution` span under the calling execution span, across
   observer instances. `ExecutionStarted` carries the caller's `parent_run_id`,
   which the span records as `agloom.parent_run.id`.
+- Swarm's `max_handoffs` counts peer-to-peer transfers only. The first peer's
+  turn is not a handoff, so a Swarm runs at most `max_handoffs + 1` peer turns;
+  a peer that hands off after the budget is spent finishes the run. Previously
+  the first turn consumed one handoff.
+- A model-callable `TOOL` descriptor registered only in a custom
+  `CapabilityRegistry`, including one registered after the agent was created,
+  is offered to the model and executes through the policy-governed tool path.
+  Previously routing could select it while the model could not call it. A
+  `TOOL` descriptor whose value is not a LangChain tool of the same name raises
+  `ConfigurationError`, and capabilities hidden by policy are not routed.
+- MCP tool names are collision-resistant. Names that are already valid and
+  unambiguous stay `<server>__<tool>`; any name that must be sanitized,
+  shortened, or would be ambiguous gets a 12-character digest of the original
+  server and tool identity. Two MCP capabilities can no longer silently share
+  a name, and an MCP tool whose name collides with a local capability raises
+  `ConfigurationError`. Policy rules that referenced a sanitized MCP tool name
+  must use the new name.
+- `BoundedCache`, shared by the skills and sufficiency integrations across
+  concurrent invocations, is thread-safe, and a size below one raises
+  `ConfigurationError`.
+- Reference applications:
+  - Engineering Evidence and Compliance requires bearer-token authentication
+    (`API_PRINCIPALS`). The reviewer is the authenticated principal, and
+    requesters cannot approve their own decisions. Records are isolated per
+    tenant. Browser navigation goes through an egress proxy that checks every
+    request, redirect, and resolved address, so private, loopback,
+    link-local, and metadata targets, alternate IP spellings, and DNS
+    rebinding are refused.
+  - Project Engineering Studio:
+    - The release inventory includes every file and refuses links, special
+      files, and oversized or non-portable entries instead of skipping them.
+    - Publication is staged, verified, and swapped atomically, with the
+      previous release restored on failure and interrupted publications
+      recovered.
+    - Stalled jobs consume retry attempts.
+    - The browser proxy also checks embedded IPv4 addresses and ports.
+  - The AG-UI and OpenUI applications release a thread when its client
+    disconnects or a request is rejected, and bound message history.
+  - The A2UI support desk and the AG-UI console render only http, https, and
+    mailto links from agent markdown.
+  - The workbench evicts idle conversations instead of refusing new ones, and
+    has no default review token.
+  - Internal error text is no longer returned to clients.
+  - Every frontend is served by unprivileged nginx with security headers, and
+    published ports bind to localhost.
 
-## [1.0.1] - 2026-10-06
+### Tooling
+
+- CI pins uv 0.13.13 (as does the Read the Docs build), audits the locked
+  runtime dependencies with pip-audit, and checks the wheel and sdist contents
+  with `scripts/check_dist.py`. Dependabot proposes weekly GitHub Actions and
+  uv updates.
+
+## 1.0.1 - 2026-10-06
 
 Agloom 1.0.1 redesigns the public API around standard LangChain and LangGraph
 contracts, adds policy-governed tools, and rebuilds Loop Engineering. Most
@@ -376,7 +430,5 @@ topologies; capability routing across LangChain tools, application services,
 and MCP; bounded recursion; Loop Engineering; checkpointing, human-in-the-loop,
 and streaming; and observers for structured logs, Prometheus, and Langfuse.
 
-[Unreleased]: https://github.com/smuniharish/agloom/compare/v3.0.0...HEAD
-[3.0.0]: https://github.com/smuniharish/agloom/compare/v1.0.1...v3.0.0
-[1.0.1]: https://github.com/smuniharish/agloom/compare/v1.0.0...v1.0.1
-[1.0.0]: https://github.com/smuniharish/agloom/releases/tag/v1.0.0
+[Unreleased]: https://github.com/smuniharish/agloom/commits/master
+[1.0.0]: https://pypi.org/project/agloom/1.0.0/
