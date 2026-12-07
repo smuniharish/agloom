@@ -23,6 +23,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
+          version: "0.13.13"
           python-version: "3.14"
           enable-cache: true
       - run: uv sync --locked --all-extras --all-groups
@@ -43,11 +44,28 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
+          version: "0.13.13"
           python-version: ${{ matrix.python-version }}
           enable-cache: true
       - run: uv sync --locked --all-extras --all-groups
       # Deprecation warnings are errors (pyproject.toml), and coverage must stay at 100%.
       - run: uv run pytest --cov --cov-report=term-missing
+
+  security:
+    name: Dependency vulnerability audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.13"
+          python-version: "3.14"
+          enable-cache: true
+      # Audits every runtime dependency, including optional extras, pinned by uv.lock.
+      - run: uv export --locked --all-extras --no-default-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
 
   package:
     name: Build and smoke-test the package
@@ -58,10 +76,12 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
+          version: "0.13.13"
           python-version: "3.14"
           enable-cache: true
       - run: uv build
       - run: uvx twine check --strict dist/*
+      - run: uv run --no-project python scripts/check_dist.py
       - name: Install the wheel in a clean environment
         run: |
           uv venv --no-project "$RUNNER_TEMP/wheel"
@@ -77,6 +97,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
+          version: "0.13.13"
           python-version: "3.14"
           enable-cache: true
       - run: uv sync --locked --no-default-groups --group docs
@@ -107,6 +128,7 @@ jobs:
           persist-credentials: false
       - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
         with:
+          version: "0.13.13"
           python-version: "3.14"
           enable-cache: true
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

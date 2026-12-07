@@ -11,8 +11,9 @@ build:
   jobs:
     create_environment:
       - asdf plugin add uv
-      - asdf install uv latest
-      - asdf global uv latest
+      # Pinned for reproducible builds; keep in step with CI's setup-uv version.
+      - asdf install uv 0.13.13
+      - asdf global uv 0.13.13
     install:
       - uv sync --locked --no-default-groups --group docs
     build:
