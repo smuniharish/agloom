@@ -58,21 +58,35 @@ governance policy, store, MCP setup, and router.
 - Ambiguous releases wait in `awaiting_reconciliation` until an operator
   reconciles them through the UI or API.
 - Release inventory: every file in the run workspace except the top-level
-  `.agloom` directory is part of the release. Links, junctions, special files,
-  files over 256,000 bytes, more than 500 files, non-portable names (reserved device
+  `.agloom` directory is part of the release. Writes accept only UTF-8 text
+  files of supported release types up to 256,000 bytes, outside `.agloom` and
+  generated directories, and never follow links. Links, junctions, special
+  files, binary or non-UTF-8 content, unsupported file types, files over
+  256,000 bytes, more than 500 files, non-portable names (reserved device
   names, `<>:"|?*\`, control characters, trailing dots/spaces), nested or
   case-variant `.agloom` directories, and generated directories
   (`.git`, `.venv`, `node_modules`, ...) are never skipped silently: the release
   gate refuses and names each offending file. The fingerprint is a SHA-256 over
-  the sorted, normalized `path + content hash` pairs, so deletions change it.
-- Publication stages the validated files next to the project workspace,
-  re-checks each file's hash, fsyncs, then swaps it in with renames while the
-  previous version is kept as a backup until the swap succeeds; an interrupted
-  publication is rolled back or completed on the next open/publish. A
-  per-project lock (Postgres advisory lock) serializes publications, a
-  publication whose base changed since the run started is refused, and
-  re-publishing the same fingerprint is a no-op. `publish_release` re-validates
-  every criterion against the exact fingerprint it publishes.
+  the sorted, normalized `path + content hash` pairs, so additions, changes,
+  and deletions all change it.
+- Approval is bound to the exact candidate fingerprint: changing any file
+  after approval, or rebasing, requires a new approval.
+- Publication re-inventories the run under the project lock and refuses
+  unless it still matches the approved fingerprint, copies exactly those files
+  to a staging directory, re-checks each file's hash, fsyncs, then swaps it in
+  with renames while the previous version is kept as a backup until the swap
+  succeeds; an interrupted publication is rolled back or completed on the next
+  open/publish. A per-project lock (Postgres advisory lock, shared by every
+  worker) serializes publications.
+- Stale releases: each run records the fingerprint of the active release it
+  started from. If another run published since, publication is refused with a
+  recorded `publication_conflict` instead of overwriting the newer release.
+  The agent's `rebase_workspace` tool merges the newer release's changes into
+  the run (refusing, and changing nothing, when both changed a file
+  differently); the rebased candidate is validated and approved again before
+  it can publish. Re-publishing the same fingerprint is a no-op, and
+  `publish_release` re-validates every criterion against the exact
+  fingerprint it publishes.
 - Acceptance criteria are validated on input: file/content targets are
   normalized workspace paths outside `.agloom`, command targets are allowlisted
   checks, and browser targets are http(s) URLs.
@@ -82,8 +96,16 @@ governance policy, store, MCP setup, and router.
 - Runs in *Loop Engineering* or *one-shot baseline* mode, with deterministic
   citation precision, coverage, and quality metrics and a per-iteration
   timeline (`EvidenceLoopObserver`).
-- `RefreshEngine` re-indexes `data/sources.json` revisions into pgvector;
-  the publication gate holds stale drafts back.
+- `RefreshEngine` re-indexes `data/sources.json` revisions into pgvector,
+  comparing the complete set of sources so added, changed, and deleted
+  sources are all detected; deleted sources are removed from the index. A
+  failed refresh is redone on retry, and repeating a refresh changes nothing.
+  The publication gate holds stale drafts back.
+- Published evidence is immutable: each citation is bound to a
+  content-addressed snapshot of the exact source (id, revision, URI, SHA-256,
+  and body, stored once per tenant and protected against updates and
+  deletes), so later edits or deletions of a source never change a published
+  run.
 - MCP: Filesystem (`workspace/evidence`), Everything, and Playwright in the
   isolated `browser` container, reached through a token-authenticated bridge
   that hides the unsafe code tool; Chromium traffic goes through an egress

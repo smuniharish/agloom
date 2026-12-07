@@ -26,11 +26,13 @@ from backend.evidence.models import (
     Accuracy,
     Approval,
     Iteration,
+    PublishedEvidence,
     RunRequest,
     RunView,
     Source,
     Synthesis,
     empty_accuracy,
+    source_content_hash,
 )
 from backend.evidence.store import Enqueue, RunState
 
@@ -246,6 +248,8 @@ class MemoryStore:
 
     def __init__(self, sources: Sequence[Source] = SOURCES) -> None:
         self.sources: dict[tuple[str, str], Source] = {}
+        self.snapshots: dict[tuple[str, str], Source] = {}
+        self.evidence: dict[UUID, list[PublishedEvidence]] = {}
         self._seed = [source.model_copy() for source in sources]
         self.runs: dict[UUID, _Run] = {}
         self.iterations: dict[UUID, dict[int, Iteration]] = {}
@@ -309,6 +313,20 @@ class MemoryStore:
             self.iterations[run_id][key]
             for key in sorted(self.iterations.get(run_id, {}))
         ]
+        if view.published_at is not None:
+            view.evidence = list(self.evidence.get(run_id, []))
+            view.sources = sorted(
+                (
+                    self.snapshots[(run.tenant_id, item.content_hash)]
+                    for item in {
+                        item.content_hash: item
+                        for item in view.evidence
+                        if item.content_hash
+                    }.values()
+                ),
+                key=lambda source: (source.id, source.revision),
+            )
+            return view
         cited = {
             citation.source_id
             for claim in (view.synthesis.claims if view.synthesis else [])
@@ -346,6 +364,14 @@ class MemoryStore:
             for (owner, _), source in sorted(self.sources.items())
             if owner == tenant
         ][:limit]
+
+    async def source_revisions(self) -> dict[str, str]:
+        tenant = self._tenant()
+        return {
+            source_id: source.revision
+            for (owner, source_id), source in self.sources.items()
+            if owner == tenant
+        }
 
     async def upsert_source(self, source: Source) -> bool:
         key = (self._tenant(), source.id)
@@ -440,6 +466,32 @@ class MemoryStore:
             raise LookupError(run_id)
         if run.view.published_at is None:
             self.publications.append(run_id)
+            records: list[PublishedEvidence] = []
+            for claim in synthesis.claims:
+                for citation in claim.citations:
+                    source = self.sources.get((run.tenant_id, citation.source_id))
+                    content_hash = None
+                    if source is not None:
+                        content_hash = source_content_hash(source)
+                        self.snapshots.setdefault(
+                            (run.tenant_id, content_hash),
+                            source.model_copy(update={"similarity": 1}),
+                        )
+                    records.append(
+                        PublishedEvidence(
+                            claim_id=claim.id,
+                            source_id=citation.source_id,
+                            quote=citation.quote,
+                            valid=source is not None
+                            and citation.quote.casefold() in source.body.casefold(),
+                            source_revision=source.revision if source else None,
+                            source_uri=source.uri if source else None,
+                            content_hash=content_hash,
+                        )
+                    )
+            self.evidence[run_id] = sorted(
+                records, key=lambda item: (item.claim_id, item.source_id, item.quote)
+            )
             run.view.published_at = datetime.now(UTC)
             run.view.status = "approved"
             run.view.objective_state = "validated"

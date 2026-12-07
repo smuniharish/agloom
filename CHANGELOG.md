@@ -228,9 +228,24 @@ maintainer publishes it.
   - Project Engineering Studio:
     - The release inventory includes every file and refuses links, special
       files, and oversized or non-portable entries instead of skipping them.
+      Workspace writes accept only UTF-8 text of supported release types
+      within the size limit, never follow links, and cannot reach `.agloom`.
     - Publication is staged, verified, and swapped atomically, with the
       previous release restored on failure and interrupted publications
-      recovered.
+      recovered. It re-inventories the run under the project lock and copies
+      exactly the approved file set, so files added or changed after
+      approval are never published.
+    - A run that started from an older release than the active one is
+      refused with a recorded `publication_conflict` instead of overwriting
+      the newer release. The new `rebase_workspace` tool merges the newer
+      release, and approval is bound to the exact candidate fingerprint and
+      rebase, so a changed or rebased candidate needs a new approval.
+    - Evidence refresh detects deleted sources and removes them from the
+      index, and a failed refresh is redone on retry.
+    - Published evidence is bound to immutable, content-addressed source
+      snapshots (revision, URI, SHA-256, and body) per tenant, so editing or
+      deleting a source never changes a published run. Migrations `0002` and
+      `0003` add the snapshots and the run's base release; both downgrade.
     - Stalled jobs consume retry attempts.
     - The browser proxy also checks embedded IPv4 addresses and ports, and
       the browser's WebRTC is restricted to proxied connections (the

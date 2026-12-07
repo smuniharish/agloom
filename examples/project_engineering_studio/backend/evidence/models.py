@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from datetime import datetime
 from typing import Literal
 from uuid import UUID
@@ -30,6 +32,26 @@ class Source(BaseModel):
     body: str
     retrieved_at: datetime | None = None
     similarity: float = Field(default=1, ge=0, le=1)
+
+
+def source_content_hash(source: Source) -> str:
+    """Stable SHA-256 of a source's identity, revision, and exact content.
+
+    It addresses the immutable snapshot that published evidence cites.
+    """
+    canonical = json.dumps(
+        {
+            "id": source.id,
+            "title": source.title,
+            "uri": source.uri,
+            "revision": source.revision,
+            "body": source.body,
+        },
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class Citation(BaseModel):
@@ -105,6 +127,22 @@ class Approval(BaseModel):
     note: str | None = None
 
 
+class PublishedEvidence(BaseModel):
+    """One published citation, bound to the source snapshot it was verified on.
+
+    Evidence published before snapshots existed has no `content_hash`,
+    `source_revision`, or `source_uri`.
+    """
+
+    claim_id: str
+    source_id: str
+    quote: str
+    valid: bool
+    source_revision: str | None = None
+    source_uri: str | None = None
+    content_hash: str | None = None
+
+
 class RunView(BaseModel):
     id: UUID
     objective: str
@@ -119,6 +157,7 @@ class RunView(BaseModel):
     accuracy: Accuracy
     timeline: list[Iteration] = Field(default_factory=list)
     sources: list[Source] = Field(default_factory=list)
+    evidence: list[PublishedEvidence] = Field(default_factory=list)
     approval: Approval | None = None
     published_at: datetime | None = None
     created_at: datetime
