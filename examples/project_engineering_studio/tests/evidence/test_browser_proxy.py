@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import shutil
 import socket
+import subprocess
 import sys
 from pathlib import Path
 
@@ -436,3 +439,32 @@ async def test_unreachable_destinations_answer_bad_gateway(monkeypatch):
     async with proxy:
         response = await request(proxy.sockets[0].getsockname()[1], "http://a.example/")
     assert response.startswith(b"HTTP/1.1 502 Bad Gateway")
+
+
+WRAPPER = Path(__file__).resolve().parents[2] / "browser-service" / "chromium.sh"
+
+
+@pytest.mark.skipif(shutil.which("sh") is None, reason="needs a POSIX shell")
+def test_chromium_wrapper_restricts_webrtc_to_the_proxy(tmp_path):
+    env = {**os.environ, "EVIDENCE_BROWSER_PROXY": "http://127.0.0.1:9"}
+    profile = tmp_path / "profile"
+    # The real browser exists only in the image, so the final exec fails here;
+    # the profile must already be seeded by then.
+    subprocess.run(
+        ["sh", WRAPPER.as_posix(), f"--user-data-dir={profile.as_posix()}"],
+        env=env,
+        capture_output=True,
+        check=False,
+    )
+    preferences = json.loads((profile / "Default" / "Preferences").read_text())
+    assert preferences == {"webrtc": {"ip_handling_policy": "disable_non_proxied_udp"}}
+
+    refused = subprocess.run(
+        ["sh", WRAPPER.as_posix(), "--version"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert refused.returncode == 64
+    assert "--user-data-dir" in refused.stderr
