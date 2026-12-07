@@ -117,7 +117,10 @@ is reported, and the model evaluator never overrides them.
 
 ## Budgets across pauses
 
-Usage is recorded when an iteration finishes. An iteration resumed after an
-approval, a breakpoint, or a crash counts its own tool calls and active time,
-and continues with the tool-call budget that remained when the iteration
-started.
+With a checkpointer, each tool call is recorded durably in the thread's
+checkpoints as it finishes. An iteration resumed after an approval, a
+reconciliation, a breakpoint, or a crash keeps the calls that finished before
+it stopped, so it continues with exactly the remaining tool-call budget. A
+call that was still running when it stopped is admitted and run again on
+resume, so declare side-effecting tools consequential. Active time is counted
+from the resume; time spent waiting for a human never counts.

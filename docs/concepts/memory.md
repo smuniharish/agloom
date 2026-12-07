@@ -102,8 +102,9 @@ pause kind, the values each one accepts, and agents embedded in another graph.
 - **The plan.** The routed capabilities and the selected topology are recorded
   once per execution. A resumed run continues the plan it paused in, at every
   recursion depth, instead of analyzing the task again.
-- **Budgets.** A resumed iteration counts only its usage from the resume
-  onward against the [loop budgets](limits.md#loop-budgets). Resuming starts a
+- **Budgets.** Tool calls that finished before a pause or crash stay counted
+  against the [loop budgets](limits.md#loop-budgets); active time is counted
+  from the resume, and time spent waiting is never counted. Resuming starts a
   new invocation with a fresh [recursion](limits.md#recursion) budget.
 
 ## Long-running work

@@ -196,7 +196,23 @@ maintainer publishes it.
   server and tool identity. Two MCP capabilities can no longer silently share
   a name, and an MCP tool whose name collides with a local capability raises
   `ConfigurationError`. Policy rules that referenced a sanitized MCP tool name
-  must use the new name.
+  must use the new name. A tool whose own name ends like a digest always gets
+  a digest, so a server cannot publish a tool that impersonates another
+  server's digest-qualified name, and the router and agent catalogs reject two
+  capabilities with the same name, including ones supplied by a custom
+  `CapabilityRegistry`, with a `ConfigurationError` instead of keeping one of
+  them.
+- A consequential tool that raises after it started is held for operator
+  reconciliation whatever the exception type, including Agloom errors such as
+  `ConfigurationError` raised by application tools. Outcomes are classified by
+  whether the action started, not by the exception class, so a failure before
+  the tool runs still leaves no unknown outcome, and an interrupted action is
+  never run twice.
+- A reconciled result is passed to the model in full. Stored tool results use
+  an explicit envelope, so an operator-reconciled JSON object with its own
+  `content` or `status` keys, such as
+  `{"content": "Refund confirmed", "refund_id": "RF-9"}`, keeps every field.
+  Results stored by 1.0 still decode.
 - `BoundedCache`, shared by the skills and sufficiency integrations across
   concurrent invocations, is thread-safe, and a size below one raises
   `ConfigurationError`.
@@ -229,6 +245,29 @@ maintainer publishes it.
   - Internal error text is no longer returned to clients.
   - Every frontend is served by unprivileged nginx with security headers, and
     published ports bind to localhost.
+
+### Security
+
+- Provider-native tools, such as tool definitions passed as dictionaries that
+  the model provider executes itself, are governed. They are never offered to
+  a run whose tools are withheld (`tools_withheld()` and direct execution).
+  With a `PolicyManager`, a provider-native tool is offered only when the
+  policy allows every call of it unconditionally and it is not declared
+  consequential; otherwise the model call fails with a
+  `PolicyConfigurationError` before the model is contacted, because Agloom
+  cannot check arguments, ask for approval, or reconcile a call that runs at
+  the provider. Provider-executed calls count against the loop's tool-call
+  budget.
+
+### Documentation
+
+- `SECURITY.md` lists 1.0.x as the supported stable line and states that 3.0.0
+  is unreleased.
+- Loop Engineering, memory, and limits pages describe durable tool-call
+  accounting across pauses and crashes, re-execution of interrupted calls, and
+  which time counts against `max_duration`.
+- The policy-writing guide documents the governance guarantees and limitations
+  of provider-native tools.
 
 ### Tooling
 

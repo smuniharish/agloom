@@ -2,10 +2,15 @@
 
 ## Supported versions
 
-| Version | Supported |
-| --- | --- |
-| 1.0.x | Yes |
-| Earlier releases | No |
+| Version | Status | Security fixes |
+| --- | --- | --- |
+| 1.0.x | Latest stable release | Yes |
+| 3.0.0 | In development, not yet released | Fixed on the development branch before release |
+| Earlier releases | Unsupported | No |
+
+Only published releases are supported. 3.0.0 is under development and has not
+been released; do not run unreleased builds in production. When 3.0.0 is
+published, it becomes the supported line and this table is updated.
 
 Security fixes are released as patch versions of the latest supported line.
 Upgrade to the newest patch release before reporting an issue.
@@ -41,7 +46,11 @@ denies for every call are never offered to the model. Policy enforcement is
 the innermost layer around each tool, so every call that reaches the tool,
 including retries by other middleware, passes through it. Capability routing
 additionally refuses calls to tools that were not offered for the request, but
-it is not an authorization mechanism; the policy is.
+it is not an authorization mechanism; the policy is. Provider-native tools,
+which the model provider executes itself, cannot be checked per call, so with
+a policy they are offered only when the policy allows every call of them
+unconditionally and they are not consequential; otherwise the model call
+fails closed. They are never offered when tools are withheld.
 
 **Approvals.** Rules can require a human decision. Decisions are made in
 agentbarrier (API, CLI, dashboard, or Slack), not by the agent, and are bound

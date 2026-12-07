@@ -100,15 +100,19 @@ await runtime.register(
 
 Tool names stay exactly `<server_id>__<tool>` when both parts use only
 letters, digits, `_`, and `-`, the server id contains no `__` and does not end
-with `_`, and the name fits in 64 characters. Otherwise unsupported characters
-become `_` and a 12-character digest of the original server id and tool name
-is appended, for example `my_server__do_thing_3f1c0a9b2e7d`. The name is
-deterministic, so it does not change when other servers are added, and two
-different tools never share a name: if two capabilities still map to one
-name, the request fails with `ConfigurationError` instead of one replacing the
-other. An MCP tool whose name matches a capability already in the registry is
-rejected the same way. Use these names in policy rules and capability filters.
-MCP capabilities are also matched by their original name and title when the
+with `_`, the tool name does not itself end like a digest (`_` followed by 12
+hexadecimal characters), and the name fits in 64 characters. Otherwise
+unsupported characters become `_` and a 12-character digest of the original
+server id and tool name is appended, for example
+`my_server__do_thing_3f1c0a9b2e7d`. The name is deterministic, so it does not
+change when other servers are added, and two different tools never share a
+name: if two capabilities still map to one name, the request fails with
+`ConfigurationError` instead of one replacing the other. An MCP tool whose
+name matches a capability already in the registry is rejected the same way.
+Use these names in policy rules and capability filters; execution always
+reaches the exact original server and tool, whose identities are kept in the
+descriptor's `mcp_server_id` and `mcp_capability_id` metadata. MCP
+capabilities are also matched by their original name and title when the
 router ranks by name.
 
 ## Policies for MCP tools
