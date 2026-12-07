@@ -829,6 +829,30 @@ def test_release_inventory_enforces_file_size_and_count_bounds(tmp_path, monkeyp
         workspace.inventory()
 
 
+def test_inventory_over_the_limit_blocks_fingerprint_and_publication(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr(SafeWorkspace, "MAX_INVENTORY_FILES", 3)
+    projects, project_id, active = _project_with_run(
+        tmp_path, {"a.txt": "v1", "b.txt": "v1"}
+    )
+    before = _snapshot(active.root)
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("c.txt", "v1")
+    at_limit = attempt.workspace.fingerprint()
+    assert attempt.workspace.fingerprint() == at_limit
+    assert len(attempt.workspace.inventory()) == 3
+
+    # A file beyond the limit is never dropped from the release set: the
+    # inventory fails closed, so the change cannot be validated or published.
+    attempt.workspace.write("d.txt", "beyond the limit")
+    with pytest.raises(ReleaseInventoryError, match="the limit is 3"):
+        attempt.workspace.fingerprint()
+    with pytest.raises(ReleaseInventoryError, match="the limit is 3"):
+        attempt.publish(_unguarded(), expected_fingerprint=at_limit)
+    assert _snapshot(active.root) == before
+
+
 def test_release_inventory_rejects_links_without_following_them(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
