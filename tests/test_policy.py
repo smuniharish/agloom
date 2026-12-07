@@ -26,6 +26,7 @@ from agentbarrier.runtime import (
     PolicyRule,
     RuntimePolicy,
     RuntimeReconciliation,
+    RuntimeStatus,
     SQLiteRuntimeStore,
 )
 from hypothesis import given, settings
@@ -70,6 +71,7 @@ from agloom import (
     TopologyConfig,
     create_agent,
 )
+from agloom.errors import RecursionLimitError
 from agloom.policy._middleware import PolicyMiddleware
 from agloom.policy._visibility import certainly_denied
 from helpers import Call, EventLog, ScriptedChatModel, allow_threads, tool_call
@@ -139,6 +141,17 @@ def flaky_refund(request_id: str) -> str:
 @pytest.fixture(autouse=True)
 def _reset_executed() -> None:
     executed.clear()
+
+
+# Errors a tool may raise after it caused side effects; Agloom errors included,
+# since tools can run nested agents or other Agloom components.
+TOOL_ERRORS = (
+    ConfigurationError("bad downstream configuration"),
+    CapabilityResolutionError("downstream capability missing"),
+    ExecutionError("nested agent failed"),
+    RecursionLimitError("nested recursion limit"),
+    ValueError("payment provider unavailable"),
+)
 
 
 def manager(
@@ -356,6 +369,72 @@ class TestDirectExecution:
         with pytest.raises(ActionOutcomeUnknown) as retried:
             await policy.aexecute("refund", arguments, succeeding)
         assert retried.value.__cause__ is None
+
+    @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
+    def test_tool_errors_of_any_type_leave_the_outcome_unknown(
+        self, barrier_store: SQLiteRuntimeStore, error: Exception
+    ) -> None:
+        policy = manager(barrier_store)
+        effects: list[str] = []
+
+        def charge_then_fail() -> str:
+            effects.append("charged")
+            raise error
+
+        arguments = {"request_id": "e-1", "amount": 1}
+        with pytest.raises(ActionOutcomeUnknown) as unknown:
+            policy.execute("refund", arguments, charge_then_fail)
+        assert unknown.value.__cause__ is error
+        assert barrier_store.get_action(unknown.value.action.action_id).status == (
+            RuntimeStatus.UNKNOWN
+        )
+        with pytest.raises(ActionOutcomeUnknown):
+            policy.execute("refund", arguments, charge_then_fail)
+        assert effects == ["charged"]
+
+    @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
+    async def test_async_tool_errors_of_any_type_leave_the_outcome_unknown(
+        self, barrier_store: SQLiteRuntimeStore, error: Exception
+    ) -> None:
+        policy = manager(barrier_store)
+
+        async def failing() -> str:
+            raise error
+
+        with pytest.raises(ActionOutcomeUnknown) as unknown:
+            await policy.aexecute("refund", {"request_id": "e-2", "amount": 1}, failing)
+        assert unknown.value.__cause__ is error
+
+    def test_failures_before_execution_leave_no_unknown_outcome(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = manager(
+            barrier_store, consequential={"refund": "request_id", "export": "target"}
+        )
+        with pytest.raises(PolicyConfigurationError, match="must be a string"):
+            policy.execute("refund", {"amount": 1}, lambda: "never")
+        with pytest.raises(ApprovalRequired):
+            policy.execute("export", {"target": "s3"}, lambda: "never")
+        with pytest.raises(ApprovalRequired):
+            policy.execute("refund", {"request_id": "big", "amount": 500}, lambda: "x")
+        assert barrier_store.list_actions(status=RuntimeStatus.UNKNOWN) == ()
+
+    def test_interrupted_operations_are_never_run_twice(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = manager(barrier_store)
+        effects: list[str] = []
+
+        def interrupted() -> str:
+            effects.append("charged")
+            raise KeyboardInterrupt
+
+        arguments = {"request_id": "i-1", "amount": 1}
+        with pytest.raises(KeyboardInterrupt):
+            policy.execute("refund", arguments, interrupted)
+        with pytest.raises((ActionInProgress, ActionOutcomeUnknown)):
+            policy.execute("refund", arguments, lambda: effects.append("again"))
+        assert effects == ["charged"]
 
     @pytest.mark.parametrize(
         ("selector", "arguments", "message"),
@@ -733,6 +812,24 @@ class TestAgentEnforcement:
             ),
             ("Refund RF-9 issued", "Refund RF-9 issued"),
             ({"refund_id": "RF-9"}, '{"refund_id": "RF-9"}'),
+            (
+                {"content": "Refund confirmed", "refund_id": "RF-9"},
+                '{"content": "Refund confirmed", "refund_id": "RF-9"}',
+            ),
+            (
+                {"content": "held", "status": "pending"},
+                '{"content": "held", "status": "pending"}',
+            ),
+            (
+                {"content": {"status": "ok", "items": [{"content": "x"}]}},
+                '{"content": {"items": [{"content": "x"}], "status": "ok"}}',
+            ),
+            (
+                {"content": "ok", "status": "success", "agloom_tool_result": 2},
+                '{"agloom_tool_result": 2, "content": "ok", "status": "success"}',
+            ),
+            ([{"content": "a"}, "b"], '[{"content": "a"}, "b"]'),
+            ({"note": "Rückerstattung"}, '{"note": "Rückerstattung"}'),
         ],
     )
     def test_reconciled_results_are_replayed_to_the_model(
@@ -897,6 +994,71 @@ class TestReconciliation:
         assert answer.text == "final: wire TX-2 sent"
         assert attempts == ["TX-2", "TX-2"]
         assert EventName.ACTION_EXECUTED in events.names
+
+    @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
+    def test_agent_tool_errors_of_any_type_pause_for_reconciliation(
+        self,
+        barrier_store: SQLiteRuntimeStore,
+        model: Callable[..., ScriptedChatModel],
+        saver: Any,
+        events: EventLog,
+        error: Exception,
+    ) -> None:
+        attempts: list[str] = []
+
+        @tool
+        def send_wire(transfer_id: str) -> str:
+            """Send a bank wire."""
+            attempts.append(transfer_id)
+            raise error
+
+        agent = self.agent(barrier_store, model, saver, send_wire, "TX-E", events)
+        config = thread(f"t-wire-{type(error).__name__}")
+        with pytest.raises(ExecutionPaused) as paused:
+            agent.invoke("Wire TX-E", config)
+        payload = paused.value.interrupts[0].value
+        assert payload["type"] == RECONCILIATION_INTERRUPT
+        assert payload["error"] == type(error).__name__
+        barrier_store.reconcile(
+            payload["action_id"],
+            RuntimeReconciliation.COMMITTED,
+            resolved_by="ops",
+            reason="the bank statement lists the wire",
+            result={"content": "Wire confirmed", "wire_id": "W-9"},
+        )
+        answer = agent.resume(config)
+        assert json.loads(answer.text.removeprefix("final: ")) == {
+            "content": "Wire confirmed",
+            "wire_id": "W-9",
+        }
+        assert attempts == ["TX-E"]
+
+    @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
+    async def test_async_agent_tool_errors_of_any_type_pause_for_reconciliation(
+        self,
+        barrier_store: SQLiteRuntimeStore,
+        model: Callable[..., ScriptedChatModel],
+        saver: Any,
+        events: EventLog,
+        error: Exception,
+    ) -> None:
+        attempts: list[str] = []
+
+        @tool
+        async def send_wire(transfer_id: str) -> str:
+            """Send a bank wire."""
+            attempts.append(transfer_id)
+            raise error
+
+        agent = self.agent(barrier_store, model, saver, send_wire, "TX-A", events)
+        config = thread(f"t-awire-{type(error).__name__}")
+        with pytest.raises(ExecutionPaused) as paused:
+            await agent.ainvoke("Wire TX-A", config)
+        payload = paused.value.interrupts[0].value
+        assert payload["error"] == type(error).__name__
+        with pytest.raises(ExecutionPaused):
+            await agent.aresume(config)
+        assert attempts == ["TX-A"]
 
 
 @tool
