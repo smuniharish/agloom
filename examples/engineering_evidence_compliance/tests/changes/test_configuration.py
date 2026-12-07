@@ -54,8 +54,11 @@ def test_the_investigator_registers_its_own_pinned_servers(tmp_path: Path) -> No
     assert browser[browser.index("--proxy-server") + 1] == PROXY
 
 
-def test_installed_servers_run_without_downloads() -> None:
-    targets = server_targets(settings(MCP_SERVER_LAUNCHER="installed"), PROXY)
+def test_installed_servers_run_without_downloads(tmp_path: Path) -> None:
+    configured = settings(
+        MCP_SERVER_LAUNCHER="installed", BROWSER_OUTPUT_DIR=str(tmp_path)
+    )
+    targets = server_targets(configured, PROXY)
 
     command = targets[PLAYWRIGHT]["mcpServers"][PLAYWRIGHT]["command"]
     assert Path(command).stem == "playwright-mcp"

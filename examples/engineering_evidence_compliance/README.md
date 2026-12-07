@@ -169,9 +169,12 @@ hosts (`host` or `host:port`) the browsers may reach anyway; compose sets it to
 link-local, metadata, multicast, or unspecified ones. `TARGET_SITE_URL` must
 itself pass the policy.
 
-Residual risk: Chromium WebRTC can send UDP outside the HTTP proxy. The audited
-pages are untrusted, so run the backend on a network whose egress firewall also
-blocks internal ranges.
+WebRTC cannot route around the proxy: each browser start gets a fresh profile
+whose `webrtc.ip_handling_policy` preference is `disable_non_proxied_udp`, and
+the launch also passes `--force-webrtc-ip-handling-policy=disable_non_proxied_udp`
+(Chrome, Edge, and Chromium read the preference; Chromium's headless shell reads
+only the switch). WebRTC then gathers no UDP candidates and can reach peers
+only over TCP through the proxy, where the same policy applies.
 
 Changes policy (`backend/changes/governance.py`, version
 `engineering-change-2026-10`):
@@ -370,7 +373,7 @@ The local audit target is `http://127.0.0.1:8080/compliance/`.
 | `EGRESS_INTERNAL_HOSTS` | empty (compose: `target-site`) | Comma-separated `host` or `host:port` entries the browsers may reach although they are not public. |
 | `EGRESS_MAX_REDIRECTS` | `5` | Redirect hops followed when checking an audited URL. |
 | `MCP_SERVER_LAUNCHER` | `npx` | `installed` runs preinstalled server executables. |
-| `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. |
+| `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. Each area's profile is recreated under `BROWSER_OUTPUT_DIR` on every start. |
 | `METRICS_ENABLED` | `false` | Turns on the structured log, OpenTelemetry, and Langfuse observers. |
 | `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_INSECURE`, `OTEL_SERVICE_NAME` | unset; `true` for `http://`; `engineering-evidence-compliance` | OTLP gRPC export. Nothing is exported without an endpoint. |
 | `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, `LANGFUSE_BASE_URL` | | Langfuse tracing. Set both keys or neither. |

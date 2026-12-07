@@ -56,8 +56,10 @@ def test_the_auditor_registers_its_own_pinned_servers(tmp_path: Path) -> None:
     assert targets[EVERYTHING]["mcpServers"][EVERYTHING]["args"][-1] == "stdio"
 
 
-def test_installed_servers_run_without_downloads() -> None:
-    configured = settings(MCP_SERVER_LAUNCHER="installed")
+def test_installed_servers_run_without_downloads(tmp_path: Path) -> None:
+    configured = settings(
+        MCP_SERVER_LAUNCHER="installed", BROWSER_OUTPUT_DIR=str(tmp_path)
+    )
     targets = server_targets(configured, PROXY)
 
     server = targets[FILESYSTEM]["mcpServers"][FILESYSTEM]
