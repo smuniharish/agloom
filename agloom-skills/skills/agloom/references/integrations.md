@@ -104,6 +104,9 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 | `RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()), max_results=8)` | retrievalloom | `CapabilityConfig(router=...)` |
 | `sandbox_tool(Sandbox(backend=...), policy=...)` | isolattice | `tools=` |
 
+- `SkillsMiddleware` appends registered skill instructions to the system
+  message; the user's message only selects them. Register only reviewed skills,
+  never end-user, external, or tool-produced content.
 - `SufficiencyMiddleware` ends the run with clarifying questions when the
   request lacks required information; no model call is made.
 - `ResourceAdmissionMiddleware`: a rejected model call raises `ExecutionError`;

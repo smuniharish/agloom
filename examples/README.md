@@ -130,3 +130,5 @@ Shared pieces used by the applications:
   local monitoring.
 - [`keycloak/`](keycloak/): the identity provider bootstrap for the
   applications that sign users in.
+- [`verification/`](verification/): browser screenshots of the UI
+  applications, referenced from their READMEs.

@@ -127,3 +127,7 @@ arguments.
 | [`examples/observability`](https://github.com/smuniharish/agloom/tree/master/examples/observability) | An OpenTelemetry Collector, Prometheus with alert rules, Grafana with the Agloom Runtime dashboard, and a self-hosted Langfuse. Configure it in the repository's `.env` and start it with `podman compose --env-file .env -f examples/observability/compose.yaml up -d` (or `docker compose`). See [Observability integrations](../integrations/observability.md). |
 | [`examples/keycloak`](https://github.com/smuniharish/agloom/tree/master/examples/keycloak) | The Keycloak realm bootstrap script used by the Compose files of the applications that sign users in. |
 | [`examples/policies`](https://github.com/smuniharish/agloom/tree/master/examples/policies) | The versioned agentbarrier JSON policy loaded by `42_policy_custom_rules.py`. |
+| [`examples/verification`](https://github.com/smuniharish/agloom/tree/master/examples/verification) | Browser screenshots of the UI reference applications, referenced by their READMEs as verification evidence. |
+
+These directories support the scripts and applications; they are not
+applications themselves.

@@ -4,16 +4,18 @@
 
 | Version | Status | Security fixes |
 | --- | --- | --- |
-| 1.0.x | Latest stable release | Yes |
-| 3.0.0 | In development, not yet released | Fixed on the development branch before release |
-| Earlier releases | Unsupported | No |
+| 1.0.x | Latest published release line (1.0.0 on PyPI) | Yes |
+| 3.0.0 | In development on `master`, not yet released | Fixed on `master` before release |
+| Earlier than 1.0.0 | Unsupported | No |
 
-Only published releases are supported. 3.0.0 is under development and has not
-been released; do not run unreleased builds in production. When 3.0.0 is
-published, it becomes the supported line and this table is updated.
+Only versions published on [PyPI](https://pypi.org/project/agloom/) are
+supported. 3.0.0 is under development and has not been released; do not run
+unreleased builds in production. Version 1.0.1 was never published; its
+changes are part of 3.0.0. When 3.0.0 is published, it becomes the supported
+line and this table is updated.
 
-Security fixes are released as patch versions of the latest supported line.
-Upgrade to the newest patch release before reporting an issue.
+Security fixes are released as patch versions of the supported line. Upgrade
+to the newest patch release before reporting an issue.
 
 ## Reporting a vulnerability
 
@@ -66,14 +68,18 @@ the action is held for operator reconciliation in agentbarrier rather than
 repeated; a checkpointed run pauses until the action is reconciled. Every
 action and every reconciliation leaves a hash-chained audit receipt.
 
-**Checkpoint authorization.** A checkpointer cannot be configured without a
-`checkpoint_authorizer`. Every invocation, stream, resume, and state read must
-name a `thread_id` that the authorizer accepts, so one caller cannot read or
-resume another caller's thread. Checkpoints contain only JSON-compatible values
+**Checkpoint authorization.** A checkpointer cannot be configured without an
+authorizer: `CheckpointConfig(checkpointer=..., authorizer=...)` requires both.
+The authorizer is a callable that receives the `thread_id` and returns whether
+the current caller may use it. Every invocation, stream, resume, and state read
+must name a `thread_id` that the authorizer accepts, so one caller cannot read
+or resume another caller's thread. Checkpoints contain only JSON-compatible values
 and LangChain messages and work with LangGraph's strict serialization.
 
 **Prompt-injection hygiene.** Trusted instructions come only from
-`system_prompt` and your topology configuration. Input messages may contain
+`system_prompt`, your topology configuration, and, when you add
+`SkillsMiddleware`, the skills registered in the `SkillManager` your
+application owns. Input messages may contain
 only user and assistant turns, so callers cannot inject system instructions or
 forge tool results. Task-analysis notes, Loop Engineering context (evaluator
 feedback, previous results, errors), and human feedback are passed to the
@@ -82,6 +88,19 @@ analysis treats the request and the capability inventory as untrusted data.
 Analysis can never grant a capability: requested actions that no available
 tool can perform are passed to the model as actions it must not claim to have
 performed.
+
+**Skill instructions.** `SkillsMiddleware` uses the latest user message only
+as a search query: it selects skills from the application's `SkillManager`
+and appends the registered instructions of those skills to the system
+message. The user's text, tool results, and other messages are never copied
+into the system message, and tool results and assistant messages are not used
+to select skills. Registered skill instructions are therefore system-level
+instructions, and they are trustworthy only when your application controls
+their provenance and content. Register only skills you have reviewed. Do not
+register skill content supplied by end users, fetched from external sources,
+or produced by tools or models without the same review you would give
+`system_prompt`; use discovery `filters` (for example, a required tag) to
+restrict which registered skills an agent can select.
 
 **Bounded execution.** Recursion depth, child executions, parallel fan-out,
 plan length, handoffs, wall-clock time, loop iterations, active duration, and
@@ -98,7 +117,8 @@ tool arguments; apply your data-handling rules to them.
 in `CheckpointConfig(authorizer=...)`; give every tool the narrowest policy it needs;
 declare side-effecting tools consequential; isolate code execution and file
 access in sandboxes; treat tool results, retrieved content, and MCP servers as
-untrusted; and keep dependencies up to date.
+untrusted; register only reviewed skills in the `SkillManager` you give
+`SkillsMiddleware`; and keep dependencies up to date.
 
 ## Release integrity
 

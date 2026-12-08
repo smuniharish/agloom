@@ -51,7 +51,8 @@ tools you already know.
 **Untrusted text stays data.** Task analysis notes, loop feedback, and previous
 results reach the model as clearly labelled data in the user turn, never as
 system instructions. Input messages may contain only user and assistant turns;
-trusted instructions belong in `system_prompt`.
+trusted instructions belong in `system_prompt` and in reviewed skills your
+application registers for `SkillsMiddleware`.
 
 **Your application owns infrastructure.** Agloom runs inside your process. You
 choose the model, the checkpointer, the policy store, the job queue, and the

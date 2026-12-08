@@ -326,9 +326,10 @@ treat MCP servers and their outputs as untrusted. See
 - The agentbarrier CLI reads database connection strings from a named
   environment variable (`--postgres-dsn-env`), so they never appear on the
   command line.
-- Put trusted instructions only in `system_prompt` and topology configuration.
-  Agloom rejects system and tool messages in input, so callers cannot inject
-  instructions or forge tool results.
+- Put trusted instructions only in `system_prompt`, topology configuration,
+  and reviewed skills registered with `SkillsMiddleware`. Agloom rejects system
+  and tool messages in input, so callers cannot inject instructions or forge
+  tool results.
 - Treat tool results, retrieved documents, and MCP outputs as untrusted. Keep
   consequential actions behind policy: injected text can ask for a refund, but
   it cannot approve one.
