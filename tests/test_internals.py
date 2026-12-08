@@ -26,6 +26,7 @@ from agloom import (
 from agloom._runtime import (
     RunContext,
     ToolBudget,
+    ToolUsageLedger,
     configured_run,
     current_run,
     scoped,
@@ -64,6 +65,51 @@ class TestRuntime:
         assert budget.used == 1
         with pytest.raises(LoopBudgetExceededError, match="budget of 1"):
             budget.consume()
+
+    @pytest.mark.parametrize("backend", ["memory", "sqlite"])
+    def test_tool_usage_ledger_restores_the_highest_count_per_namespace(
+        self, backend: str, tmp_path: Any
+    ) -> None:
+        import sqlite3
+
+        from langgraph.checkpoint.memory import InMemorySaver
+        from langgraph.checkpoint.sqlite import SqliteSaver
+
+        connection = sqlite3.connect(tmp_path / "ledger.db", check_same_thread=False)
+        saver: Any = InMemorySaver() if backend == "memory" else SqliteSaver(connection)
+
+        def ledger(thread: str, namespace: str) -> ToolUsageLedger:
+            return ToolUsageLedger(
+                saver,
+                {"configurable": {"thread_id": thread, "checkpoint_ns": namespace}},
+            )
+
+        first = ledger("t1", "agloom_iteration:a")
+        try:
+            for count in (2, 11, 3):
+                first.record(count)
+            assert first.load() == 11
+            assert ledger("t1", "agloom_iteration:a").load() == 11
+            assert ledger("t1", "agloom_iteration:b").load() == 0
+            assert ledger("t2", "agloom_iteration:a").load() == 0
+            assert ToolBudget(11, first.load(), first).used == 11
+            with pytest.raises(LoopBudgetExceededError):
+                ToolBudget(11, first.load(), first).consume()
+        finally:
+            connection.close()
+
+    async def test_tool_usage_ledger_async_matches_sync(self) -> None:
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        saver = InMemorySaver()
+        config: Any = {"configurable": {"thread_id": "t", "checkpoint_ns": "it"}}
+        ledger = ToolUsageLedger(saver, config)
+        assert await ledger.aload() == 0
+        budget = ToolBudget(5, await ledger.aload(), ledger)
+        budget.consume()
+        budget.consume()
+        await asyncio.gather(budget.asettle(), budget.asettle())
+        assert await ledger.aload() == ledger.load() == 2
 
     def test_run_context(self) -> None:
         run = run_context()
