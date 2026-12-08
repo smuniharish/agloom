@@ -29,10 +29,13 @@ what a deployment must still decide.
   must name a `thread_id` the authorizer accepts, so one caller cannot read or
   resume another caller's thread.
 - **Prompt-injection hygiene.** Trusted instructions come only from
-  `system_prompt` and your topology configuration. Input messages may contain
+  `system_prompt`, your topology configuration, and the skills registered in
+  the `SkillManager` you give `SkillsMiddleware`. Input messages may contain
   only user and assistant turns. Task-analysis notes, loop feedback, and human
   feedback are passed to the model as labelled data, never as system
-  instructions, and analysis can never grant a capability.
+  instructions, and analysis can never grant a capability. `SkillsMiddleware`
+  uses the user's message only to select registered skills; the message, tool
+  results, and other content are never copied into the system message.
 - **Fail-closed A2A.** The A2A executor rejects unauthenticated callers before
   the agent runs, and each conversation runs on a thread derived from the
   tenant, the caller, and the A2A context, so callers never share
@@ -55,6 +58,7 @@ what a deployment must still decide.
 | Side effects | Declare side-effecting tools consequential, with an idempotency key that identifies the real-world action. |
 | Execution and files | Isolate code execution and file access in sandboxes. |
 | Untrusted content | Treat tool results, retrieved content, and MCP servers as untrusted. Capability routing is not an authorization mechanism; the policy is. |
+| Skills | Skill instructions become system instructions. Register only reviewed skills in the `SkillManager` you give `SkillsMiddleware`, never content from end users, external sources, or tool output; use discovery filters to limit what an agent can select. |
 | A2A | Mount the handler behind authentication middleware, and pass `authorize=` to restrict which callers may use the agent. Use `allow_anonymous=True` only for trusted, private deployments. |
 | Traces | Callback-based observers, such as Langfuse, can record prompts and tool arguments; apply your data-handling rules to them. |
 | Dependencies | Keep dependencies up to date, and pin versions in your application. |

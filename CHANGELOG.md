@@ -276,8 +276,11 @@ maintainer publishes it.
 
 ### Documentation
 
-- `SECURITY.md` lists 1.0.x as the supported stable line and states that 3.0.0
-  is unreleased.
+- `SECURITY.md` lists 1.0.x (1.0.0 on PyPI) as the supported line, states that
+  3.0.0 is unreleased and that 1.0.1 was never published, names the checkpoint
+  authorizer by its API (`CheckpointConfig(authorizer=...)`), and documents
+  skill instructions registered for `SkillsMiddleware` as a trusted
+  instruction source whose provenance the application must control.
 - Loop Engineering, memory, and limits pages describe durable tool-call
   accounting across pauses and crashes, re-execution of interrupted calls, and
   which time counts against `max_duration`.
@@ -292,6 +295,8 @@ maintainer publishes it.
   uv updates.
 
 ## 1.0.1 - 2026-10-06
+
+Version 1.0.1 was never published to PyPI; its changes ship in 3.0.0.
 
 Agloom 1.0.1 redesigns the public API around standard LangChain and LangGraph
 contracts, adds policy-governed tools, and rebuilds Loop Engineering. Most

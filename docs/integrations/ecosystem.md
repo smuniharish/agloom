@@ -55,6 +55,13 @@ Serving and calling agents over A2A is covered in [A2A](a2a.md).
 and appends their instructions to the system prompt of every model call.
 Results are cached per message.
 
+The user's message is only a search query. What reaches the system prompt is
+the instructions registered in your `SkillManager`, so treat them like
+`system_prompt`: register only skills your application has reviewed, and never
+register content supplied by end users, fetched from external sources, or
+produced by tools. Pass `filters` to restrict the skills an agent can select;
+see [Security](../project/security.md).
+
 ```python
 from skill_manager import SkillManager
 

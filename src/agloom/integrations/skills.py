@@ -32,6 +32,10 @@ class SkillsMiddleware(AgentMiddleware):
     The `SkillManager` API is asynchronous: run the agent with `ainvoke`,
     `astream`, or `ainvoke_loop`. The application owns the manager's lifecycle.
 
+    Registered skill instructions become system instructions, so register only
+    skills whose content the application controls. The user's message selects
+    skills but is never copied into the system message.
+
     Args:
         manager: The skill manager to discover skills in.
         top_k: Maximum number of skills discovered per request.
