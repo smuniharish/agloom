@@ -84,9 +84,11 @@ jobs:
       - run: uv run --no-project python scripts/check_dist.py
       - name: Install the wheel in a clean environment
         run: |
+          version="$(uv version --short)"
           uv venv --no-project "$RUNNER_TEMP/wheel"
           uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
-          "$RUNNER_TEMP/wheel/bin/python" -c "import sys, agloom; assert agloom.__version__ == sys.argv[1], agloom.__version__; assert agloom.create_a2a_agent_card and agloom.OpenTelemetryObserver" "$(uv version --short)"
+          cd "$RUNNER_TEMP"
+          "$RUNNER_TEMP/wheel/bin/python" "$GITHUB_WORKSPACE/scripts/check_installed.py" "$version"
 
   docs:
     name: Documentation

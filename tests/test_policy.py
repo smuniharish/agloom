@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, ClassVar
 
 import pytest
 from agentbarrier import Decision
 from agentbarrier.errors import (
+    ActionBindingError,
     ActionInProgress,
     ActionOutcomeUnknown,
     ApprovalRejected,
@@ -51,6 +55,9 @@ from langchain_core.tools import (
 from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, field_validator
 
+from action_crash import ARGUMENTS as CRASH_ARGUMENTS
+from action_crash import CRASH_EXIT_CODE
+from action_crash import policy as crash_policy
 from agloom import (
     APPROVAL_INTERRUPT,
     RECONCILIATION_INTERRUPT,
@@ -1059,6 +1066,266 @@ class TestReconciliation:
         with pytest.raises(ExecutionPaused):
             await agent.aresume(config)
         assert attempts == ["TX-A"]
+
+
+ACTION_CRASH = Path(__file__).with_name("action_crash.py")
+
+
+class TestExecutionGuarantees:
+    """At-most-once execution, replay, and reconciliation across real crashes."""
+
+    LEASE = 3.0
+
+    @staticmethod
+    def crash(
+        stage: str, flavor: str, directory: Path, lease: float
+    ) -> tuple[str, Path]:
+        store, ledger = directory / "barrier.db", directory / "ledger.txt"
+        environment = {
+            **os.environ,
+            "PYTHONPATH": os.pathsep.join(
+                [str(ACTION_CRASH.parent), os.environ.get("PYTHONPATH", "")]
+            ),
+        }
+        arguments = [stage, flavor, str(store), str(ledger), str(lease)]
+        process = subprocess.run(
+            [sys.executable, str(ACTION_CRASH), *arguments],
+            capture_output=True,
+            text=True,
+            timeout=120,
+            env=environment,
+            check=False,
+        )
+        assert process.returncode == CRASH_EXIT_CODE, process.stderr
+        return str(store), ledger
+
+    @staticmethod
+    def effects(ledger: Path) -> int:
+        return len(ledger.read_text("utf-8").splitlines()) if ledger.exists() else 0
+
+    @staticmethod
+    def unknown_after_lease(
+        policy: PolicyManager, operation: Callable[[], str]
+    ) -> ActionOutcomeUnknown:
+        deadline = time.monotonic() + 60
+        while True:
+            try:
+                policy.execute("refund", CRASH_ARGUMENTS, operation)
+            except ActionInProgress:
+                assert time.monotonic() < deadline, "the execution lease never expired"
+                time.sleep(0.1)
+            except ActionOutcomeUnknown as unknown:
+                return unknown
+            else:
+                pytest.fail("an action with an unknown outcome ran again")
+
+    @pytest.mark.parametrize("flavor", ["sync", "async"])
+    def test_a_crash_before_the_claim_leaves_an_action_that_runs_once(
+        self, flavor: str, tmp_path: Path
+    ) -> None:
+        path, ledger = self.crash("before_claim", flavor, tmp_path, self.LEASE)
+        store = SQLiteRuntimeStore(path)
+        try:
+            (pending,) = store.list_actions(status=RuntimeStatus.PENDING)
+            store.decide(pending.action_id, Decision.APPROVE, decided_by="alice")
+            policy = crash_policy(store, approvals=True)
+            runs: list[str] = []
+
+            def refund() -> str:
+                runs.append("refund")
+                return "refunded"
+
+            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert runs == ["refund"]
+            assert self.effects(ledger) == 0
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("flavor", ["sync", "async"])
+    def test_a_crash_after_the_effect_is_never_retried_and_is_reconciled(
+        self, flavor: str, tmp_path: Path
+    ) -> None:
+        path, ledger = self.crash("after_effect", flavor, tmp_path, self.LEASE)
+        assert self.effects(ledger) == 1
+        store = SQLiteRuntimeStore(path)
+        try:
+            policy = crash_policy(store, approvals=False)
+            retries: list[str] = []
+
+            def retry() -> str:
+                retries.append("refund")
+                return "refunded again"
+
+            (running,) = store.list_actions(status=RuntimeStatus.EXECUTING)
+            unknown = self.unknown_after_lease(policy, retry)
+            assert unknown.action.action_id == running.action_id
+            assert store.get_action(running.action_id).status is RuntimeStatus.UNKNOWN
+            with pytest.raises(ActionOutcomeUnknown):
+                policy.execute("refund", CRASH_ARGUMENTS, retry)
+
+            store.reconcile(
+                running.action_id,
+                RuntimeReconciliation.COMMITTED,
+                resolved_by="ops",
+                reason="the payment provider lists refund R-1",
+                result="refund R-1 confirmed by the provider",
+            )
+            confirmed = "refund R-1 confirmed by the provider"
+            assert policy.execute("refund", CRASH_ARGUMENTS, retry) == confirmed
+            assert retries == []
+            assert self.effects(ledger) == 1
+        finally:
+            store.close()
+
+    @pytest.mark.parametrize("flavor", ["sync", "async"])
+    def test_a_crash_before_the_effect_runs_again_only_after_reconciliation(
+        self, flavor: str, tmp_path: Path
+    ) -> None:
+        path, ledger = self.crash("before_effect", flavor, tmp_path, self.LEASE)
+        store = SQLiteRuntimeStore(path)
+        try:
+            policy = crash_policy(store, approvals=False)
+            runs: list[str] = []
+
+            def refund() -> str:
+                runs.append("refund")
+                return "refunded"
+
+            unknown = self.unknown_after_lease(policy, refund)
+            assert runs == []
+            store.reconcile(
+                unknown.action.action_id,
+                RuntimeReconciliation.NOT_COMMITTED,
+                resolved_by="ops",
+                reason="the payment provider has no refund R-1",
+            )
+            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert runs == ["refund"]
+            assert self.effects(ledger) == 0
+        finally:
+            store.close()
+
+    def test_not_committed_actions_need_a_fresh_approval(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = manager(barrier_store)
+        arguments = {"request_id": "big", "amount": 500}
+        with pytest.raises(ApprovalRequired) as pending:
+            policy.execute("refund", arguments, lambda: "never")
+        action_id = pending.value.action.action_id
+        barrier_store.decide(action_id, Decision.APPROVE, decided_by="alice")
+        runs: list[str] = []
+
+        def lost() -> str:
+            runs.append("refund")
+            raise TimeoutError("the provider did not answer")
+
+        with pytest.raises(ActionOutcomeUnknown):
+            policy.execute("refund", arguments, lost)
+        barrier_store.reconcile(
+            action_id,
+            RuntimeReconciliation.NOT_COMMITTED,
+            resolved_by="ops",
+            reason="the provider has no refund",
+        )
+        with pytest.raises(ApprovalRequired) as again:
+            policy.execute("refund", arguments, lambda: "never")
+        assert again.value.action.action_id == action_id
+        assert runs == ["refund"]
+        barrier_store.decide(action_id, Decision.APPROVE, decided_by="bob")
+        assert policy.execute("refund", arguments, lambda: "paid") == "paid"
+        assert policy.execute("refund", arguments, lambda: "again") == "paid"
+
+    LEASED: ClassVar[dict[str, Any]] = {"request_id": "slow", "amount": 1}
+
+    @staticmethod
+    def leased(directory: Path) -> SQLiteRuntimeStore:
+        return SQLiteRuntimeStore(
+            str(directory / "barrier.db"), execution_lease_seconds=0.2
+        )
+
+    def test_calls_outliving_their_lease_fail_closed(self, tmp_path: Path) -> None:
+        store = self.leased(tmp_path)
+        try:
+            policy = manager(store)
+            runs: list[str] = []
+            started = threading.Event()
+
+            def slow() -> str:
+                runs.append("refund")
+                started.set()
+                time.sleep(1)
+                return "refunded"
+
+            with ThreadPoolExecutor(1) as pool:
+                running = pool.submit(policy.execute, "refund", self.LEASED, slow)
+                assert started.wait(10)
+                time.sleep(0.3)
+                with pytest.raises(ActionOutcomeUnknown):
+                    policy.execute("refund", self.LEASED, lambda: runs.append("dup"))
+                with pytest.raises(ActionOutcomeUnknown) as unknown:
+                    running.result(timeout=10)
+            action = store.get_action(unknown.value.action.action_id)
+            assert action.status is RuntimeStatus.UNKNOWN
+            assert runs == ["refund"]
+        finally:
+            store.close()
+
+    async def test_async_calls_outliving_their_lease_fail_closed(
+        self, tmp_path: Path
+    ) -> None:
+        store = self.leased(tmp_path)
+        try:
+            policy = manager(store)
+            runs: list[str] = []
+            started = asyncio.Event()
+
+            async def slow() -> str:
+                runs.append("refund")
+                started.set()
+                await asyncio.sleep(1)
+                return "refunded"
+
+            async def duplicate() -> str:
+                runs.append("dup")
+                return "refunded twice"
+
+            running = asyncio.ensure_future(
+                policy.aexecute("refund", self.LEASED, slow)
+            )
+            await asyncio.wait_for(started.wait(), 10)
+            await asyncio.sleep(0.3)
+            with pytest.raises(ActionOutcomeUnknown):
+                await policy.aexecute("refund", self.LEASED, duplicate)
+            with pytest.raises(ActionOutcomeUnknown) as unknown:
+                await running
+            action = store.get_action(unknown.value.action.action_id)
+            assert action.status is RuntimeStatus.UNKNOWN
+            assert runs == ["refund"]
+        finally:
+            store.close()
+
+    def test_reusing_a_key_for_different_arguments_is_refused(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = manager(barrier_store)
+        runs: list[float] = []
+
+        def refund(amount: float) -> Callable[[], float]:
+            def run() -> float:
+                runs.append(amount)
+                return amount
+
+            return run
+
+        assert (
+            policy.execute("refund", {"request_id": "k", "amount": 1}, refund(1)) == 1
+        )
+        with pytest.raises(ActionBindingError):
+            policy.execute("refund", {"request_id": "k", "amount": 2}, refund(2))
+        assert runs == [1]
 
 
 @tool

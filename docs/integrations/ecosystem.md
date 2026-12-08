@@ -10,7 +10,7 @@ sandbox), opens it, and closes it when it shuts down; Agloom never closes it.
 | --- | --- | --- |
 | [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([A2A](a2a.md)) |
 | [agxai](https://pypi.org/project/agxai/) | Evidence, decisions, and explanations | `ObservabilityConfig(explainability=...)` ([Observability](../concepts/observability.md#explainability)) |
-| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies and exactly-once actions | `policy=` ([Policies and approvals](../concepts/policies.md)) |
+| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies and idempotent actions | `policy=` ([Policies and approvals](../concepts/policies.md)) |
 | [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([MCP](mcp.md)) |
 | [feedback-manager](https://pypi.org/project/feedback-manager/) | Human and evaluator feedback for loops | `feedback=` ([Loop Engineering](../concepts/loop-engineering.md)) |
 | [refresh-engine](https://pypi.org/project/refresh-engine/) | Reloading stale sources between iterations | `refresh=` ([Loop Engineering](../concepts/loop-engineering.md)) |

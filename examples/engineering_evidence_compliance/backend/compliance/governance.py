@@ -3,7 +3,7 @@
 agentbarrier evaluates the rules in order, the first matching rule wins, and
 anything no rule allows is denied. Evidence collection is read-only; the
 browser opens only http(s) pages. Publishing an audit is a consequential action
-recorded exactly once per audit, and certifying a site as compliant (`pass`)
+recorded at most once per audit, and certifying a site as compliant (`pass`)
 waits for a compliance officer.
 """
 

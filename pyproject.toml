@@ -119,8 +119,13 @@ agloom = { workspace = true }
 [tool.uv.build-backend]
 module-name = "agloom"
 source-include = ["tests/**", "CHANGELOG.md", "SECURITY.md"]
-# The examples and skills are not distributed, so neither are their checks.
-source-exclude = ["tests/test_examples.py", "tests/test_skill.py"]
+# The examples, skills, and packaging scripts are not distributed, so neither
+# are their checks.
+source-exclude = [
+  "tests/test_examples.py",
+  "tests/test_skill.py",
+  "tests/test_check_dist.py",
+]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

@@ -63,7 +63,8 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
     ---
 
     Allow, deny, or require approval for every tool call. Consequential tools
-    run exactly once per business key and leave audit receipts.
+    run at most once per business key, replay their results, and leave audit
+    receipts.
 
     [:octicons-arrow-right-24: Policies and approvals](concepts/policies.md)
 
@@ -113,7 +114,7 @@ Agloom fits applications that:
 - serve varied requests, some of which need real orchestration and many of
   which do not;
 - call tools with business consequences that must be allowed, approved, and
-  executed exactly once;
+  run at most once, with unknown outcomes held for reconciliation;
 - run long or multi-step work that must stop for explicit, auditable reasons;
 - combine local tools, internal services, MCP servers, and other agents behind
   one consistent runtime.

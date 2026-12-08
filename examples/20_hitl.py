@@ -6,7 +6,7 @@ needs review pauses the run with `ExecutionPaused`; its payload lists the
 `action_requests` (tool name and arguments). `agent.resume(config,
 {"decisions": [...]})` continues with `approve`, `edit` (an `edited_action`),
 or `reject` (a message for the model). For approvals bound to exact arguments
-with exactly-once execution, use the `PolicyManager` (examples 41-44).
+with idempotent, at-most-once execution, use the `PolicyManager` (examples 41-44).
 
 Static breakpoints (`interrupt_before`/`interrupt_after` with one explicit
 `pattern`) are debugging stops between topology nodes: the run pauses with a

@@ -3,7 +3,7 @@
 This guide shows how to govern an agent's tool calls with a
 [`PolicyManager`](../api/policy.md#agloom.PolicyManager): write rules in
 Python or JSON, match on arguments, declare tools with side effects so they
-run exactly once, route approvals to reviewers, and test the rules. Read
+run at most once per business key, route approvals to reviewers, and test the rules. Read
 [Policies and approvals](../concepts/policies.md) for the model behind it.
 
 **Goal:** an agent whose tools run only when your rules allow them, with
@@ -131,8 +131,11 @@ that cannot be loaded raises
 Declare every tool with real-world side effects in `consequential=`, mapped to
 its business idempotency key: the identity of the action in your domain, not
 of the model's call. Consequential tools are durably mediated by agentbarrier:
-approvals are bound to the exact arguments, the tool runs exactly once per
-key, and every action has an audit receipt.
+approvals are bound to the exact arguments, the tool runs at most once per
+key, repeats replay its recorded result, and every action has an audit
+receipt. Pass the same key to the downstream system so the external effect
+is idempotent too; see
+[Execution guarantees](../concepts/policies.md#execution-guarantees).
 
 ```python
 consequential = {
@@ -295,7 +298,7 @@ an approval, or allows only for some arguments, stops the model call with a
 `PolicyConfigurationError` before the model is contacted. Provider-native tools
 are never offered when tools are withheld, and each call the provider runs
 counts against the loop's tool-call budget. Prefer a local tool whenever the
-action needs argument checks, approvals, or exactly-once execution.
+action needs argument checks, approvals, or idempotent execution.
 
 To run application code outside a tool call under the same rules, use
 `policy.execute(tool_name, arguments, operation)` (or `aexecute`), or

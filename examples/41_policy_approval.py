@@ -1,10 +1,10 @@
-"""Approvals: pause for a human, then execute exactly once, or never.
+"""Approvals: pause for a human, then run at most once, or never.
 
 Declare consequential tools with a business idempotency key. A
 `REQUIRE_APPROVAL` rule pauses the run with the action bound to its exact
 arguments (`ExecutionPaused`, interrupt type `APPROVAL_INTERRUPT`). A reviewer
 decides in agentbarrier (`store.decide(...)` here; also its CLI, API, or
-dashboard), and `agent.resume()` executes an approved call exactly once;
+dashboard), and `agent.resume()` runs an approved call at most once;
 repeating it replays the stored result. Rejected actions never run.
 
 Run:

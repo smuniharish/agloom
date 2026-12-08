@@ -8,11 +8,16 @@ therefore decides on the resolved IP addresses, not on the URL text:
 - hostnames are parsed like a browser parses them, so decimal (`2130706433`),
   octal (`0177.0.0.1`), hexadecimal (`0x7f.1`), and short (`127.1`) IPv4
   forms, bracketed IPv6, and trailing dots name the address they denote;
-- every resolved address must be public unicast: loopback, private, CGNAT,
-  link-local (including cloud metadata), unique-local, multicast, unspecified,
-  reserved, IPv4-mapped, and NAT64/6to4 addresses that embed them are refused;
-- hosts the operator lists in `EGRESS_INTERNAL_HOSTS` may resolve to private
-  or loopback addresses, never to link-local, metadata, or multicast ones.
+- every resolved address must be public unicast. Every block in the IANA IPv4
+  and IPv6 Special-Purpose Address Registries is refused (loopback, private,
+  CGNAT, link-local including cloud metadata, unique-local, documentation,
+  benchmarking, IPv4-mapped, 6to4, Teredo, SRv6, and the rest), as are
+  multicast and the deprecated IPv4-compatible and site-local blocks. A NAT64
+  address `64:ff9b::/96` is judged by the IPv4 address it embeds;
+- hosts the operator lists in `EGRESS_INTERNAL_HOSTS` may also resolve to
+  private-use (RFC 1918), unique-local, or loopback addresses, and to nothing
+  else that is not public: never link-local, metadata, CGNAT, documentation,
+  translation, or any other special-purpose address.
 
 `EgressProxy` is the enforcement point. Both Playwright MCP browsers send every
 request through it (navigations, redirects, subresources, and WebSockets). It
@@ -20,6 +25,16 @@ resolves each destination when it connects, checks all of its addresses, and
 connects to a checked address, so a DNS answer that changes between checks
 (DNS rebinding) cannot reach a refused address. `UrlPolicy.follow` checks a URL
 and each redirect hop before the browser opens it, up to a maximum hop count.
+
+The proxy accepts only unambiguous HTTP/1.x request framing (RFC 9110 and RFC
+9112): one request line of a token method, a target, and `HTTP/1.0` or
+`HTTP/1.1`; header fields with token names and no control characters; at most
+one Content-Length value (repeats must be identical); no Transfer-Encoding; and
+a body no larger than `MAX_REQUEST_BODY`. Anything else is answered before an
+upstream connection is opened. The upstream request carries the single
+Content-Length the proxy verified. Each upstream connection serves exactly one
+request and is closed with the client connection, so no response framing can
+carry over into another request.
 """
 
 from __future__ import annotations
@@ -54,7 +69,15 @@ MAX_REQUEST_BODY = 10 * 1024 * 1024
 # Marks the proxy's own refusals, so they are not mistaken for a site's answer.
 _OUTCOMES = {403: "blocked", 502: "unreachable"}
 
-_NETWORKS = (
+# The IANA IPv4 and IPv6 Special-Purpose Address Registries as of December 2026
+# (https://www.iana.org/assignments/iana-ipv4-special-registry and
+# https://www.iana.org/assignments/iana-ipv6-special-registry). Every block is
+# refused, including the anycast service blocks the registry marks globally
+# reachable, which a browser auditing websites never needs. The NAT64
+# well-known prefix 64:ff9b::/96 is judged by the IPv4 address it embeds.
+# Python's `is_global` applies as well, so a block the interpreter's own
+# registry snapshot knows and this one does not is refused too.
+_SPECIAL_PURPOSE = (
     "0.0.0.0/8",
     "10.0.0.0/8",
     "100.64.0.0/10",
@@ -63,46 +86,63 @@ _NETWORKS = (
     "172.16.0.0/12",
     "192.0.0.0/24",
     "192.0.2.0/24",
+    "192.31.196.0/24",
+    "192.52.193.0/24",
     "192.88.99.0/24",
     "192.168.0.0/16",
+    "192.175.48.0/24",
     "198.18.0.0/15",
     "198.51.100.0/24",
     "203.0.113.0/24",
-    "224.0.0.0/4",
     "240.0.0.0/4",
-    "::/128",
+    "255.255.255.255/32",
     "::1/128",
+    "::/128",
     "::ffff:0:0/96",
     "64:ff9b:1::/48",
     "100::/64",
+    "100:0:0:1::/64",
     "2001::/23",
     "2001:db8::/32",
     "2002::/16",
+    "2620:4f:8000::/48",
+    "3fff::/20",
+    "5f00::/16",
     "fc00::/7",
     "fe80::/10",
-    "fec0::/10",
-    "ff00::/8",
 )
-# Never reachable, even for hosts listed in EGRESS_INTERNAL_HOSTS.
-_ALWAYS = (
-    "0.0.0.0/8",
-    "100.100.100.200/32",
-    "169.254.0.0/16",
-    "224.0.0.0/4",
-    "240.0.0.0/4",
-    "::/128",
-    "::ffff:0:0/96",
-    "fd00:ec2::254/128",
-    "fe80::/10",
-    "fec0::/10",
-    "ff00::/8",
+# Never public unicast, though outside those registries: multicast and the
+# deprecated IPv4-compatible (RFC 4291) and site-local (RFC 3879) blocks.
+_NOT_PUBLIC_UNICAST = ("224.0.0.0/4", "ff00::/8", "::/96", "fec0::/10")
+# What a host listed in EGRESS_INTERNAL_HOSTS may resolve to besides public
+# addresses: private-use, unique-local, and loopback.
+_INTERNAL = (
+    "10.0.0.0/8",
+    "172.16.0.0/12",
+    "192.168.0.0/16",
+    "127.0.0.0/8",
+    "::1/128",
+    "fc00::/7",
 )
-NON_PUBLIC = tuple(ipaddress.ip_network(network) for network in _NETWORKS)
-NEVER_ALLOWED = tuple(ipaddress.ip_network(network) for network in _ALWAYS)
+# Cloud metadata services inside the internal blocks; never reachable.
+_METADATA = ("fd00:ec2::254/128",)
+
+NON_PUBLIC = tuple(
+    ipaddress.ip_network(network)
+    for network in (*_SPECIAL_PURPOSE, *_NOT_PUBLIC_UNICAST)
+)
+INTERNAL = tuple(ipaddress.ip_network(network) for network in _INTERNAL)
+METADATA = tuple(ipaddress.ip_network(network) for network in _METADATA)
 NAT64 = ipaddress.ip_network("64:ff9b::/96")
 
 _LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?")
 _HEX = re.compile(r"[0-9a-fA-F]*")
+# RFC 9110: token, field-value (visible ASCII, obs-text, SP, and HTAB).
+_TOKEN = re.compile(r"[!#$%&'*+.^_`|~0-9A-Za-z-]+")
+_FIELD_VALUE = re.compile(r"[\t\x20-\x7e\x80-\xff]*")
+_TARGET = re.compile(r"[\x21-\x7e]+")
+_DIGITS = re.compile(r"[0-9]{1,20}")
+_VERSIONS = frozenset({"HTTP/1.0", "HTTP/1.1"})
 _HOP_BY_HOP = frozenset(
     {
         "connection",
@@ -115,6 +155,8 @@ _HOP_BY_HOP = frozenset(
         "transfer-encoding",
         "upgrade",
         "host",
+        "content-length",
+        "expect",
     }
 )
 
@@ -125,6 +167,19 @@ class UrlRejected(ValueError):
 
 class UrlUnreachable(Exception):
     """A destination that could not be resolved or connected to."""
+
+
+class RequestRejected(ValueError):
+    """A proxy request whose syntax or message framing the proxy refuses."""
+
+    def __init__(self, status: int, reason: str, detail: str) -> None:
+        super().__init__(detail)
+        self.status = status
+        self.reason = reason
+
+
+def _bad_request(detail: str) -> RequestRejected:
+    return RequestRejected(400, "Bad Request", detail)
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,15 +261,18 @@ def is_public(address: IPAddress) -> bool:
     if isinstance(address, ipaddress.IPv6Address) and address in NAT64:
         embedded = ipaddress.IPv4Address(int(address) & 0xFFFFFFFF)
         return is_public(embedded)
-    return (
-        address.is_global
-        and not address.is_multicast
-        and not any(address in network for network in NON_PUBLIC)
+    return address.is_global and not any(address in network for network in NON_PUBLIC)
+
+
+def is_internal(address: IPAddress) -> bool:
+    """Return whether a listed internal host may use the non-public `address`.
+
+    Only private-use, unique-local, and loopback addresses qualify; cloud
+    metadata addresses inside them never do.
+    """
+    return any(address in network for network in INTERNAL) and not any(
+        address in network for network in METADATA
     )
-
-
-def _never_allowed(address: IPAddress) -> bool:
-    return address.is_multicast or any(address in network for network in NEVER_ALLOWED)
 
 
 class UrlPolicy:
@@ -222,9 +280,9 @@ class UrlPolicy:
 
     Args:
         allowed_ports: Ports public destinations may use.
-        internal_hosts: `host` or `host:port` entries that may resolve to
-            private or loopback addresses. Entries without a port use
-            `allowed_ports`.
+        internal_hosts: `host` or `host:port` entries that may also resolve
+            to private-use, unique-local, or loopback addresses. Entries
+            without a port use `allowed_ports`.
         max_redirects: The most redirects `follow` accepts.
         resolver: Resolves a hostname and port to IP address strings; the
             system resolver by default.
@@ -329,22 +387,23 @@ class UrlPolicy:
         raise UrlRejected(f"More than {self.max_redirects} redirects")
 
     def _check(self, endpoint: Endpoint, address: IPAddress) -> None:
-        mapped = (
-            address.ipv4_mapped if isinstance(address, ipaddress.IPv6Address) else None
-        )
-        if mapped is not None or _never_allowed(address):
-            raise UrlRejected(f"{endpoint.host} resolves to a prohibited address")
-        if endpoint.host in self._internal:
+        if is_public(address):
             return
-        if not is_public(address):
+        if endpoint.host not in self._internal:
             raise UrlRejected(f"{endpoint.host} resolves to a non-public address")
+        if not is_internal(address):
+            raise UrlRejected(
+                f"{endpoint.host} resolves to a prohibited address; internal "
+                "hosts may use only private-use, unique-local, or loopback addresses"
+            )
 
 
 def parse_internal_host(entry: str) -> tuple[str, int | None]:
     """Parse an `EGRESS_INTERNAL_HOSTS` entry: `host`, `host:port`, `[v6]:port`.
 
     Raises:
-        UrlRejected: If the entry is malformed.
+        UrlRejected: If the entry is malformed or is an IP address an internal
+            host may not use.
     """
     entry = entry.strip()
     host, port = entry, None
@@ -358,7 +417,13 @@ def parse_internal_host(entry: str) -> tuple[str, int | None]:
     elif entry.count(":") == 1:
         host, raw = entry.split(":")
         port = _port(raw, entry)
-    return canonical_host(host)[0], port
+    canonical, address = canonical_host(host)
+    if address is not None and not (is_public(address) or is_internal(address)):
+        raise UrlRejected(
+            f"Internal host {entry!r} is not a private-use, unique-local, "
+            "or loopback address"
+        )
+    return canonical, port
 
 
 def _port(raw: str, entry: str) -> int:
@@ -375,8 +440,21 @@ async def system_resolver(host: str, port: int) -> list[str]:
 
 
 async def open_tcp(address: str, port: int) -> Streams:
-    """Connect to an already checked IP address."""
-    return await asyncio.open_connection(address, port)
+    """Connect to an already checked IP address and confirm the peer is it.
+
+    Raises:
+        OSError: If the connection fails or reaches a different address.
+    """
+    reader, writer = await asyncio.open_connection(address, port)
+    peer = writer.get_extra_info("peername")
+    if not peer or not _same_address(str(peer[0]), address):
+        writer.close()
+        raise OSError(f"connected to {peer!r} instead of {address}")
+    return reader, writer
+
+
+def _same_address(peer: str, expected: str) -> bool:
+    return ipaddress.ip_address(peer.split("%", 1)[0]) == ipaddress.ip_address(expected)
 
 
 class EgressProxy:
@@ -446,6 +524,8 @@ class EgressProxy:
             )
         except UrlUnreachable as error:
             await _respond(writer, 502, "Bad Gateway", str(error))
+        except RequestRejected as error:
+            await _respond(writer, error.status, error.reason, str(error))
         except (asyncio.IncompleteReadError, asyncio.LimitOverrunError, ValueError):
             await _respond(writer, 400, "Bad Request", "Malformed proxy request")
         except (ConnectionError, TimeoutError):
@@ -457,16 +537,12 @@ class EgressProxy:
     async def _serve(
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
-        head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), self._timeout)
-        lines = head.decode("latin-1").split("\r\n")
-        method, target, version = lines[0].split(" ")
-        if not version.startswith("HTTP/1."):
-            raise ValueError("unsupported HTTP version")
-        headers = [_header(line) for line in lines[1:] if line]
+        head = await self._read(reader.readuntil(b"\r\n\r\n"))
+        method, target, version, headers = _parse_head(head)
         if method == "CONNECT":
             host, _, port = target.rpartition(":")
             if not port.isdigit():
-                raise ValueError("CONNECT needs host:port")
+                raise _bad_request("CONNECT needs host:port")
             endpoint = self.policy.authority(host, int(port))
             upstream_reader, upstream = await self._open(endpoint)
             writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
@@ -474,22 +550,16 @@ class EgressProxy:
             await _tunnel(reader, writer, upstream_reader, upstream)
             return
         if not target.lower().startswith("http://"):
-            raise ValueError("only absolute http:// targets can be proxied")
+            raise _bad_request("only absolute http:// targets can be proxied")
+        length = _content_length(headers)
+        expect = [value for name, value in headers if name.lower() == "expect"]
+        if expect and (len(expect) > 1 or expect[0].lower() != "100-continue"):
+            raise RequestRejected(417, "Expectation Failed", "unsupported Expect")
         endpoint = self.policy.endpoint(target)
-        names = {name.lower() for name, _ in headers}
-        if "transfer-encoding" in names:
-            raise ValueError("chunked request bodies are not supported")
-        length = next(
-            (int(value) for name, value in headers if name.lower() == "content-length"),
-            0,
-        )
-        if not 0 <= length <= MAX_REQUEST_BODY:
-            raise ValueError("unsupported request body length")
-        body = (
-            await asyncio.wait_for(reader.readexactly(length), self._timeout)
-            if length
-            else b""
-        )
+        if expect and length and version == "HTTP/1.1":
+            writer.write(b"HTTP/1.1 100 Continue\r\n\r\n")
+            await writer.drain()
+        body = await self._read(reader.readexactly(length)) if length else b""
         parts = urlsplit(target)
         path = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         upstream_reader, upstream = await self._open(endpoint)
@@ -501,12 +571,22 @@ class EgressProxy:
                 if name.lower() not in _HOP_BY_HOP
                 and not name.lower().startswith("proxy-")
             ]
+            if length is not None:
+                request.append(f"Content-Length: {length}")
             request.append("Connection: close")
             upstream.write("\r\n".join(request).encode("latin-1") + b"\r\n\r\n" + body)
             await upstream.drain()
-            await _pipe(upstream_reader, writer)
+            await _pipe(upstream_reader, writer, idle=self._timeout)
         finally:
             upstream.close()
+
+    async def _read(self, read: Awaitable[bytes]) -> bytes:
+        try:
+            return await asyncio.wait_for(read, self._timeout)
+        except TimeoutError as error:
+            raise RequestRejected(
+                408, "Request Timeout", "the request was not received in time"
+            ) from error
 
     async def _open(self, endpoint: Endpoint) -> Streams:
         # Resolve again at connect time and connect only to a checked address,
@@ -522,11 +602,72 @@ class EgressProxy:
         raise UrlUnreachable(f"{endpoint.host}:{endpoint.port} is unreachable")
 
 
+def _parse_head(head: bytes) -> tuple[str, str, str, list[tuple[str, str]]]:
+    """Parse a request line and header fields strictly (RFC 9112 sections 3 and 5).
+
+    Bare CR or LF, NUL, and other control characters, obsolete line folding,
+    whitespace before a colon, and malformed request lines are refused, so the
+    upstream server can never read the forwarded message differently.
+
+    Raises:
+        RequestRejected: If the head is malformed.
+    """
+    lines = head[:-4].decode("latin-1").split("\r\n")
+    request_line = lines[0].split(" ")
+    if len(request_line) != 3:
+        raise _bad_request("malformed request line")
+    method, target, version = request_line
+    if not _TOKEN.fullmatch(method) or not _TARGET.fullmatch(target):
+        raise _bad_request("malformed request line")
+    if version not in _VERSIONS:
+        raise _bad_request("unsupported HTTP version")
+    return method, target, version, [_header(line) for line in lines[1:]]
+
+
 def _header(line: str) -> tuple[str, str]:
     name, separator, value = line.partition(":")
-    if not separator or not name or name != name.strip():
-        raise ValueError("malformed header")
-    return name, value.strip()
+    if not separator or not _TOKEN.fullmatch(name) or not _FIELD_VALUE.fullmatch(value):
+        raise _bad_request("malformed header field")
+    return name, value.strip(" \t")
+
+
+def _content_length(headers: list[tuple[str, str]]) -> int | None:
+    """Return the request body length the framing headers declare.
+
+    Follows RFC 9112 section 6: Transfer-Encoding is not supported (and is
+    ambiguous next to Content-Length); repeated Content-Length values,
+    in separate fields or one comma-separated list, are accepted only when
+    identical (RFC 9110 section 8.6). Returns None when no Content-Length is
+    sent, which means an empty body.
+
+    Raises:
+        RequestRejected: If the framing is ambiguous, malformed, or too large.
+    """
+    names = [name.lower() for name, _ in headers]
+    if "transfer-encoding" in names:
+        if "content-length" in names:
+            raise _bad_request("both Transfer-Encoding and Content-Length are sent")
+        raise RequestRejected(
+            501, "Not Implemented", "Transfer-Encoding request bodies are unsupported"
+        )
+    values = {
+        item.strip(" \t")
+        for name, value in headers
+        if name.lower() == "content-length"
+        for item in value.split(",")
+    }
+    if not values:
+        return None
+    if len(values) > 1 or not all(_DIGITS.fullmatch(value) for value in values):
+        raise _bad_request("invalid Content-Length")
+    length = int(values.pop())
+    if length > MAX_REQUEST_BODY:
+        raise RequestRejected(
+            413,
+            "Content Too Large",
+            f"request bodies are limited to {MAX_REQUEST_BODY}",
+        )
+    return length
 
 
 async def _respond(
@@ -548,8 +689,14 @@ async def _respond(
         logger.debug("Egress client left before the response")
 
 
-async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-    while data := await reader.read(65536):
+async def _pipe(
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
+    *,
+    idle: float | None = None,
+) -> None:
+    """Copy `reader` to `writer` until EOF, or until `idle` seconds pass silently."""
+    while data := await asyncio.wait_for(reader.read(65536), idle):
         writer.write(data)
         await writer.drain()
     if writer.can_write_eof():

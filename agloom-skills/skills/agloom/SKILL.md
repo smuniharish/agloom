@@ -64,7 +64,8 @@ Copy this checklist and keep it current:
 
 3. Put every tool behind a `PolicyManager`. The default effect is deny, so
    every tool needs an allowing rule; declare side-effecting tools
-   consequential so they run exactly once:
+   consequential so they run at most once per business key and replay their
+   result (make the downstream call idempotent on the same key):
 
    ```python
    from agentbarrier.runtime import (

@@ -7,7 +7,7 @@ worker, one PostgreSQL database, and one React UI serve two areas:
 - **Product Studio** (`/api/product`, UI tab *Product Studio*): an agent builds
   a React/FastAPI product in a private run workspace. Completion is decided by
   objective filesystem, allowlisted-command, and browser evidence, and
-  publishing the release is a human-approved action that runs exactly once.
+  publishing the release is a human-approved action that runs at most once.
 - **Evidence Lab** (`/api/evidence`, UI tab *Evidence Lab*): an agent
   researches revisioned vendor security and compliance records, inspects a
   live trust page, writes cited claims, rejects bad citations, replans
@@ -143,8 +143,9 @@ scoped to the tenant, and IDs from another tenant return 404.
   exponential backoff (5 attempts for Product, `EVIDENCE_JOB_MAX_ATTEMPTS` for
   Evidence) before a run is marked failed.
 - **Human approval and resume**: consequential actions pause the run; an
-  approval queues a resume job and the approved action executes exactly once
-  (agentbarrier replays a stored result after a crash). Rejection ends the run.
+  approval queues a resume job and the approved action runs at most once
+  (agentbarrier replays a stored result after a crash, and the publication
+  itself is idempotent per run). Rejection ends the run.
 - **Cancellation**: cancels a queued job, aborts a running one cooperatively
   with `Agent.stop()` at the next model or tool boundary, or withdraws a
   pending approval.

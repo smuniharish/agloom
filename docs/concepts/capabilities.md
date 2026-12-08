@@ -169,7 +169,7 @@ and the `TopologySelected` event reports how many were missing. See
     access-control mechanism. Authorization belongs to the
     [`PolicyManager`](../api/policy.md#agloom.PolicyManager), which decides
     whether a specific call with specific arguments may run, needs approval,
-    or must run exactly once, including calls your own code makes with
+    or must run at most once per business key, including calls your own code makes with
     `execute_capability`. Use both: tools that a policy denies for every call
     are also hidden from the model. See [Policies and approvals](policies.md).
 
@@ -191,7 +191,8 @@ call:
 - denied calls raise [`PolicyViolationError`](../api/errors.md#agloom.PolicyViolationError)
   (agentbarrier's `PolicyDenied` for a consequential capability) and emit
   `ToolCallDenied`;
-- consequential capabilities execute exactly once per business key.
+- consequential capabilities run at most once per business key and replay
+  their recorded result.
 
 `CapabilityResolutionError` is also raised when your code executes a
 capability that is not registered or cannot be executed.

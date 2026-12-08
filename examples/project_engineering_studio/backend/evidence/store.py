@@ -706,8 +706,10 @@ class EvidenceStore:
     async def publish(
         self, run_id: UUID, synthesis: Synthesis, accuracy: Accuracy
     ) -> datetime:
-        """Write the approved claims and evidence ledger exactly once per run.
+        """Write the approved claims and evidence ledger once per run.
 
+                Publishing is idempotent: a repeat for a published run returns the
+                original publication time without writing again.
         Every cited source is captured in an immutable, content-addressed
         snapshot in the same transaction, and each citation is verified
         against, and bound to, that snapshot.

@@ -1,7 +1,7 @@
 """The runtime policy, the consequential publication action, and reviewer decisions.
 
 agentbarrier enforces the policy: publishing evidence requires a reviewer's
-approval bound to the exact synthesis and executes exactly once per run; every
+approval bound to the exact synthesis and runs at most once per run; every
 other tool is allowed or denied statelessly by the same policy.
 """
 

@@ -42,8 +42,8 @@ explicit bounds. Each page below explains one of these concepts.
 
     ---
 
-    Allow, deny, or require approval for every tool call, with exactly-once
-    execution and audit receipts for consequential tools.
+    Allow, deny, or require approval for every tool call, with idempotent,
+    at-most-once execution and audit receipts for consequential tools.
 
     [:octicons-arrow-right-24: Policies and approvals](policies.md)
 

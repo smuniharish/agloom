@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import ipaddress
+import re
 from collections.abc import AsyncIterator, Awaitable, Callable
 
 import httpx
 import pytest
 from backend.egress import (
     BLOCKED_HEADER,
+    MAX_REQUEST_BODY,
     EgressProxy,
     ProxiedProbe,
     Streams,
@@ -17,6 +19,7 @@ from backend.egress import (
     UrlRejected,
     UrlUnreachable,
     canonical_host,
+    open_tcp,
 )
 
 from .support import PUBLIC_ADDRESS, FakeDns
@@ -213,6 +216,125 @@ async def test_internal_hosts_never_reach_metadata_or_multicast(answer: str) -> 
         await policy.check("http://target-site/")
 
 
+# Address, whether it is public, and whether a listed internal host may use it.
+ADDRESS_MATRIX = [
+    pytest.param(PUBLIC_ADDRESS, True, True, id="public-ipv4"),
+    pytest.param(PUBLIC_V6, True, True, id="public-ipv6"),
+    pytest.param("64:ff9b::808:808", True, True, id="nat64-of-public"),
+    pytest.param("10.1.2.3", False, True, id="private-10"),
+    pytest.param("172.18.0.3", False, True, id="private-docker-bridge"),
+    pytest.param("192.168.1.10", False, True, id="private-192-168"),
+    pytest.param("127.0.0.1", False, True, id="loopback"),
+    pytest.param("::1", False, True, id="loopback-ipv6"),
+    pytest.param("fd12:3456::1", False, True, id="unique-local"),
+    pytest.param("169.254.169.254", False, False, id="link-local-metadata"),
+    pytest.param("fd00:ec2::254", False, False, id="aws-metadata-ipv6"),
+    pytest.param("100.100.100.200", False, False, id="alibaba-metadata"),
+    pytest.param("fe80::1", False, False, id="link-local-ipv6"),
+    pytest.param("224.0.0.1", False, False, id="multicast"),
+    pytest.param("ff02::1", False, False, id="multicast-ipv6"),
+    pytest.param("0.0.0.0", False, False, id="unspecified"),
+    pytest.param("::", False, False, id="unspecified-ipv6"),
+    pytest.param("240.0.0.1", False, False, id="reserved"),
+    pytest.param("255.255.255.255", False, False, id="limited-broadcast"),
+    pytest.param("100.64.0.1", False, False, id="cgnat"),
+    pytest.param("192.0.2.1", False, False, id="documentation-test-net-1"),
+    pytest.param("198.51.100.1", False, False, id="documentation-test-net-2"),
+    pytest.param("203.0.113.1", False, False, id="documentation-test-net-3"),
+    pytest.param("2001:db8::1", False, False, id="documentation-ipv6"),
+    pytest.param("3fff::1", False, False, id="documentation-ipv6-rfc9637"),
+    pytest.param("198.18.0.1", False, False, id="benchmarking"),
+    pytest.param("2001:2::1", False, False, id="benchmarking-ipv6"),
+    pytest.param("192.0.0.170", False, False, id="nat64-discovery"),
+    pytest.param("192.31.196.1", False, False, id="as112-anycast"),
+    pytest.param("::ffff:10.0.0.1", False, False, id="ipv4-mapped-private"),
+    pytest.param("::ffff:8.8.8.8", False, False, id="ipv4-mapped-public"),
+    pytest.param("::7f00:1", False, False, id="ipv4-compatible-loopback"),
+    pytest.param("::a9fe:a9fe", False, False, id="ipv4-compatible-metadata"),
+    pytest.param("64:ff9b::a9fe:a9fe", False, False, id="nat64-of-metadata"),
+    pytest.param("64:ff9b::a00:1", False, False, id="nat64-of-private"),
+    pytest.param("64:ff9b:1::1", False, False, id="local-use-nat64"),
+    pytest.param("2002:a9fe:a9fe::1", False, False, id="6to4-of-metadata"),
+    pytest.param("2001::1", False, False, id="teredo"),
+    pytest.param("192.88.99.1", False, False, id="6to4-relay-anycast"),
+    pytest.param("100::1", False, False, id="discard-only"),
+    pytest.param("100:0:0:1::1", False, False, id="dummy-ipv6-prefix"),
+    pytest.param("5f00::1", False, False, id="srv6-sid"),
+    pytest.param("fec0::1", False, False, id="site-local"),
+]
+
+
+@pytest.mark.parametrize(("answer", "public", "internal"), ADDRESS_MATRIX)
+async def test_destinations_follow_the_address_classification(
+    answer: str, public: bool, internal: bool
+) -> None:
+    dns = FakeDns({"site.example": [answer], "target-site": [answer]})
+    policy = UrlPolicy(internal_hosts=["target-site"], resolver=dns)
+
+    for url, allowed in (
+        ("http://site.example/", public),
+        ("http://target-site/", public or internal),
+    ):
+        if allowed:
+            assert await policy.check(url) == (ipaddress.ip_address(answer),)
+        else:
+            with pytest.raises(UrlRejected):
+                await policy.check(url)
+
+
+@pytest.mark.parametrize(
+    "answers",
+    [
+        ["10.89.0.5", "169.254.169.254"],
+        ["172.18.0.3", "64:ff9b::a9fe:a9fe"],
+        ["127.0.0.1", "100.64.0.1"],
+        ["192.0.2.1", "198.18.0.1"],
+    ],
+)
+async def test_internal_hosts_refuse_any_prohibited_answer(answers: list[str]) -> None:
+    policy = UrlPolicy(
+        internal_hosts=["target-site"], resolver=FakeDns({"target-site": answers})
+    )
+
+    with pytest.raises(UrlRejected, match="prohibited"):
+        await policy.check("http://target-site/")
+
+
+@pytest.mark.parametrize(
+    "entry",
+    ["169.254.169.254", "[fd00:ec2::254]:80", "100.64.0.1:8080", "[::ffff:a00:1]"],
+)
+def test_internal_host_entries_cannot_name_prohibited_addresses(entry: str) -> None:
+    with pytest.raises(UrlRejected, match="Internal host"):
+        UrlPolicy(internal_hosts=[entry])
+
+
+async def test_redirects_from_an_internal_target_cannot_leave_the_policy() -> None:
+    dns = FakeDns({"target-site": ["172.18.0.3"], "unlisted.internal": ["172.18.0.4"]})
+    policy = UrlPolicy(internal_hosts=["target-site"], resolver=dns)
+
+    for location in ("http://unlisted.internal/", "http://169.254.169.254/"):
+        with pytest.raises(UrlRejected):
+            await policy.follow(
+                "http://target-site/", redirects({"http://target-site/": location})
+            )
+
+
+async def test_open_tcp_refuses_a_connection_to_another_address(
+    monkeypatch: pytest.MonkeyPatch, upstream: Upstream
+) -> None:
+    real = asyncio.open_connection
+
+    async def misrouted(host: str, port: int) -> Streams:
+        return await real("127.0.0.1", port)
+
+    _, writer = await open_tcp("127.0.0.1", upstream.port)
+    writer.close()
+    monkeypatch.setattr(asyncio, "open_connection", misrouted)
+    with pytest.raises(OSError, match=r"instead of 127\.0\.0\.2"):
+        await open_tcp("127.0.0.2", upstream.port)
+
+
 def redirects(hops: dict[str, str]) -> Callable[[str], Awaitable[str | None]]:
     async def probe(url: str) -> str | None:
         return hops.get(url)
@@ -288,7 +410,9 @@ class Upstream:
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         head = await reader.readuntil(b"\r\n\r\n")
-        self.requests.append(head)
+        length = re.search(rb"\r\nContent-Length: (\d+)\r\n", head)
+        body = await reader.readexactly(int(length[1])) if length else b""
+        self.requests.append(head + body)
         if head.startswith(b"TUNNEL"):
             writer.write(b"tunnelled:" + head)
         else:
@@ -325,11 +449,13 @@ def proxy_for(dns: FakeDns, upstream: Upstream) -> tuple[EgressProxy, Connector]
     return EgressProxy(UrlPolicy(resolver=dns), connector=connector), connector
 
 
-async def raw(proxy: EgressProxy, request: bytes) -> bytes:
+async def raw(proxy: EgressProxy, request: bytes, *, end: bool = False) -> bytes:
     host, port = proxy.url.removeprefix("http://").split(":")
     reader, writer = await asyncio.open_connection(host, int(port))
     writer.write(request)
     await writer.drain()
+    if end:
+        writer.write_eof()
     response = await reader.read()
     writer.close()
     return response
@@ -453,7 +579,6 @@ async def test_dns_rebinding_after_the_check_is_refused_at_connect_time(
         b"GET http://site.example/ SPDY/3\r\n\r\n",
         b"NONSENSE\r\n\r\n",
         b"CONNECT site.example HTTP/1.1\r\n\r\n",
-        b"POST http://site.example/ HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n",
         b"GET http://site.example/ HTTP/1.1\r\nBad Header\r\n\r\n",
     ],
 )
@@ -504,3 +629,171 @@ async def test_proxy_reports_unreachable_destinations(upstream: Upstream) -> Non
 
     assert response.startswith(b"HTTP/1.1 502 Bad Gateway")
     assert b"X-Egress-Policy: unreachable" in response
+
+
+def post(*headers: str, body: bytes = b"") -> bytes:
+    head = "POST http://site.example/form HTTP/1.1\r\nHost: site.example\r\n"
+    return (head + "".join(f"{h}\r\n" for h in headers) + "\r\n").encode() + body
+
+
+@pytest.mark.parametrize(
+    "request_bytes",
+    [
+        post("Content-Length: 5", body=b"hello"),
+        post("Content-Length: 5", "Content-Length: 5", body=b"hello"),
+        post("Content-Length: 5, 5", body=b"hello"),
+        post("Content-Length:5", body=b"hello"),
+    ],
+    ids=["single", "repeated-identical", "identical-list", "no-whitespace"],
+)
+async def test_proxy_forwards_one_verified_content_length(
+    upstream: Upstream, request_bytes: bytes
+) -> None:
+    proxy, connector = proxy_for(FakeDns({"site.example": [PUBLIC_ADDRESS]}), upstream)
+    async with proxy:
+        response = await raw(proxy, request_bytes)
+
+    assert response.startswith(b"HTTP/1.1 200 OK")
+    [request] = upstream.requests
+    assert request.count(b"Content-Length") == 1
+    assert request.endswith(b"\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello")
+    assert connector.connected == [(PUBLIC_ADDRESS, 80)]
+
+
+@pytest.mark.parametrize(
+    ("request_bytes", "status"),
+    [
+        (post("Content-Length: 5", "Content-Length: 6", body=b"hello!"), b"400"),
+        (post("Content-Length: 5, 6", body=b"hello!"), b"400"),
+        (post("Content-Length: -1"), b"400"),
+        (post("Content-Length: +5", body=b"hello"), b"400"),
+        (post("Content-Length: 1_0", body=b"0123456789"), b"400"),
+        (post("Content-Length: 0x5", body=b"hello"), b"400"),
+        (post("Content-Length: five"), b"400"),
+        (post("Content-Length: "), b"400"),
+        (post("Content-Length: 5,", body=b"hello"), b"400"),
+        (post("Content-Length: 123456789012345678901234567890"), b"400"),
+        (post(f"Content-Length: {MAX_REQUEST_BODY + 1}"), b"413"),
+        (post("Content-Length: 5", "Transfer-Encoding: chunked"), b"400"),
+        (post("Transfer-Encoding: chunked", body=b"5\r\nhello\r\n0\r\n\r\n"), b"501"),
+        (post("Transfer-Encoding: identity"), b"501"),
+        (post("Content-Length : 5", body=b"hello"), b"400"),
+        (post("X-Note: a\nContent-Length: 5", body=b"hello"), b"400"),
+        (post("X-Note: a\rb"), b"400"),
+        (post("X-Note: a\x00b"), b"400"),
+        (post("X-Note: a", " folded"), b"400"),
+        (post("Bad Name: 1"), b"400"),
+        (post("Expect: something-else", "Content-Length: 5", body=b"hello"), b"417"),
+        (b"GET  http://site.example/ HTTP/1.1\r\n\r\n", b"400"),
+        (b"G(T http://site.example/ HTTP/1.1\r\n\r\n", b"400"),
+        (b"GET http://site.example/ HTTP/1.2\r\n\r\n", b"400"),
+        (b"GET http://site.example/ HTTP/2.0\r\n\r\n", b"400"),
+        (b"GET http://site.example/\x7f HTTP/1.1\r\n\r\n", b"400"),
+    ],
+)
+async def test_proxy_refuses_ambiguous_request_framing_before_connecting(
+    upstream: Upstream, request_bytes: bytes, status: bytes
+) -> None:
+    proxy, connector = proxy_for(FakeDns({"site.example": [PUBLIC_ADDRESS]}), upstream)
+    async with proxy:
+        response = await raw(proxy, request_bytes)
+
+    assert response.startswith(b"HTTP/1.1 " + status)
+    assert connector.connected == []
+    assert upstream.requests == []
+
+
+async def test_proxy_refuses_truncated_bodies(upstream: Upstream) -> None:
+    proxy, connector = proxy_for(FakeDns({"site.example": [PUBLIC_ADDRESS]}), upstream)
+    async with proxy:
+        response = await raw(proxy, post("Content-Length: 10", body=b"abc"), end=True)
+
+    assert response.startswith(b"HTTP/1.1 400 Bad Request")
+    assert connector.connected == []
+    assert upstream.requests == []
+
+
+async def test_proxy_times_out_requests_that_never_finish(upstream: Upstream) -> None:
+    connector = Connector(upstream)
+    proxy = EgressProxy(
+        UrlPolicy(resolver=FakeDns({"site.example": [PUBLIC_ADDRESS]})),
+        connector=connector,
+        timeout=0.2,
+    )
+    async with proxy:
+        response = await raw(proxy, post("Content-Length: 10", body=b"abc"))
+        head_only = await raw(proxy, b"GET http://site.example/ HTTP/1.1\r\n")
+
+    assert response.startswith(b"HTTP/1.1 408 Request Timeout")
+    assert head_only.startswith(b"HTTP/1.1 408 Request Timeout")
+    assert connector.connected == []
+
+
+async def test_proxy_answers_expect_continue_before_reading_the_body(
+    upstream: Upstream,
+) -> None:
+    proxy, _ = proxy_for(FakeDns({"site.example": [PUBLIC_ADDRESS]}), upstream)
+    async with proxy:
+        host, port = proxy.url.removeprefix("http://").split(":")
+        reader, writer = await asyncio.open_connection(host, int(port))
+        writer.write(post("Expect: 100-continue", "Content-Length: 5"))
+        await writer.drain()
+        interim = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 5)
+        writer.write(b"hello")
+        await writer.drain()
+        response = await reader.read()
+        writer.close()
+
+    assert interim == b"HTTP/1.1 100 Continue\r\n\r\n"
+    assert response.startswith(b"HTTP/1.1 200 OK")
+    [request] = upstream.requests
+    assert b"Expect" not in request
+    assert request.endswith(b"hello")
+
+
+async def test_proxy_closes_responses_that_stall(upstream: Upstream) -> None:
+    async def stall(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        await reader.readuntil(b"\r\n\r\n")
+        writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial")
+        await writer.drain()
+        await asyncio.sleep(10)
+
+    server = await asyncio.start_server(stall, "127.0.0.1", 0)
+    async with server:
+        port = server.sockets[0].getsockname()[1]
+
+        async def connect(address: str, _: int) -> Streams:
+            return await asyncio.open_connection("127.0.0.1", port)
+
+        proxy = EgressProxy(
+            UrlPolicy(resolver=FakeDns({"site.example": [PUBLIC_ADDRESS]})),
+            connector=connect,
+            timeout=0.3,
+        )
+        async with proxy:
+            response = await asyncio.wait_for(
+                raw(proxy, b"GET http://site.example/ HTTP/1.1\r\n\r\n"), 5
+            )
+
+    assert response.endswith(b"partial")
+
+
+async def test_internal_targets_are_proxied_to_their_checked_private_address(
+    upstream: Upstream,
+) -> None:
+    dns = FakeDns({"target-site": ["172.18.0.3"], "other-site": ["172.18.0.4"]})
+    connector = Connector(upstream)
+    proxy = EgressProxy(
+        UrlPolicy(internal_hosts=["target-site"], resolver=dns), connector=connector
+    )
+    async with proxy:
+        allowed = await raw(proxy, b"GET http://target-site/changes HTTP/1.1\r\n\r\n")
+        refused = await raw(proxy, b"GET http://other-site/ HTTP/1.1\r\n\r\n")
+        dns.answers["target-site"] = ["64:ff9b::a9fe:a9fe"]
+        rebound = await raw(proxy, b"GET http://target-site/ HTTP/1.1\r\n\r\n")
+
+    assert allowed.startswith(b"HTTP/1.1 200 OK")
+    assert refused.startswith(b"HTTP/1.1 403 Forbidden")
+    assert rebound.startswith(b"HTTP/1.1 403 Forbidden")
+    assert connector.connected == [("172.18.0.3", 80)]
+    assert len(upstream.requests) == 1

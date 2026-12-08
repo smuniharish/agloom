@@ -2,7 +2,7 @@
 
 agentbarrier evaluates the rules in order, the first matching rule wins, and
 anything no rule allows is denied. Evidence surfaces are read-only; publishing
-a release decision is a consequential action recorded exactly once per
+a release decision is a consequential action recorded at most once per
 investigation, and a `go` decision waits for a release manager's approval.
 """
 

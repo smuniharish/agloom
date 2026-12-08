@@ -18,12 +18,14 @@ what a deployment must still decide.
 - **Approvals.** Rules can require a human decision, made in agentbarrier
   rather than by the agent, and bound to the exact tool call and arguments.
   A rejected or expired approval fails closed.
-- **Exactly-once side effects.** Consequential tools are claimed with a
-  business idempotency key, so retries, replays, and resumes return the
-  recorded result. When a consequential tool raises, or the process dies
+- **Idempotent side effects.** Consequential tools are claimed with a
+  business idempotency key and run at most once automatically, so retries,
+  replays, and resumes return the recorded result. When a consequential tool raises, or the process dies
   while it runs, the action is held for operator reconciliation instead of
   being repeated. Every action and reconciliation leaves a hash-chained audit
-  receipt. See [Failures and reconciliation](../concepts/policies.md#failures-and-reconciliation).
+  receipt. An external effect happens exactly once only when the downstream
+  operation is idempotent on the same key. See
+  [Execution guarantees](../concepts/policies.md#execution-guarantees).
 - **Checkpoint authorization.** A checkpointer cannot be configured without an
   authorizer (`CheckpointConfig(authorizer=...)`). Every invocation, stream, resume, and state read
   must name a `thread_id` the authorizer accepts, so one caller cannot read or
@@ -69,9 +71,12 @@ turns these into deployment steps.
 ## Build verification
 
 Every change is checked in GitHub Actions: lint and type checks, the test suite
-on Python 3.12, 3.13, and 3.14 with 100% branch coverage, a package build that
-is installed and smoke-tested in a clean environment, and a strict documentation
-build.
+on Python 3.12, 3.13, and 3.14 with 100% branch coverage, a strict documentation
+build, and a package build. The built wheel and sdist must match an explicit
+inventory: the package, tests, and release documents, with no caches, build
+outputs, environment or credential files, or repository-only content, and with
+consistent metadata and verified wheel hashes. The wheel is then installed into
+a clean environment and imported from outside the repository.
 
 ## Reporting a vulnerability
 

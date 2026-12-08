@@ -77,7 +77,7 @@ class RunExecution:
     A run without a checkpoint starts with its objective. A run with one (a
     crashed attempt, an interrupted worker, or a decided approval) continues
     from the last checkpoint: completed loop iterations and tool calls are not
-    repeated, and an approved release executes exactly once.
+    repeated, and an approved release runs at most once.
     """
 
     def __init__(

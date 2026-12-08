@@ -46,6 +46,8 @@ def test_defaults_are_safe_for_local_development() -> None:
         ({"EGRESS_ALLOWED_PORTS": "80,http"}, "EGRESS_ALLOWED_PORTS"),
         ({"EGRESS_ALLOWED_PORTS": "70000"}, "EGRESS_ALLOWED_PORTS"),
         ({"EGRESS_INTERNAL_HOSTS": "target-site:x"}, "EGRESS_INTERNAL_HOSTS"),
+        ({"EGRESS_INTERNAL_HOSTS": "169.254.169.254"}, "EGRESS_INTERNAL_HOSTS"),
+        ({"EGRESS_INTERNAL_HOSTS": "[fd00:ec2::254]:80"}, "EGRESS_INTERNAL_HOSTS"),
         ({"EGRESS_MAX_REDIRECTS": "0"}, "must be positive"),
         ({"API_PRINCIPALS": "{}"}, "JSON list"),
         ({"API_PRINCIPALS": '[{"subject": "a", "roles": ["auditor"]}]'}, "SHA-256"),

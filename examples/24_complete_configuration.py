@@ -7,7 +7,7 @@ with every external component owned by the application:
   Reflection), and bounds on plan length and parallel fan-out;
 * ContextSage middleware that keeps long conversations within budget;
 * a PolicyManager: order lookups are allowed, refunds above $100 need a human
-  approval and execute exactly once (agentbarrier), everything else is denied;
+  approval and run at most once per request (agentbarrier), everything else is denied;
 * a checkpointer with a tenant-aware thread authorizer;
 * Loop Engineering with the model evaluator, a retry, and budgets;
 * human feedback through feedback-manager;
@@ -213,7 +213,7 @@ async def main() -> None:
     assert handled is not None
     assert handled.status == FeedbackStatus.HANDLED
     assert {"agloom.policy.outcome": "executed"} in outcomes, outcomes
-    print("Refund executed exactly once:", REFUNDS)
+    print("Refund executed once:", REFUNDS)
 
 
 if __name__ == "__main__":

@@ -104,7 +104,7 @@ def test_a_small_refund_runs_without_approval(agent: Agent) -> None:
     assert result == "refunded 40 for r-1"
 
 
-def test_a_consequential_call_runs_exactly_once(agent: Agent) -> None:
+def test_a_repeated_consequential_call_replays_the_result(agent: Agent) -> None:
     arguments = {"request_id": "r-2", "amount": 40}
 
     first = agent.execute_capability("refund", arguments)

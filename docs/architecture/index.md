@@ -19,7 +19,7 @@ applies.
 | **Execution selection** | Chooses DIRECT or one topology for the request | [`TopologyConfig`](../api/agent.md#agloom.TopologyConfig) |
 | **Topologies** | Eight bounded multi-step structures in which tool-capable workers run | `TopologyConfig` and [`ExecutionLimits`](../api/models.md#agloom.ExecutionLimits) |
 | **Middleware** | Your LangChain `AgentMiddleware`, applied to every tool-capable worker | `AgentConfig(middleware=[...])` |
-| **Policy** | Allows, denies, or requires approval for every tool call; executes consequential tools exactly once | [`PolicyManager`](../api/policy.md#agloom.PolicyManager) |
+| **Policy** | Allows, denies, or requires approval for every tool call; runs consequential tools at most once per business key and replays their results | [`PolicyManager`](../api/policy.md#agloom.PolicyManager) |
 | **Checkpointer** | Persists conversations, pauses, and loop iterations | [`CheckpointConfig`](../api/agent.md#agloom.CheckpointConfig) |
 | **Observers** | Receive runtime events for logs, traces, and metrics | [`ObservabilityConfig`](../api/agent.md#agloom.ObservabilityConfig) |
 

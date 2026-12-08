@@ -59,14 +59,19 @@ agentbarrier (API, CLI, dashboard, or Slack), not by the agent, and are bound
 to the exact tool call and arguments. Approvals can expire, and a rejected or
 expired request fails closed.
 
-**Exactly-once side effects.** Tools declared consequential are claimed with a
-business idempotency key: retries, replays, and resumes return the recorded
-result instead of executing again, and reusing a key for a different request
+**Idempotent side effects.** Tools declared consequential are claimed with a
+business idempotency key and run at most once automatically: retries, replays,
+and resumes return the recorded result instead of executing again, and reusing a key for a different request
 is rejected. Side effects fail closed: when a consequential tool raises, or the
 process dies while it runs, the action's outcome is recorded as unknown and
 the action is held for operator reconciliation in agentbarrier rather than
 repeated; a checkpointed run pauses until the action is reconciled. Every
-action and every reconciliation leaves a hash-chained audit receipt.
+action and every reconciliation leaves a hash-chained audit receipt. Agloom
+cannot make an external effect happen exactly once on its own: a process that
+dies after the effect but before the result is recorded leaves the action
+unknown, so make downstream operations idempotent on the same key and
+reconcile from the external system's records. See
+[Execution guarantees](https://agloom.readthedocs.io/en/latest/concepts/policies/#execution-guarantees).
 
 **Checkpoint authorization.** A checkpointer cannot be configured without an
 authorizer: `CheckpointConfig(checkpointer=..., authorizer=...)` requires both.
