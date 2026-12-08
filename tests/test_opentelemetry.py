@@ -738,6 +738,64 @@ def test_agent_invoked_from_a_tool_nests_under_the_calling_execution(
     assert parent.parent is None
 
 
+async def test_failed_async_nested_execution_nests_and_leaves_no_registry_entry(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    from agloom.observability import opentelemetry as otel
+
+    def fail(call: Call) -> Any:
+        raise RuntimeError("specialist unavailable")
+
+    provider, exporter = make_provider()
+    inner = create_agent(
+        AgentConfig(
+            model=model(fail),
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(
+                observers=[OpenTelemetryObserver(tracer_provider=provider)]
+            ),
+        )
+    )
+
+    @tool
+    async def delegate() -> str:
+        """Ask the specialist agent."""
+        try:
+            return (await inner.ainvoke("specialist question")).text
+        except Exception:
+            return "specialist failed"
+
+    def respond(call: Call) -> Any:
+        if call.wants("TaskAnalysis"):
+            return analysis()
+        if isinstance(call.last, ToolMessage):
+            return "outer answer"
+        return tool_call("delegate")
+
+    outer = create_agent(
+        AgentConfig(
+            model=model(respond),
+            tools=[delegate],
+            topology=TopologyConfig(pattern="react"),
+            observability=ObservabilityConfig(
+                observers=[OpenTelemetryObserver(tracer_provider=provider)]
+            ),
+        )
+    )
+
+    assert (await outer.ainvoke("question")).text == "outer answer"
+    by_agent = {
+        span.attributes["agloom.agent.id"]: span
+        for span in exporter.get_finished_spans()
+        if span.name == "agloom.execution"
+    }
+    parent, child = by_agent[outer.id], by_agent[inner.id]
+    assert child.parent is not None
+    assert child.parent.span_id == parent.context.span_id
+    assert child.status.status_code is StatusCode.ERROR
+    assert otel._EXECUTIONS == {}
+
+
 def test_a_finished_observer_keeps_another_observers_span_for_the_same_run() -> None:
     first, _, _ = _observer()
     second, second_exporter, _ = _observer()
