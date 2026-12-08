@@ -83,7 +83,7 @@ def replan(step: int) -> AIMessage:
 
 
 ONE_SHOT = agent(LoopPolicy(), lambda step: AIMessage(content="done"))
-EIGHT = agent(LoopPolicy(max_iterations=8, history_limit=3), eight)
+EIGHT = agent(LoopPolicy(max_iterations=8, history_limit=4), eight)
 REPLAN = agent(LoopPolicy(max_iterations=2, allow_replan=True, max_replans=1), replan)
 CHECKPOINTED = agent(
     LoopPolicy(),

@@ -77,6 +77,9 @@ that selects Planner can recurse again until `max_depth` is reached.
   Engineering iteration: at most `max_children` children, within
   `max_execution_time` seconds of the first child. Resuming a paused thread
   starts a new invocation with a fresh budget.
+- The time limit is checked when a child is admitted and when it finishes; it
+  does not interrupt a child that is already running. Bound individual
+  children with `worker_timeout` and with timeouts on the chat model and tools.
 - With a checkpointer, every execution records its plan (routed capabilities
   and selected topology) in the checkpoint. A resumed run continues the plan it
   paused in, at every depth, instead of analyzing the task again.

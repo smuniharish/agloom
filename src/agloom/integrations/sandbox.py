@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from agloom.errors import ConfigurationError
 from agloom.integrations._shared import async_only
+from agloom.policy._arguments import mark_async_only
 
 _DESCRIPTION = (
     "Run a command in an isolated sandbox and return its exit code, standard "
@@ -79,6 +80,7 @@ def sandbox_tool(
     if max_output_chars < 1:
         raise ConfigurationError("max_output_chars must be positive")
 
+    @mark_async_only
     def run_sync(**_: Any) -> str:
         raise async_only(f"the {name} sandbox tool")
 

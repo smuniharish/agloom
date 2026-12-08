@@ -223,7 +223,7 @@ observers and the `custom` stream mode; see
 | Approaches alternate without progress | Oscillation detection stops the loop; keep topology change disabled unless needed |
 | Too many retries | Retry only transient failures; lower `max_retries` |
 | A run exceeds `max_duration` | Duration is checked between iterations; set timeouts on the model client and tools, and use `agent.stop()` to cancel |
-| A long history | `history_limit` bounds the retained entries |
+| A long history | `history_limit` bounds the retained entries; it cannot be smaller than `oscillation_window` |
 
 ## Examples
 

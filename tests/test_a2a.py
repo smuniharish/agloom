@@ -65,6 +65,7 @@ from agloom.a2a import (
     invoke_in_process,
 )
 from agloom.errors import ConfigurationError
+from agloom.policy._arguments import runs_only_asynchronously
 from agloom.policy.manager import PolicyManager
 from helpers import ScriptedChatModel, tool_call
 
@@ -671,6 +672,7 @@ async def test_remote_tool_requires_async_invocation() -> None:
     remote_tool = a2a_send_message_tool(_MockA2AClient())  # type: ignore[arg-type]
     with pytest.raises(ConfigurationError, match="asynchronous"):
         remote_tool.invoke({"text": "request"})
+    assert runs_only_asynchronously(remote_tool)
 
 
 async def test_remote_tool_rejects_malformed_stream_events() -> None:

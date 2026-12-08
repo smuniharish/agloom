@@ -254,10 +254,20 @@ def test_unsafe_archive_paths_are_rejected(built, project, tmp_path, name) -> No
     assert any("unsafe path" in error for error in errors), errors
 
 
-def test_links_and_special_members_are_rejected(built, project, tmp_path) -> None:
+@pytest.mark.parametrize(
+    "kind",
+    [
+        tarfile.SYMTYPE,
+        tarfile.LNKTYPE,
+        tarfile.FIFOTYPE,
+        tarfile.CHRTYPE,
+        tarfile.BLKTYPE,
+    ],
+)
+def test_links_and_special_members_are_rejected(built, project, tmp_path, kind) -> None:
     def link(archive: tarfile.TarFile) -> None:
         info = tarfile.TarInfo("agloom-3.0.0/src/agloom/linked.py")
-        info.type = tarfile.SYMTYPE
+        info.type = kind
         info.linkname = "/etc/passwd"
         archive.addfile(info)
 
@@ -265,14 +275,97 @@ def test_links_and_special_members_are_rejected(built, project, tmp_path) -> Non
     errors = check_dist.check_sdist(sdist, project)
     assert any("linked.py is not a regular file" in error for error in errors)
 
+
+def _wheel_with_entry(
+    built: tuple[Path, Path],
+    tmp_path: Path,
+    name: str,
+    external_attr: int,
+    create_system: int = 3,
+    data: bytes = b"",
+) -> Path:
     wheel = tmp_path / "w" / built[0].name
     _wheel(built[0], wheel, list)
     with zipfile.ZipFile(wheel, "a") as archive:
-        info = zipfile.ZipInfo("agloom/linked.py")
-        info.external_attr = (0o120777 << 16) | 0
-        archive.writestr(info, "/etc/passwd")
+        info = zipfile.ZipInfo(name)
+        info.create_system = create_system
+        info.external_attr = external_attr
+        archive.writestr(info, data)
+    return wheel
+
+
+@pytest.mark.parametrize(
+    ("name", "mode", "create_system", "dos", "reason"),
+    [
+        ("agloom/linked.py", 0o120777, 3, 0, "is a symbolic link"),
+        ("agloom/pipe.py", 0o010644, 3, 0, "is a FIFO"),
+        ("agloom/sock.py", 0o140755, 3, 0, "is a socket"),
+        ("agloom/disk.py", 0o060660, 3, 0, "is a block device"),
+        ("agloom/tty.py", 0o020620, 3, 0, "is a character device"),
+        ("agloom/door.py", 0o150644, 3, 0, "has unsupported file type 0o150000"),
+        ("agloom/whiteout.py", 0o160644, 3, 0, "has unsupported file type"),
+        # A link type is honoured whatever the creator claims to be.
+        ("agloom/linked.py", 0o120777, 0, 0, "is a symbolic link"),
+        ("agloom/label.py", 0, 0, 0x08, "is an MS-DOS volume label"),
+        ("agloom/folder.py", 0o040755, 3, 0x10, "contradicts its name"),
+        ("agloom/extra/", 0o100644, 3, 0, "contradicts its name"),
+        ("agloom/marked.py", 0, 0, 0x10, "marked as a directory but named as a file"),
+    ],
+)
+def test_wheel_entries_must_be_plain_files_or_directories(
+    built, project, tmp_path, name, mode, create_system, dos, reason
+) -> None:
+    wheel = _wheel_with_entry(
+        built, tmp_path, name, (mode << 16) | dos, create_system, b"/etc/passwd"
+    )
     errors = check_dist.check_wheel(wheel, project)
-    assert any("linked.py is a symbolic link" in error for error in errors)
+    assert any(name in error and reason in error for error in errors), errors
+
+
+def test_directory_entries_cannot_carry_content(built, project, tmp_path) -> None:
+    wheel = _wheel_with_entry(
+        built, tmp_path, "agloom/extra/", (0o040755 << 16) | 0x10, data=b"payload"
+    )
+    errors = check_dist.check_wheel(wheel, project)
+    assert any("agloom/extra/ is a directory with content" in e for e in errors)
+
+
+@pytest.mark.parametrize(
+    ("name", "external_attr", "create_system"),
+    [
+        ("agloom/", (0o040755 << 16) | 0x10, 3),  # Unix directory
+        ("agloom/", 0o040755 << 16, 3),  # Unix directory, no MS-DOS bit
+        ("agloom/", 0x10, 0),  # Windows directory, no Unix mode
+        ("agloom/", 0, 0),  # directory with no type information at all
+        ("agloom/__init__.py", 0o100644 << 16, 3),  # Unix regular file
+        ("agloom/__init__.py", 0o644 << 16, 3),  # permissions without a type
+        ("agloom/__init__.py", 0x20, 0),  # Windows file, archive bit only
+        ("agloom/__init__.py", 0, 0),  # no attributes at all
+        ("agloom/__init__.py", 0x01, 11),  # read-only file from an NTFS creator
+    ],
+)
+def test_plain_entries_from_any_creator_are_accepted(
+    name, external_attr, create_system
+) -> None:
+    info = zipfile.ZipInfo(name)
+    info.create_system = create_system
+    info.external_attr = external_attr
+    assert check_dist._zip_entry_problem(info) is None
+
+
+def test_windows_built_wheels_are_accepted(built, project, tmp_path) -> None:
+    def windows(source: Path, target: Path) -> None:
+        with zipfile.ZipFile(source) as src, zipfile.ZipFile(target, "w") as out:
+            for original in src.infolist():
+                info = zipfile.ZipInfo(original.filename, original.date_time)
+                info.create_system = 0
+                info.external_attr = 0x10 if original.is_dir() else 0x20
+                out.writestr(info, src.read(original))
+
+    target = tmp_path / "win" / built[0].name
+    target.parent.mkdir()
+    windows(built[0], target)
+    assert check_dist.check_wheel(target, project) == []
 
 
 def test_sdists_need_a_single_top_level_directory(built, project, tmp_path) -> None:

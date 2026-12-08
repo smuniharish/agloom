@@ -111,7 +111,8 @@ class LoopPolicy(BaseModel):
         max_retries: Maximum retries, after failed iterations or when an
             evaluator recommends retrying.
         max_replans: Maximum replans.
-        history_limit: Number of history entries kept in the loop state.
+        history_limit: Number of history entries kept in the loop state; at
+            least `oscillation_window`, which oscillation detection inspects.
         stagnation_threshold: Consecutive iterations without progress that
             count as stagnation.
         oscillation_window: Number of recent decisions inspected for
@@ -154,6 +155,15 @@ class LoopPolicy(BaseModel):
         if value % 2:
             raise ValueError("oscillation_window must be even")
         return value
+
+    @model_validator(mode="after")
+    def _require_history_for_oscillation(self) -> LoopPolicy:
+        if self.history_limit < self.oscillation_window:
+            raise ValueError(
+                "history_limit must be at least oscillation_window, otherwise "
+                "oscillation is never detected"
+            )
+        return self
 
 
 class LoopBudget(BaseModel):

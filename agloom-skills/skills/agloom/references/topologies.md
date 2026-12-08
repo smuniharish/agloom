@@ -51,7 +51,8 @@ including every loop iteration:
 
 - `max_depth`: how deep children may nest (0 disables recursion).
 - `max_children`: child executions per invocation.
-- `max_execution_time`: seconds of recursive work, from the first child.
+- `max_execution_time`: seconds of recursive work, from the first child;
+  checked as children start and finish, not inside a running child.
 
 With a checkpointer, each execution records its plan (routed capabilities and
 topology), so a resumed run continues the same plan at every depth instead of

@@ -98,6 +98,7 @@ from agloom.observability.events import AgentEvent, EventName
 from agloom.policy._arguments import (
     InvalidArguments,
     call_arguments,
+    runs_only_asynchronously,
     tool_with_validated_arguments,
     use_validated_arguments,
 )
@@ -627,6 +628,10 @@ class Agent(Runnable[Any, Any]):
                 `ActionOutcomeUnknown`.
         """
         capability = self._settings.registry.descriptor(name).value
+        if runs_only_asynchronously(capability):
+            raise CapabilityResolutionError(
+                "the capability is asynchronous; use Agent.aexecute_capability"
+            )
         policy = self._settings.policy
         if policy is None:
             return _call(capability, input)
@@ -731,7 +736,8 @@ class Agent(Runnable[Any, Any]):
 
     def _prepare(self, input: Any, config: RunnableConfig | None) -> _Prepared:
         resolved = _graph_config(ensure_config(config), config)
-        self._authorize(resolved, require=input is None)
+        resuming = isinstance(input, Command) and input.resume is not None
+        self._authorize(resolved, require=input is None or resuming)
         if input is None or isinstance(input, Command):
             graph_input: Any = input
             original, mapping = None, False

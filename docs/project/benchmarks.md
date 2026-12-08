@@ -38,7 +38,7 @@ median time (`median_ms`) and peak traced memory (`peak_kib`) of each case:
 | Case | What it runs |
 | --- | --- |
 | `one-shot loop` | The default `LoopPolicy()`: one iteration |
-| `eight iterations` | `LoopPolicy(max_iterations=8, history_limit=3)`, completing on the eighth iteration |
+| `eight iterations` | `LoopPolicy(max_iterations=8, history_limit=4)`, completing on the eighth iteration |
 | `bounded replan` | `LoopPolicy(max_iterations=2, allow_replan=True, max_replans=1)`, replanning once |
 | `checkpointed` | The one-shot loop with an `InMemorySaver` checkpointer, on a new thread each run |
 | `streamed` | The one-shot loop consumed through `Agent.stream` |

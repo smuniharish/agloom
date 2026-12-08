@@ -48,7 +48,7 @@ result.state.history  # one entry per iteration
 | `progress_threshold` | `0.01` | Minimum progress change that counts. |
 | `quality_threshold` | `0.8` | Minimum quality for convergence. |
 | `complete_on_convergence` | `True` | Whether repeated high-quality results complete the loop. |
-| `history_limit` | `20` | History entries kept in the state. |
+| `history_limit` | `20` | History entries kept in the state; at least `oscillation_window`. |
 | `max_context_chars` | `4000` | Previous-result characters carried into the next iteration. |
 
 An iteration in progress is not interrupted when `max_duration` passes; set

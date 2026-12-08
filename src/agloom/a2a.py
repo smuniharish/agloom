@@ -65,6 +65,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from agloom.agent.agent import Agent
 from agloom.errors import ConfigurationError
+from agloom.policy._arguments import mark_async_only
 from agloom.policy.manager import PolicyManager
 
 __all__ = [
@@ -408,6 +409,7 @@ def a2a_send_message_tool(
         request = SendMessageRequest(message=message)
         return await _send_remote_request(client, request, client_context)
 
+    @mark_async_only
     def send_message_sync(
         text: str,
         context_id: str | None = None,

@@ -299,13 +299,53 @@ def check_wheel(path: Path, project: Project) -> list[str]:
         return [*errors, f"{path.name}: unreadable wheel ({error})"]
 
 
+_SPECIAL_TYPES = {
+    stat.S_IFLNK: "is a symbolic link",
+    stat.S_IFIFO: "is a FIFO",
+    stat.S_IFSOCK: "is a socket",
+    stat.S_IFBLK: "is a block device",
+    stat.S_IFCHR: "is a character device",
+}
+_DOS_DIRECTORY = 0x10
+_DOS_VOLUME_LABEL = 0x08
+
+
+def _zip_entry_problem(info: zipfile.ZipInfo) -> str | None:
+    """Describe why a ZIP entry is not a plain file or directory, if it is not.
+
+    The high 16 bits of ``external_attr`` carry a Unix ``st_mode``. Unix
+    creators always set them, and Python's ``zipfile`` sets them on every
+    platform, while archivers that only write MS-DOS attributes leave them at
+    zero. A zero file type therefore means "unspecified" and the entry name
+    decides; any non-zero type is honoured whatever the creator system, because
+    extractors that restore links do not all check it. The low byte carries
+    MS-DOS attributes, whose directory bit must agree with the name.
+    """
+    kind = stat.S_IFMT(info.external_attr >> 16)
+    named_dir = info.filename.endswith("/")
+    if kind in _SPECIAL_TYPES:
+        return _SPECIAL_TYPES[kind]
+    if kind not in {0, stat.S_IFREG, stat.S_IFDIR}:
+        return f"has unsupported file type {kind:#o}"
+    dos = info.external_attr & 0xFF
+    if dos & _DOS_VOLUME_LABEL:
+        return "is an MS-DOS volume label"
+    if named_dir != (kind == stat.S_IFDIR) and kind:
+        return "has a file type that contradicts its name"
+    if bool(dos & _DOS_DIRECTORY) and not named_dir:
+        return "is marked as a directory but named as a file"
+    if named_dir and info.file_size:
+        return "is a directory with content"
+    return None
+
+
 def _wheel_errors(label: str, archive: zipfile.ZipFile, project: Project) -> list[str]:
     infos = archive.infolist()
     errors = _inventory_errors(label, [info.filename for info in infos])
     errors += [
-        f"{label}: {info.filename} is a symbolic link"
+        f"{label}: {info.filename} {problem}"
         for info in infos
-        if stat.S_ISLNK(info.external_attr >> 16)
+        if (problem := _zip_entry_problem(info))
     ]
     files = {info.filename for info in infos if not info.is_dir()}
     dist_info = f"{project.stem}.dist-info/"
