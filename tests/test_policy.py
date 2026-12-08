@@ -561,6 +561,25 @@ class TestAgentEnforcement:
         ):
             agent.invoke("Export the data")
 
+    def test_approval_on_a_tool_the_agent_lacks_is_a_denial(
+        self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def agent(on_denied: str) -> Any:
+            return create_agent(
+                AgentConfig(
+                    model=model(calls("export", {"target": "s3"})),
+                    tools=[lookup_order],
+                    topology=TopologyConfig(pattern="react"),
+                    policy=manager(
+                        barrier_store, consequential={}, on_denied=on_denied
+                    ),
+                )
+            )
+
+        assert "was not executed" in agent("inform_model").invoke("Export").text
+        with pytest.raises(PolicyViolationError):
+            agent("raise").invoke("Export the data")
+
     def test_certainly_denied_tools_are_hidden(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
     ) -> None:
@@ -1693,6 +1712,27 @@ class TestArgumentValidation:
         assert agent.execute_capability(
             "refund", {"request_id": "r-8", "amount": "50"}
         ) == ("refunded 50.0 for r-8")
+
+    async def test_async_only_tools_called_synchronously_record_nothing(
+        self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        @tool("refund")
+        async def async_refund(request_id: str, amount: float) -> str:
+            """Refund an order."""
+            return f"refunded {amount} for {request_id}"
+
+        arguments = {"request_id": "r-9", "amount": 50}
+        agent = self.governed(
+            barrier_store, model, calls("refund", arguments), [async_refund]
+        )
+        with pytest.raises(CapabilityResolutionError, match="asynchronous"):
+            agent.invoke("Refund r-9")
+        with pytest.raises(CapabilityResolutionError, match="aexecute_capability"):
+            agent.execute_capability("refund", arguments)
+        assert barrier_store.list_actions() == ()
+        assert await agent.aexecute_capability("refund", arguments) == (
+            "refunded 50.0 for r-9"
+        )
 
     @pytest.mark.parametrize(
         ("selector", "message"),

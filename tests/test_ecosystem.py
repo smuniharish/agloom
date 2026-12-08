@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Callable
 from types import SimpleNamespace
@@ -16,7 +17,7 @@ from isolattice import SandboxCapabilityError, SandboxError, SandboxTimeoutError
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.types import Command
-from parsefabric import ParseError
+from parsefabric import ParseEngine, ParseError
 from parsefabric.builtins import ApplicationLogParser
 from resourcera import ResourceManager, WorkloadRequirements
 from retrievalloom import EngineSetup, RetrievalEngine
@@ -49,6 +50,7 @@ from agloom import (
 )
 from agloom.integrations._shared import BoundedCache, latest_human_text
 from agloom.integrations.sufficiency import _clarification
+from agloom.policy._arguments import runs_only_asynchronously
 from helpers import Call, ScriptedChatModel, tool_call
 
 LOG = (
@@ -352,6 +354,7 @@ async def test_sandbox_tool_runs_commands_in_fresh_instances(
     assert sandbox.closed == 1
     with pytest.raises(ConfigurationError, match="asynchronous"):
         run.invoke({"argv": ["true"]})
+    assert runs_only_asynchronously(run)
 
 
 async def test_sandbox_tool_limits_output() -> None:
@@ -673,6 +676,38 @@ async def test_tool_output_is_parsed(
 class FailingEngine:
     async def parse(self, request: Any) -> Any:
         raise ParseError("unreadable")
+
+
+class BrokenLogParser(ApplicationLogParser):
+    async def parse(self, source: object, *, context: Any = None) -> Any:
+        raise ValueError("parser bug")
+
+
+class SlowLogParser(ApplicationLogParser):
+    async def parse(self, source: object, *, context: Any = None) -> Any:
+        await asyncio.sleep(5)
+        raise AssertionError("the engine timeout should have fired")
+
+
+@pytest.mark.parametrize(
+    ("parser", "engine", "note"),
+    [
+        (BrokenLogParser(), ParseEngine(), "ValueError"),
+        (SlowLogParser(), ParseEngine(timeout=0.05), "TimeoutError"),
+    ],
+)
+async def test_parser_bugs_and_timeouts_leave_the_output_unchanged(
+    parser: ApplicationLogParser, engine: ParseEngine, note: str
+) -> None:
+    middleware = ToolOutputParsingMiddleware({"read_log": parser}, engine=engine)
+    output = ToolMessage(content="raw", tool_call_id="call-1", name="read_log")
+
+    async def handler(_: Any) -> Any:
+        return output
+
+    result = await middleware.awrap_tool_call(_tool_request("read_log"), handler)
+    assert result.content == f"raw\n\n[Output could not be parsed: {note}]"  # type: ignore[union-attr]
+    assert result.artifact is None  # type: ignore[union-attr]
 
 
 def _tool_request(name: str) -> Any:

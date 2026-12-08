@@ -45,6 +45,9 @@ maintainer publishes it.
   `ainvoke_loop` keep returning the result; read `LoopResult.status`. Such
   runs emit `ExecutionTerminated` instead of `ExecutionCompleted`, and a run
   whose loop failed emits `ExecutionFailed`, including streams.
+- `LoopPolicy` rejects a `history_limit` smaller than `oscillation_window`.
+  Oscillation detection inspects that many history entries, so such a policy
+  silently never detected oscillation.
 
 ### Added
 
@@ -156,6 +159,25 @@ maintainer publishes it.
 
 ### Fixed
 
+- Calling a consequential tool or capability synchronously when it only runs
+  asynchronously (an `async def` tool, the A2A remote tool, or the sandbox
+  tool) raises `CapabilityResolutionError` before the action is recorded,
+  instead of leaving an action with an unknown outcome that needed operator
+  reconciliation.
+- A model call of a tool the agent does not have, matched by an approval rule,
+  is handled as a policy denial according to `on_denied` instead of aborting
+  the run with a `PolicyConfigurationError`.
+- `invoke(Command(resume=...))` on an agent without a checkpointer raises
+  `ConfigurationError`, like `resume`, instead of LangGraph's `RuntimeError`.
+- The default loop evaluator measures progress against the last measured
+  progress, so a failed iteration no longer hides a regression or a stagnating
+  objective from the next successful iteration.
+- `ToolOutputParsingMiddleware` is best effort for every parser error, not only
+  parse-fabric errors: an unexpected parser failure or timeout leaves the tool
+  output unchanged instead of failing the tool call.
+- The `ExecutionLimits.max_execution_time` documentation states that the limit
+  is checked as recursive children start and finish and does not interrupt a
+  running child.
 - Human feedback is claimed when an iteration starts and marked handled only
   after the run's checkpoint writes are flushed. Feedback acknowledged by a run
   that crashed before it was checkpointed is claimed again, and feedback
@@ -318,6 +340,15 @@ maintainer publishes it.
   runtime dependencies with pip-audit, and checks the wheel and sdist contents
   with `scripts/check_dist.py`. Dependabot proposes weekly GitHub Actions and
   uv updates.
+- `scripts/check_dist.py` accepts only regular files and directories in a
+  wheel: symbolic links, FIFOs, sockets, block and character devices, unknown
+  file types, DOS volume labels, and entries whose type contradicts their name
+  are rejected, while archives without Unix file types, such as those written
+  on Windows, are still accepted.
+- CI runs the PostgreSQL tests of the evidence-compliance and project studio
+  reference applications against a pgvector service.
+- The evidence-compliance and project studio frontends update Vite's
+  development-server dependencies for a published advisory.
 
 ## 1.0.1 - 2026-10-06
 

@@ -66,7 +66,9 @@ derives the key from the arguments. agentbarrier then provides:
 
 Results must be JSON-compatible, because agentbarrier stores them for replay.
 A rule that requires approval for a tool not declared consequential raises
-`PolicyConfigurationError`.
+`PolicyConfigurationError`; a model call of a tool the agent does not have is
+denied instead. Calling an async-only consequential tool synchronously raises
+`CapabilityResolutionError` before the action is recorded.
 
 A duplicate model call made while the same action runs (for example two
 identical tool calls in one turn) waits and replays the result. A duplicate

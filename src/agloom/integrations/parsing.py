@@ -12,7 +12,6 @@ from langgraph.types import Command
 from parsefabric import (
     ParseContext,
     ParseEngine,
-    ParseFabricError,
     Parser,
     ParseRequest,
 )
@@ -87,7 +86,8 @@ class ToolOutputParsingMiddleware(AgentMiddleware):
                     context=ParseContext(source_id=result.tool_call_id or result.name),
                 )
             )
-        except ParseFabricError as error:
+        # Best effort: a failing or timed-out parser leaves the output unchanged.
+        except Exception as error:
             note = f"\n\n[Output could not be parsed: {type(error).__name__}]"
             return result.model_copy(update={"content": text + note})
         counts = Counter(event.event_type for event in parsed.events)

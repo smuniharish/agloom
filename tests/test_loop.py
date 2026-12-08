@@ -139,6 +139,17 @@ class TestModels:
         with pytest.raises(ValueError, match="must be even"):
             LoopPolicy(oscillation_window=5)
 
+    @pytest.mark.parametrize(
+        "fields",
+        [{"history_limit": 3}, {"history_limit": 5, "oscillation_window": 6}],
+    )
+    def test_policy_keeps_enough_history_to_detect_oscillation(
+        self, fields: dict[str, int]
+    ) -> None:
+        with pytest.raises(ValueError, match="at least oscillation_window"):
+            LoopPolicy(**fields)
+        assert LoopPolicy(history_limit=4).history_limit == 4
+
     def test_observation_and_decision_validation(self) -> None:
         with pytest.raises(ValueError, match="cannot contain an error"):
             LoopObservation(
@@ -340,6 +351,46 @@ class TestDefaultEvaluator:
         converged = self.evaluate(one, observation(iteration=2, quality=0.95))
         assert converged.convergence
         assert converged.progress_status is ProgressStatus.CONVERGENCE
+
+    def test_progress_is_measured_against_the_last_measurement(self) -> None:
+        measured = observation(objective_progress=0.8)
+        first = self.evaluate(state_after(self.policy), measured)
+        failure = observation(iteration=2, error_type="E")
+        after_first = state_after(self.policy, (measured, first))
+        failed = self.evaluate(after_first, failure)
+        after_failure = state_after(self.policy, (measured, first), (failure, failed))
+        regressed = self.evaluate(
+            after_failure, observation(iteration=3, objective_progress=0.3)
+        )
+        assert regressed.regression
+        assert not regressed.progress
+        flat = self.evaluate(
+            after_failure, observation(iteration=3, objective_progress=0.8)
+        )
+        assert not flat.progress
+        assert flat.stagnation  # the failure and the flat result both count
+        assert flat.consecutive_no_progress == 2
+
+    def test_interleaved_failures_do_not_hide_stagnation(self) -> None:
+        policy = LoopPolicy(
+            max_iterations=10, stagnation_threshold=2, allow_retry=True, max_retries=5
+        )
+        machine = LoopMachine(policy, DefaultLoopObserver(), DefaultLoopController())
+        state = machine.start("goal", "loop")
+        decisions = []
+        for iteration in range(1, 7):
+            if iteration % 2:
+                item = observation(iteration=iteration, objective_progress=0.5)
+            else:
+                item = observation(iteration=iteration, error_type="E", retryable=True)
+            state = machine.begin(state, LoopAction.CONTINUE)
+            evaluation = self.evaluator.evaluate(state, item, policy)
+            state, decision = machine.decide(state, item, evaluation)
+            decisions.append(decision)
+            if is_terminal(decision):
+                break
+        assert decisions[-1].termination_reason is LoopTerminationReason.STAGNATION
+        assert len(decisions) == 3
 
     def test_failures_and_recommendations(self) -> None:
         start = state_after(self.policy)
@@ -671,16 +722,16 @@ class TestMachine:
                 machine.decide(state, observation(), LoopEvaluation(reason="r"))
 
     def test_history_is_bounded_and_results_are_dropped(self) -> None:
-        policy = LoopPolicy(max_iterations=5, history_limit=2)
+        policy = LoopPolicy(max_iterations=7, history_limit=4)
         entries = [
             (observation(iteration=index, result="big"), LoopEvaluation(reason="r"))
-            for index in range(1, 5)
+            for index in range(1, 7)
         ]
         state = state_after(policy, *entries)
-        assert len(state.history) == 2
+        assert len(state.history) == 4
         assert all(entry.observation.result is None for entry in state.history)
         assert state.last_observation is not None
-        assert state.last_observation.iteration == 4
+        assert state.last_observation.iteration == 6
 
     def test_terminal_actions(self) -> None:
         assert is_terminal(LoopDecision(action=LoopAction.COMPLETE, reason="r"))
@@ -1192,7 +1243,7 @@ policies = st.builds(
     max_iterations=st.integers(1, 6),
     max_retries=st.integers(0, 2),
     max_replans=st.integers(0, 2),
-    history_limit=st.integers(1, 4),
+    history_limit=st.integers(4, 6),
     stagnation_threshold=st.integers(2, 3),
     allow_retry=st.booleans(),
     allow_replan=st.booleans(),

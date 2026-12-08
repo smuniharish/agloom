@@ -42,6 +42,7 @@ from langgraph.types import Command, interrupt
 
 from agloom._runtime import RunContext
 from agloom.errors import (
+    CapabilityResolutionError,
     ConfigurationError,
     PolicyConfigurationError,
     PolicyViolationError,
@@ -50,6 +51,7 @@ from agloom.observability.events import EventName
 from agloom.policy._arguments import (
     InvalidArguments,
     call_arguments,
+    runs_only_asynchronously,
     tool_with_validated_arguments,
     use_validated_arguments,
 )
@@ -406,10 +408,14 @@ class PolicyManager:
         request, name, arguments, key = prepared
         if key is None:
             try:
-                self._gate(name, arguments)
+                self._gate(name, arguments, known=request.tool is not None)
             except PolicyViolationError as denied:
                 return self._denied(request, name, denied, run)
             return _invoke_tool_handler(request, handler)
+        if runs_only_asynchronously(request.tool):
+            raise CapabilityResolutionError(
+                f"tool {name!r} is asynchronous; use ainvoke or astream"
+            )
         while True:
             attempt = _Attempt()
             invoke = attempt.wrap(partial(_invoke_tool_handler, request, handler))
@@ -440,7 +446,7 @@ class PolicyManager:
         request, name, arguments, key = prepared
         if key is None:
             try:
-                self._gate(name, arguments)
+                self._gate(name, arguments, known=request.tool is not None)
             except PolicyViolationError as denied:
                 return self._denied(request, name, denied, run)
             return await _ainvoke_tool_handler(request, handler)
@@ -616,12 +622,15 @@ class PolicyManager:
             _report_failure(run, tool_name, denied)
             raise
 
-    def _gate(self, tool_name: str, arguments: Mapping[str, Any]) -> None:
+    def _gate(
+        self, tool_name: str, arguments: Mapping[str, Any], *, known: bool = True
+    ) -> None:
         decision = self._policy.evaluate(tool_name, arguments)
         if decision.effect is PolicyEffect.ALLOW:
             return
         rule = None if decision.rule_name == _DEFAULT_RULE else decision.rule_name
-        if decision.effect is PolicyEffect.DENY:
+        # A call of a tool the agent does not have cannot be approved.
+        if decision.effect is PolicyEffect.DENY or not known:
             raise PolicyViolationError(tool_name, rule)
         raise PolicyConfigurationError(
             f"policy rule {decision.rule_name!r} requires approval for tool "

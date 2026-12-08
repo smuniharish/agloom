@@ -121,6 +121,28 @@ jobs:
           - enterprise_agent_workbench
           - engineering_evidence_compliance
           - project_engineering_studio
+        include:
+          - app: engineering_evidence_compliance
+            postgres: true
+          - app: project_engineering_studio
+            postgres: true
+    # The persistence tests of the apps that store data run against a disposable
+    # pgvector database; an empty image leaves the service out for the others.
+    services:
+      postgres:
+        image: ${{ matrix.postgres && 'pgvector/pgvector:pg18' || '' }}
+        env:
+          POSTGRES_USER: test
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U test" --health-interval 5s
+          --health-timeout 5s --health-retries 20
+    env:
+      EVIDENCE_TEST_DATABASE_URL: ${{ matrix.postgres && 'postgresql://test:test@localhost:5432/test' || '' }}
+      TEST_DATABASE_URL: ${{ matrix.postgres && 'postgresql://test:test@localhost:5432/test' || '' }}
     defaults:
       run:
         working-directory: examples/${{ matrix.app }}
@@ -136,9 +158,12 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-      # Each app's pytest configuration deselects tests that need a live model or PostgreSQL.
+      # Each app's pytest configuration deselects tests that need a live model;
+      # project_engineering_studio also deselects its PostgreSQL tests, run next.
       - run: uv sync --locked
       - run: uv run --no-sync pytest
+      - if: matrix.app == 'project_engineering_studio'
+        run: uv run --no-sync pytest -m postgres
       - run: npm ci --no-audit --no-fund
         working-directory: examples/${{ matrix.app }}/frontend
       - run: npm run build

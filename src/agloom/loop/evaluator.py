@@ -62,7 +62,8 @@ class DefaultLoopEvaluator:
             progress_status = ProgressStatus.NO_PROGRESS
             no_progress = _streak(previous, "consecutive_no_progress") + 1
         elif current is not None:
-            prior = previous.objective_progress if previous is not None else None
+            # The last measured progress; failed iterations report none.
+            prior = state.progress
             if prior is None:
                 progress = current > 0
             else:

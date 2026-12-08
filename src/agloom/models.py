@@ -66,7 +66,10 @@ class ExecutionLimits(BaseModel):
         max_handoffs: Maximum Supervisor delegations or Swarm peer-to-peer
             transfers in one run.
         max_execution_time: Wall-clock limit in seconds for recursive work,
-            measured from the start of the first child execution.
+            measured from the start of the first child execution. It is checked
+            when a child is admitted and when it finishes, so a running child
+            is not interrupted; bound children with `worker_timeout` and with
+            model and tool timeouts.
         worker_timeout: Wall-clock limit in seconds for one Supervisor, Swarm,
             or Blackboard worker execution, or `None` for no limit. Async
             workers are cancelled at the deadline; sync workers stop at their

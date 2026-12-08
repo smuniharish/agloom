@@ -426,6 +426,10 @@ class TestExecution:
             ConfigurationError, match="requires a configured checkpointer"
         ):
             no_saver.invoke(None)
+        with pytest.raises(
+            ConfigurationError, match="requires a configured checkpointer"
+        ):
+            no_saver.invoke(Command(resume={"approved": True}))
 
     def test_model_failures_are_wrapped(self) -> None:
         class Broken(ScriptedChatModel):
@@ -683,6 +687,10 @@ class TestCapabilities:
         async def coroutine(value: Any) -> str:
             return "never"
 
+        class AsyncInvoker:
+            async def invoke(self, value: Any) -> str:
+                return "never"
+
         agent = create_agent(
             AgentConfig(
                 model=model(),
@@ -692,6 +700,7 @@ class TestCapabilities:
                         "invoker": Invoker(),
                         "plain": plain,
                         "async_only": coroutine,
+                        "async_invoker": AsyncInvoker(),
                         "inert": object(),
                     }
                 ),
@@ -702,6 +711,7 @@ class TestCapabilities:
             "invoker",
             "plain",
             "async_only",
+            "async_invoker",
             "inert",
         )
         assert (
@@ -711,6 +721,8 @@ class TestCapabilities:
         assert agent.execute_capability("plain", 2) == "called 2"
         with pytest.raises(CapabilityResolutionError, match="asynchronous"):
             agent.execute_capability("async_only")
+        with pytest.raises(CapabilityResolutionError, match="asynchronous"):
+            agent.execute_capability("async_invoker")
         with pytest.raises(CapabilityResolutionError, match="not executable"):
             agent.execute_capability("inert")
         with pytest.raises(CapabilityResolutionError, match="not registered"):
