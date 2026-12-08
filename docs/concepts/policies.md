@@ -4,8 +4,9 @@ Prompts are not controls. A model asked to "be careful with refunds" can still
 issue one. Agloom enforces policy **in code, between the model and every
 tool**, with [agentbarrier](https://pypi.org/project/agentbarrier/): a call
 runs only if the policy allows it, waits for a reviewer when the policy
-requires approval, and, for consequential tools, executes exactly once per
-business key with an audit receipt.
+requires approval, and, for consequential tools, applies durable idempotency
+per business key: the tool runs at most once automatically, repeats replay its
+recorded result, and every action leaves an audit receipt.
 
 ![Policy enforcement](../assets/diagrams/policy-enforcement-light.png#only-light)
 ![Policy enforcement](../assets/diagrams/policy-enforcement-dark.png#only-dark)
@@ -186,8 +187,8 @@ When a rule requires approval for a consequential tool:
    `store.decide(action_id, Decision.APPROVE, decided_by="alice")`, with the
    `agentbarrier approvals` CLI, or through agentbarrier's approval HTTP API,
    dashboard, or Slack integration.
-3. `agent.resume(config)` continues the thread. An approved call executes
-   exactly once; a rejected or expired one fails closed.
+3. `agent.resume(config)` continues the thread. An approved call runs at
+   most once; a rejected or expired one fails closed.
 
 ```python
 from agentbarrier import Decision
@@ -253,7 +254,8 @@ the operator reconciles the action, `agent.resume(config)` retries the call:
 
 - **committed**: the operator's recorded result is replayed to the model, and
   the tool does not run;
-- **not committed**: the call runs exactly once;
+- **not committed**: the call runs again, once; if its rule requires approval,
+  the run first pauses for a fresh approval;
 - **not yet reconciled**: the run pauses again.
 
 ```python
@@ -273,7 +275,7 @@ except ExecutionPaused as paused:
             resolved_by="alice",
             reason="The payment provider shows no refund for request R-88.",
         )
-        answer = agent.resume(config)  # the refund runs exactly once
+        answer = agent.resume(config)  # the refund runs once more
 ```
 
 **Without a checkpointer**, and for calls your code makes with
@@ -325,6 +327,72 @@ CLI). The next call replays it to the model in full: a string as is, and any
 other value, such as the object above, as JSON text with every field. Every
 reconciliation is written to the audit receipts.
 
+## Execution guarantees
+
+A tool call that changes the outside world can fail at any point, including
+between the change and the moment it is recorded. Agloom is precise about what
+it guarantees across those points and what it leaves to the system you call.
+
+![Consequential action lifecycle](../assets/diagrams/action-lifecycle-light.png#only-light)
+![Consequential action lifecycle](../assets/diagrams/action-lifecycle-dark.png#only-dark)
+
+For a consequential tool, given that every process uses the same durable store:
+
+| Stage | Guarantee |
+|---|---|
+| Policy evaluation | Every call is judged on its validated arguments before anything runs. Invalid arguments and missing idempotency keys never reach the store, and a denied call is recorded as denied; none of them runs the tool. |
+| Admission | One action per namespace, organization, tool, and idempotency key, bound to the exact arguments and policy version. Reusing the key with different arguments is refused (`ActionBindingError`). |
+| Approval | An approval covers only those arguments. An approved call runs at most once; a rejected or expired one never runs. |
+| Execution | At most once automatically. The first call atomically claims the action. A concurrent duplicate never runs the tool: inside an agent it waits for the result, and a direct `execute` call gets `ActionInProgress`. |
+| Replay | Once a result is recorded, every repeat returns it without running the tool, in any process, after any restart. |
+| Unknown outcome | If the tool raises, its result cannot be recorded, or its execution lease expires before the result is recorded (for example because the process died), the action becomes **unknown**. It is never retried automatically. |
+| Reconciliation | Only an operator moves an unknown action on: `committed` with the proven result (replayed from then on), or `not_committed` (runs again once, after a fresh approval when its rule requires one). |
+
+### What happens when a process stops
+
+| The process stops | The store shows | What happens next |
+|---|---|---|
+| Before the call claims the action | `approved` or `pending` | The next call runs it normally |
+| After the claim, before the external effect | `executing`, then `unknown` once the lease expires | Duplicates wait or are refused; an operator who finds no effect reconciles `not_committed` |
+| After the external effect, before the result is recorded | `executing`, then `unknown` once the lease expires | Duplicates wait or are refused; an operator who finds the effect reconciles `committed` with its result |
+| After the result is recorded | `succeeded` | Repeats replay the result |
+
+The second and third rows look the same to Agloom. That is why the outcome is
+reported as unknown instead of being guessed, and why no automatic retry can be
+safe there.
+
+### What it cannot guarantee
+
+Agloom records and enforces decisions; it does not control the system the tool
+calls. It cannot by itself make an external effect happen exactly once:
+
+- if a process dies after the payment provider charged a card but before the
+  result was recorded, the charge happened while the action is unknown;
+- an operator who reconciles such an action as `not_committed` lets it run
+  again and causes a second effect.
+
+The guarantee holds end to end only when the downstream operation is itself
+idempotent.
+
+### Requirements
+
+- **One durable store per deployment.** Every process and node that can run
+  the same actions uses the same SQLite file (one node) or PostgreSQL schema.
+  Separate stores, or a store that is lost, give no protection across them.
+- **An execution lease longer than the slowest tool call.** The agentbarrier
+  stores take `execution_lease_seconds` (300 by default). Once a lease has
+  expired, the next call with the same key marks the action unknown instead of
+  running it; a call that was still running then cannot record its result and
+  fails closed for reconciliation. A lease that is too short turns slow calls
+  into unknown outcomes; one that is too long delays recovery after a crash.
+- **Downstream idempotency on the same business key.** Send the idempotency
+  key to the external system, for example as the payment provider's
+  idempotency key or a unique request ID, so a repeat cannot create a second
+  effect, and operators can look up whether the effect happened.
+- **Reconciliation from evidence.** Reconcile `committed` only when the
+  external system shows the effect, and `not_committed` only when it shows
+  none. Leave an action unknown while in doubt; nothing runs meanwhile.
+
 ## Stores and identity
 
 The store holds actions, approvals, results, and receipts:
@@ -353,7 +421,7 @@ agent and the tenant's id as the organization.
   `ToolCallDenied`.
 - **Outside agents.** `policy.execute(tool_name, arguments, operation)` and
   `aexecute(...)` run any application operation, such as a step of a
-  background job, under the same rules, approvals, and exactly-once
+  background job, under the same rules, approvals, idempotency, and replay
   guarantees as an agent tool of that name.
 - **DIRECT answers.** DIRECT offers the model no tools. When middleware is
   configured, the direct answer runs through your middleware stack with the

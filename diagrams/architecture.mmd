@@ -12,7 +12,7 @@ flowchart TD
   direct("DIRECT<br/><small>one model call</small>")
   topo("Topology<br/><small>ReAct · Supervisor · Pipeline · Planner<br/>Reflection · Swarm · Blackboard · Hybrid</small>")
   mw("Your LangChain middleware")
-  policy("Policy<br/><small>allow · deny · approval · exactly-once</small>")
+  policy("Policy<br/><small>allow · deny · approval · idempotency</small>")
   caps[["Capabilities<br/><small>LangChain tools · application services · MCP</small>"]]
   observers("Observers<br/><small>logs · OpenTelemetry · Langfuse</small>")
   ckpt[("Checkpointer<br/><small>conversation · pause and resume</small>")]

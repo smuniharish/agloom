@@ -51,7 +51,7 @@ passed to `create_agent`.
 |---|---|
 | **Adaptive execution** | Simple requests run DIRECT as one model call; others run in one of eight bounded execution topologies (ReAct, Supervisor, Pipeline, Planner, Reflection, Swarm, Blackboard, Hybrid), selected per request or pinned by you. |
 | **Orchestration and coordination** | Supervisors, pipelines, planners, swarms, and shared blackboards coordinate specialist workers under explicit limits on depth, fan-out, handoffs, and time. |
-| **Tool governance** | Allow, deny, or require human approval for every tool call, based on its validated arguments. Consequential tools run exactly once per business key and leave audit receipts. |
+| **Tool governance** | Allow, deny, or require human approval for every tool call, based on its validated arguments. Consequential tools get durable idempotency per business key: they run at most once automatically, repeats replay the recorded result, unknown outcomes wait for an operator, and every action leaves an audit receipt. |
 | **Objective-driven loops** | Loop Engineering wraps a run in an outer loop that evaluates the objective, adapts within budgets, detects stagnation, and stops with a typed reason. One-shot by default. |
 | **Reliability and long-running work** | Checkpointed pause and resume, human-in-the-loop, conversation memory, context management, cancellation, and structured output. |
 | **Interoperability** | Local tools, application services, and MCP tools, resources, and prompts share one capability catalog; agents serve and call other agents over A2A with fail-closed authentication. |
@@ -130,7 +130,7 @@ topology with `topology=TopologyConfig(pattern="react")`.
 
 Policies are ordered rules; the first match wins and anything not allowed is
 denied. Here a refund over 100 pauses the run until a reviewer approves it, and
-then executes exactly once:
+then runs at most once:
 
 ```python
 from agentbarrier import Decision
@@ -188,7 +188,7 @@ try:
 except ExecutionPaused as paused:
     action_id = paused.interrupts[0].value["action_id"]
     policy.store.decide(action_id, Decision.APPROVE, decided_by="alice")
-    print(support.resume(config).content)  # the approved refund runs exactly once
+    print(support.resume(config).content)  # the approved refund runs at most once
 ```
 
 Learn more in [Policies and approvals](https://agloom.readthedocs.io/en/latest/concepts/policies/) and
@@ -203,7 +203,7 @@ Learn more in [Policies and approvals](https://agloom.readthedocs.io/en/latest/c
 | [MCP](https://agloom.readthedocs.io/en/latest/integrations/mcp/) | Remote tools, resources, and prompts in the capability catalog |
 | [A2A](https://agloom.readthedocs.io/en/latest/integrations/a2a/) | Serve Agloom agents and call remote agents |
 | [OpenTelemetry and Langfuse](https://agloom.readthedocs.io/en/latest/integrations/observability/) | Traces and metrics over OTLP, Langfuse traces |
-| [agentbarrier](https://agloom.readthedocs.io/en/latest/concepts/policies/) | Policy engine behind tool governance: decisions, approvals, and exactly-once execution |
+| [agentbarrier](https://agloom.readthedocs.io/en/latest/concepts/policies/) | Policy engine behind tool governance: decisions, approvals, idempotent execution, and reconciliation |
 | [Ecosystem packages](https://agloom.readthedocs.io/en/latest/integrations/ecosystem/) | Skills, clarifying questions, admission control, tool-output parsing, retrieval-ranked tools, sandboxed commands |
 | [Coding agent skills](https://agloom.readthedocs.io/en/latest/integrations/agent-skills/) | Teach your coding agent to build with Agloom |
 

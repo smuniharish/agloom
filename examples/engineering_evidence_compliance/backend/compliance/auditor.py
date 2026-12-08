@@ -92,7 +92,8 @@ class Auditor:
     MCP evidence is gathered through `Agent.aexecute_capability`, so the
     runtime policy governs the application's own tool calls as well as the
     model's. Publishing the audit is a consequential action: agentbarrier
-    records it exactly once and holds passing verdicts for a compliance officer.
+    records it once per audit (the register write is idempotent) and holds
+    passing verdicts for a compliance officer.
     """
 
     def __init__(
@@ -223,7 +224,7 @@ class Auditor:
         """Record an audit again once an operator reconciled its unknown outcome.
 
         A record reconciled as committed replays the stored receipt; one
-        reconciled as not committed is written exactly once.
+        reconciled as not committed is written once more.
         """
         audit = await self.get(audit_id, principal)
         current = audit.record

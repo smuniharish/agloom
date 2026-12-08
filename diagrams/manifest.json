@@ -6,14 +6,15 @@
     "mermaid-light.json": "e77f7be6ba50f6169e1a32f41131ebb087bc8fc9ed1f3798d9a1e14690c8ea33"
   },
   "diagrams": {
-    "architecture": "1f110dfc375ab5cacb777a734997bc6b454bbd924081d4679ec6e7fbd7b6480f",
+    "action-lifecycle": "a8f2b1fe6c976c4e133e2bea39147275e4611e450b33326acb1ae9131e28752c",
+    "architecture": "a3ec1b3df6b70a6b9a6f496866cf7e4824dcff5b72719ee373a595dd1788f533",
     "capability-routing": "ed1b2896e94ff1def4d4d9fb5c81aa2eb74c83bb25761624dbcacf8001fc0372",
     "execution-selection": "46c4742d7a8f194b16cc182859f2ce3b16821d992d7eaaa81d1ad6791d39b93a",
     "inner-outer-loop": "8d055bc2a439a6c8c579b26212d59bdbf05cf9815dd289d30d01ec2fb8b9686c",
     "loop-state-machine": "ee19ee519e8d1c8a9cbb95b888f4713f8d73ee34d7efb556b408f9f267df3729",
-    "middleware-pipeline": "a73a7a18041e749e06c3f7fc21da58ef1136d8f8e801774d3c36fddb35d39ccd",
+    "middleware-pipeline": "28a82c54e5f7fd9034e3ce1d9d72de734901fa063548d1f21381d2b5ed4479f0",
     "observability-flow": "01cfc72ada9ae4c1938d2f626a70761ee4cf961eff458bd4f490d2f5db2a1896",
-    "policy-enforcement": "cc340c35118d4731d7a145b9b697423de64f1bc87710c93a9936772556592aaa",
+    "policy-enforcement": "fa8a1c70531f251250e621e0a1842ab111a9da1b02089ec5784e7c1eecb5db4e",
     "recursion-bounds": "a006bdfa7fb2713cc27f508119a5cfdcbf0a9f7a06332e27774b04acd374fc72",
     "request-lifecycle": "5cb371a51b8b1ad4460036a422cd9e24adf610889f56ca5e4e98914e60322a96",
     "topology-blackboard": "22f549a179ff08a5e1eafa03a798747c0a2a115f8bff46aebff7ba7ef729dc10",

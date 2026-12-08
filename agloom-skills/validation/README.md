@@ -54,7 +54,7 @@ Each skill has an `evals/` folder, in the format described in
 
 | Skill | Tasks |
 | --- | --- |
-| `agloom` | Move a LangChain support agent to Agloom with approvals, denials, and exactly-once refunds; stop a loop that always runs to its budget; fix MCP registration after mcp-capability-router 3; set up Langfuse with the extra |
+| `agloom` | Move a LangChain support agent to Agloom with approvals, denials, and idempotent refunds; stop a loop that always runs to its budget; fix MCP registration after mcp-capability-router 3; set up Langfuse with the extra |
 | `agloom-extend` | Write a non-blocking observer for a slow audit service; write a deterministic loop evaluator for generated SQL; fix a capability filter that depends on global request state |
 
 To evaluate a change:
@@ -84,7 +84,7 @@ check each snippet and claim against its source:
 | Public imports, signatures, and the package version | [`src/agloom/__init__.py`](../../src/agloom/__init__.py), [`pyproject.toml`](../../pyproject.toml), and the [API reference](../../docs/api/index.md) |
 | `create_agent` arguments and defaults | [`src/agloom/agent/factory.py`](../../src/agloom/agent/factory.py) and [configuration](../../docs/getting-started/configuration.md) |
 | Execution selection and topologies | [`src/agloom/strategy/`](../../src/agloom/strategy/), [`src/agloom/topology/`](../../src/agloom/topology/), and [topologies](../../docs/concepts/topologies.md) |
-| Policies, approvals, and exactly-once tools | [`src/agloom/policy/`](../../src/agloom/policy/) and [policies](../../docs/concepts/policies.md) |
+| Policies, approvals, and idempotent tools | [`src/agloom/policy/`](../../src/agloom/policy/) and [policies](../../docs/concepts/policies.md) |
 | Loop Engineering and its contracts | [`src/agloom/loop/`](../../src/agloom/loop/) and [Loop Engineering](../../docs/concepts/loop-engineering.md) |
 | Capabilities and MCP | [`src/agloom/capabilities/`](../../src/agloom/capabilities/) and [capabilities](../../docs/concepts/capabilities.md) |
 | Observers and events | [`src/agloom/observability/`](../../src/agloom/observability/) and [observability](../../docs/concepts/observability.md) |

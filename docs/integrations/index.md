@@ -73,7 +73,7 @@ practice and links to the pages for each integration.
 
 | Integration | Role | How it plugs in |
 | --- | --- | --- |
-| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies, approvals, exactly-once actions | `policy=` ([Policies and approvals](../concepts/policies.md)) |
+| [agentbarrier](https://pypi.org/project/agentbarrier/) | Tool-call policies, approvals, idempotent actions | `policy=` ([Policies and approvals](../concepts/policies.md)) |
 | [mcp-capability-router](https://pypi.org/project/mcp-capability-router/) | MCP tools, resources, and prompts | `CapabilityConfig(mcp=...)` ([MCP](mcp.md)) |
 | [a2a-sdk](https://pypi.org/project/a2a-sdk/) | Agent-to-agent messages and task lifecycle | `create_a2a_handler`, `a2a_send_message_tool` ([A2A](a2a.md)) |
 | LangChain middleware | Behavior around model and tool calls | `middleware=` ([LangChain middleware](middleware.md)) |

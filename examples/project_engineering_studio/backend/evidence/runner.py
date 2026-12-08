@@ -401,7 +401,7 @@ class EvidenceRunner:
         Publication is one transaction in the application database, so the
         ledger shows whether it committed. A committed publication is replayed
         to the model; one that did not commit returns to the reviewer, whose new
-        approval lets it run exactly once. An action an operator already
+        approval lets it run once more. An action an operator already
         reconciled is left as it is.
         """
         barrier = self.services.barrier

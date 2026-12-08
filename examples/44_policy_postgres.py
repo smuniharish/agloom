@@ -1,4 +1,4 @@
-"""Policy store on PostgreSQL: shared approvals, exactly-once effects, reconciliation.
+"""Policy store on PostgreSQL: shared approvals, idempotent effects, reconciliation.
 
 In production, keep agentbarrier's runtime state in PostgreSQL with
 `agentbarrier.runtime.PostgresRuntimeStore` (install `agloom[postgres]`, which
@@ -8,14 +8,15 @@ execution claims, and the tamper-evident receipt chain:
 
 * A wire over $10,000 waits for approval (`APPROVAL_INTERRUPT`). A reviewer
   approves it through their own connection, and the resumed run sends the
-  wire exactly once.
+  wire once.
 * When a consequential tool fails, its outcome is unknown: did the bank book
   the wire before the connection failed? The run pauses with a
   `RECONCILIATION_INTERRUPT` until an operator checks with the bank and
   reconciles the action through their own connection. `agent.resume(config)`
   then retries the call. A committed action replays the operator's evidence
-  to the model; one that was not committed runs exactly once. Either way the
-  bank books the wire once. Without a checkpointer, and from
+  to the model; one that was not committed runs once more. Because the
+  operator reconciles from the bank's records, the bank books the wire once
+  either way. Without a checkpointer, and from
   `PolicyManager.execute`, the failure raises agentbarrier's
   `ActionOutcomeUnknown` with the action instead.
 

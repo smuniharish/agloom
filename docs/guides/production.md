@@ -5,8 +5,8 @@ checkpoints and policy state, thread authorization, the async API,
 cancellation, limits, telemetry, secrets, and scaling. Agloom runs inside your
 application; it is a library, not a service.
 
-**Goal:** agents that survive restarts, isolate tenants, execute side effects
-exactly once, and report what they do.
+**Goal:** agents that survive restarts, isolate tenants, run side effects
+at most once per business key, and report what they do.
 
 ## Prerequisites
 
@@ -216,7 +216,9 @@ agentbarrier approvals reconcile <action-id> --postgres-dsn-env DATABASE_URL \
   --outcome not_committed --resolved-by alice --reason "No refund in the payments console"
 ```
 
-`not_committed` lets the next call execute the action exactly once. Use
+`not_committed` lets the next call run the action once more, after a fresh
+approval when its rule requires one; use it only when the external system
+shows no effect. Use
 `--outcome committed` with `--result-json` when the external effect is proven;
 the next call replays that result. Operators can also activate emergency
 pauses and atomic action limits with `agentbarrier controls`, and verify audit

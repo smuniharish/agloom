@@ -31,7 +31,7 @@ Run these before opening a pull request; CI runs the same checks.
 | Format | `uv run ruff format --check src tests examples benchmarks scripts` |
 | Types | `uv run pyrefly check` |
 | Tests and coverage | `uv run pytest --cov` (fails below 100% branch coverage) |
-| Package | `uv build`, `uvx twine check --strict dist/*`, then `uv run python scripts/check_dist.py` |
+| Package | `uv build`, `uvx twine check --strict dist/*`, then `uv run python scripts/check_dist.py` (inventory, archive integrity, metadata, and version consistency); install the wheel into a clean environment and run `scripts/check_installed.py <version>` with its interpreter from outside the repository |
 | Dependency audit | `uv export --locked --all-extras --no-default-groups --no-emit-project --format requirements-txt -o requirements.txt`, then `uvx pip-audit --strict --disable-pip --require-hashes -r requirements.txt` |
 | Documentation | `uv run zensical build --strict`, then `uv run python scripts/check_site_links.py` |
 | Diagrams | `python scripts/render_diagrams.py --check` |

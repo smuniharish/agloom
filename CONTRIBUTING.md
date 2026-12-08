@@ -45,7 +45,7 @@ Run these before opening a pull request.
 | Tests | `uv run pytest` |
 | Coverage | `uv run pytest --cov` (fails below 100% branch coverage) |
 | Documentation | `uv run zensical build --strict`, then `uv run python scripts/check_site_links.py` |
-| Package | `uv build`, `uvx twine check --strict dist/*`, then `uv run python scripts/check_dist.py` |
+| Package | `uv build`, `uvx twine check --strict dist/*`, then `uv run python scripts/check_dist.py` (inventory, archive integrity, metadata, and version consistency); install the wheel into a clean environment and run `scripts/check_installed.py <version>` with its interpreter from outside the repository |
 | Dependency audit | `uv export --locked --all-extras --no-default-groups --no-emit-project --format requirements-txt -o requirements.txt`, then `uvx pip-audit --strict --disable-pip --require-hashes -r requirements.txt` |
 | Agent Skills | `uv run pytest tests/test_skill.py --no-cov` |
 | Diagrams | `python scripts/render_diagrams.py --check` |

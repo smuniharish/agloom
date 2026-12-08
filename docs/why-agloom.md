@@ -14,7 +14,7 @@ libraries deliberately leave to the application.
 | Every request pays for orchestration | One planner or multi-agent graph handles every request, including greetings | Each request is analyzed; simple work runs DIRECT, the rest in the lightest suitable topology |
 | One graph does not fit every task | Workflow code accumulates branches for each new kind of request | Eight bounded topologies with explicit semantics, selected per request or pinned by you |
 | The model plans work it cannot perform | Routing ignores the real tool inventory | Analysis sees the routed capability inventory; actions no tool can perform are flagged, and the answer says what cannot be done |
-| Tools change the world | A prompt asks the model to be careful | Policies allow, deny, or require approval before a tool runs; consequential calls execute exactly once and are audited |
+| Tools change the world | A prompt asks the model to be careful | Policies allow, deny, or require approval before a tool runs; consequential calls run at most once per business key, replay their recorded result, and are audited |
 | A finished run is not a finished job | The app re-prompts ad hoc, or loops until a timeout | Loop Engineering evaluates the objective, adapts within policy, and stops with an explicit reason |
 | Multi-agent work grows without bounds | Recursion, handoffs, and fan-out are unbounded | Depth, child count, parallelism, plan length, handoffs, and wall-clock time are bounded |
 | Integrations become parallel systems | Each library needs its own adapter and lifecycle | Local tools, services, and MCP share one catalog; ecosystem behavior plugs in as standard LangChain middleware |
@@ -71,7 +71,7 @@ observability stack.
 
 Choose Agloom when an application serves varied requests, some of which need
 real orchestration; when tool calls have business consequences that must be
-allowed, approved, and executed exactly once; when long-running work must stop
+allowed, approved, run at most once, and reconciled when their outcome is unknown; when long-running work must stop
 for auditable reasons; or when you need one consistent runtime across local
 tools, services, and MCP servers.
 

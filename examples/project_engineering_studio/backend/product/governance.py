@@ -3,7 +3,7 @@
 The release (`publish_release`) is the studio's consequential action: it
 replaces the project's active workspace and indexes the published files. It is
 durably mediated: a human approves each release, and an approved release runs
-exactly once even when the worker crashes and the run resumes. Every other
+at most once even when the worker crashes and the run resumes. Every other
 tool is checked statelessly against the same policy.
 """
 

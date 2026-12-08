@@ -4,7 +4,8 @@ A FastAPI and React application with two evidence-driven review workflows. Both
 use an Agloom agent that must ground its answer in retrieved evidence. Both
 publish their result to a register under an agentbarrier policy, where
 consequential actions wait for a human reviewer and every result is recorded
-exactly once.
+once: agentbarrier runs each publication at most once and the register write
+is idempotent.
 
 | Area | UI tab | API prefix | Purpose |
 |---|---|---|---|
@@ -150,14 +151,23 @@ policy to each:
 
 - only `http` and `https`, parsed with a URL parser; URLs with user info are refused;
 - only ports in `EGRESS_ALLOWED_PORTS` (default `80,443`);
-- host names are resolved and **every** address must be public. Loopback,
-  private (RFC 1918), CGNAT `100.64.0.0/10`, link-local (including
-  `169.254.169.254` and `fd00:ec2::254`), unique-local `fc00::/7`, IPv4-mapped
-  and NAT64-embedded addresses, multicast, unspecified, and reserved ranges are
-  refused. Alternate IPv4 spellings (`2130706433`, `0177.0.0.1`, `0x7f.1`,
-  `127.1`), bracketed IPv6, and trailing dots are normalized first;
+- host names are resolved and **every** address must be public unicast. Every
+  block in the IANA IPv4 and IPv6 special-purpose address registries is
+  refused: loopback, private (RFC 1918), CGNAT `100.64.0.0/10`, link-local
+  (including `169.254.169.254` and `fd00:ec2::254`), unique-local `fc00::/7`,
+  documentation and benchmarking ranges, IPv4-mapped, 6to4, Teredo, and SRv6
+  addresses, and the rest of the registry; multicast and the deprecated
+  IPv4-compatible and site-local blocks are refused as well. A NAT64 address
+  (`64:ff9b::/96`) is judged by the IPv4 address it embeds. Alternate IPv4
+  spellings (`2130706433`, `0177.0.0.1`, `0x7f.1`, `127.1`), bracketed IPv6,
+  and trailing dots are normalized first;
 - the proxy resolves the name again when it connects and connects only to the
   address it just checked, so DNS rebinding cannot swap in an internal address;
+- the proxy accepts only unambiguous HTTP/1.x framing: one Content-Length
+  (repeats must be identical), no Transfer-Encoding (`501`), bodies up to
+  10 MiB (`413`), and strictly formed request lines and header fields. Anything
+  else is answered with `400` before any upstream connection is opened, and the
+  site receives a single Content-Length the proxy verified;
 - before navigation, the compliance auditor follows the audited URL's redirects
   hop by hop (at most `EGRESS_MAX_REDIRECTS`, default 5) through the same proxy.
   This sends one extra `GET` to the audited site.
@@ -165,9 +175,12 @@ policy to each:
 Refused requests get HTTP 403 with `X-Egress-Policy: blocked`; the browser sees
 them as failed loads. `EGRESS_INTERNAL_HOSTS` is the explicit list of internal
 hosts (`host` or `host:port`) the browsers may reach anyway; compose sets it to
-`target-site`. Those hosts may resolve to private addresses, but never to
-link-local, metadata, multicast, or unspecified ones. `TARGET_SITE_URL` must
-itself pass the policy.
+`target-site`. Listing a host widens the policy for that host only, and only to
+private-use (RFC 1918), unique-local, and loopback addresses, which covers
+Docker and Podman networks. Every other non-public address stays refused for
+it, including cloud metadata, link-local, CGNAT, documentation, and NAT64 or
+6to4 addresses that embed one of them; an entry that is itself such an address
+is a configuration error. `TARGET_SITE_URL` must itself pass the policy.
 
 WebRTC cannot route around the proxy: each browser start gets a fresh profile
 whose `webrtc.ip_handling_policy` preference is `disable_non_proxied_udp`, and
@@ -370,7 +383,7 @@ The local audit target is `http://127.0.0.1:8080/compliance/`.
 | `TARGET_SITE_URL` | `http://target-site/changes` | The only site the change investigator's browser may open. It must pass the outbound URL policy. |
 | `API_PRINCIPALS` | empty (every protected endpoint answers 401) | Bearer-token principals, tenants, and roles. |
 | `EGRESS_ALLOWED_PORTS` | `80,443` | Ports the browsers may reach. |
-| `EGRESS_INTERNAL_HOSTS` | empty (compose: `target-site`) | Comma-separated `host` or `host:port` entries the browsers may reach although they are not public. |
+| `EGRESS_INTERNAL_HOSTS` | empty (compose: `target-site`) | Comma-separated `host` or `host:port` entries the browsers may reach although they resolve to private-use, unique-local, or loopback addresses. No other non-public address is ever allowed. |
 | `EGRESS_MAX_REDIRECTS` | `5` | Redirect hops followed when checking an audited URL. |
 | `MCP_SERVER_LAUNCHER` | `npx` | `installed` runs preinstalled server executables. |
 | `BROWSER_EXECUTABLE`, `BROWSER_CHANNEL`, `BROWSER_SANDBOX`, `BROWSER_OUTPUT_DIR` | | Playwright MCP browser. Each area's profile is recreated under `BROWSER_OUTPUT_DIR` on every start. |

@@ -23,7 +23,7 @@ STATUS = {
     "search": "healthy: p95 latency is 180 ms",
 }
 RESTARTS: list[str] = []
-"""Restarts performed by this process, so examples can prove exactly-once effects."""
+"""Restarts performed by this process, so examples can prove nothing repeats."""
 
 
 @server.tool

@@ -90,7 +90,7 @@ To run every script as a test, use
 | Example | What it shows |
 |---|---|
 | [40_policy_allow_deny.py](https://github.com/smuniharish/agloom/blob/master/examples/40_policy_allow_deny.py) | Allowing and denying tool calls with an agentbarrier policy |
-| [41_policy_approval.py](https://github.com/smuniharish/agloom/blob/master/examples/41_policy_approval.py) | Approvals: pause for a reviewer, then execute exactly once, or never |
+| [41_policy_approval.py](https://github.com/smuniharish/agloom/blob/master/examples/41_policy_approval.py) | Approvals: pause for a reviewer, then run at most once, or never |
 | [42_policy_custom_rules.py](https://github.com/smuniharish/agloom/blob/master/examples/42_policy_custom_rules.py) | Your own rules as Python objects or versioned JSON files |
 | [43_policy_mcp.py](https://github.com/smuniharish/agloom/blob/master/examples/43_policy_mcp.py) | Governing MCP tools, resources, and prompts like local tools |
 | [44_policy_postgres.py](https://github.com/smuniharish/agloom/blob/master/examples/44_policy_postgres.py) | A PostgreSQL policy store shared by several processes |
@@ -107,7 +107,7 @@ describes. They read the same `EXPLABS_*` model variables.
 | Application | What it demonstrates | External services |
 |---|---|---|
 | [Enterprise Agent Workbench](https://github.com/smuniharish/agloom/tree/master/examples/enterprise_agent_workbench) | Grounded, cited knowledge answers, a governed customer-support agent with BehaviorWeave guardrails and feedback, and structured root-cause analyses, in one app with a tab per workflow | None; `podman compose up --build` runs it in containers |
-| [Engineering Evidence and Compliance](https://github.com/smuniharish/agloom/tree/master/examples/engineering_evidence_compliance) | Auditing a public URL against policies and making go/no-go release decisions from engineering records, both with MCP browser evidence, pgvector retrieval, and approval-gated, exactly-once publication | PostgreSQL with pgvector, Ollama, Node.js MCP servers; Compose file provided |
+| [Engineering Evidence and Compliance](https://github.com/smuniharish/agloom/tree/master/examples/engineering_evidence_compliance) | Auditing a public URL against policies and making go/no-go release decisions from engineering records, both with MCP browser evidence, pgvector retrieval, and approval-gated, idempotent publication | PostgreSQL with pgvector, Ollama, Node.js MCP servers; Compose file provided |
 | [Project Engineering Studio](https://github.com/smuniharish/agloom/tree/master/examples/project_engineering_studio) | Long-running Loop Engineering work on durable background jobs: building and validating a product in a private workspace, and keeping cited evidence current with refresh, replanning, and human review | PostgreSQL with pgvector, Keycloak, Ollama, Playwright MCP; Compose file provided |
 | [A2UI Support Desk](https://github.com/smuniharish/agloom/tree/master/examples/a2ui_support_desk) | A governed refund desk whose interface the agent renders as A2UI, with approvals and cancellation, plus a topology explorer that runs a real task with automatic or explicit selection of every topology | None; `podman compose up --build` runs it in containers |
 | [AG-UI Incident Console](https://github.com/smuniharish/agloom/tree/master/examples/agui_incident_console) | An on-call agent whose runs stream to the browser as AG-UI events, with governed fleet changes and approval as an AG-UI interrupt that the client resumes | None; `podman compose up --build` runs it in containers |

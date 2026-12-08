@@ -58,8 +58,10 @@ business idempotency key: the name of a string argument, or a callable that
 derives the key from the arguments. agentbarrier then provides:
 
 - **Approvals** bound to the exact arguments, with expiry.
-- **Exactly-once execution** for each key; a repeated call replays the stored
-  result instead of running the tool again.
+- **At-most-once execution** for each key; a repeated call replays the stored
+  result instead of running the tool again. A crash between the external effect
+  and the recorded result leaves the action unknown for reconciliation, so make
+  the downstream operation idempotent on the same key.
 - **Audit receipts** for every decision and execution.
 
 Results must be JSON-compatible, because agentbarrier stores them for replay.
@@ -110,7 +112,7 @@ except ExecutionPaused as paused:
     request = paused.interrupts[0].value
     assert request["type"] == APPROVAL_INTERRUPT
     store.decide(request["action_id"], Decision.APPROVE, decided_by="alice")
-    answer = agent.resume(config)   # runs the approved call exactly once
+    answer = agent.resume(config)   # runs the approved call at most once
 ```
 
 The payload also carries `tool`, `arguments`, `policy_rule`, `namespace`,
@@ -152,7 +154,8 @@ except ExecutionPaused as paused:
 - **Committed:** the operator's result is replayed to the model in full:
   plain strings as-is, and any other value, such as the object above, as JSON
   text with every field.
-- **Not committed:** the call runs again, exactly once.
+- **Not committed:** the call runs once more (after a fresh approval when its
+  rule requires one).
 - **Not yet reconciled:** the run pauses again.
 
 Without a checkpointer, and for direct `execute_capability` and

@@ -88,7 +88,7 @@ def route(paused: ExecutionPaused) -> str:
 
 A consequential tool call that matches an approval rule pauses the run. A
 reviewer approves or rejects the action in agentbarrier, and
-`agent.resume(config)` executes an approved call exactly once or fails closed
+`agent.resume(config)` runs an approved call at most once or fails closed
 on a rejection. See [Write policies](writing-policies.md#decide-approvals).
 
 ### Reconciliations
@@ -255,7 +255,7 @@ LangGraph `StateSnapshot` including pending interrupts.
 When a process dies mid-run, the checkpoint keeps every completed step. Call
 `agent.resume(config)` with the same `thread_id` from any process that shares
 the checkpointer. Consequential tools are protected twice, by the checkpoint
-and by agentbarrier's exactly-once claim, so a call that was running when the
+and by agentbarrier's idempotent claim, so a call that was running when the
 process died is never repeated silently: its outcome becomes unknown and
 needs reconciliation. In production, run agents from a durable job queue and
 re-enqueue interrupted runs; see
@@ -326,7 +326,7 @@ its pauses raise `ExecutionPaused` inside your node, and you resume it with
     LangGraph re-runs the work that already finished in the interrupted step
     of a nested graph when it resumes
     ([langchain-ai/langgraph#9106](https://github.com/langchain-ai/langgraph/issues/9106)).
-    Agloom's execution choice, finished topology results, and exactly-once
+    Agloom's execution choice, finished topology results, and consequential
     actions are not affected, but in an agent paused inside another graph, loop
     evaluations and refreshes of earlier iterations run again. Run a
     multi-iteration loop that can pause as the top-level graph.

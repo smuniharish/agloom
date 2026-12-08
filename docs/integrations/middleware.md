@@ -231,4 +231,4 @@ control, and tool-output parsing is described in
   tool-call review in every topology; see
   [Human-in-the-loop](../guides/human-in-the-loop.md). For consequential
   tools, prefer [policy approvals](../concepts/policies.md): they are
-  durable, audited, and execute exactly once.
+  durable, audited, and idempotent.

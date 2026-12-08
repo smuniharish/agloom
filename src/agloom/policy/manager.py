@@ -149,8 +149,9 @@ class PolicyManager:
 
     * **Consequential tools** (declared in `consequential` with a business
       idempotency key) are durably mediated by agentbarrier: approval binding,
-      exactly-once execution, replay of stored results, emergency pauses,
-      action limits, and audit receipts.
+      durable idempotency with at-most-once automatic execution, replay of
+      stored results, unknown-outcome detection, emergency pauses, action
+      limits, and audit receipts.
     * **Every other tool** is checked statelessly with the same policy:
       `allow` runs the tool and `deny` raises
       [`PolicyViolationError`][agloom.PolicyViolationError]. A rule that
@@ -164,21 +165,31 @@ class PolicyManager:
     A duplicate model call made while the same consequential action executes
     waits for that execution and replays its result.
 
-    When the agent has a checkpointer, a pending approval pauses the run with a
-    LangGraph interrupt; resuming after a reviewer decided executes the approved
-    call exactly once. Without a checkpointer, agentbarrier's `ApprovalRequired`
-    propagates to the caller.
+    Agloom never calls a consequential tool twice automatically for the same
+    idempotency key and arguments, as long as every process shares the store.
+    It cannot make the external effect itself happen exactly once: if a process
+    dies after the tool changed the outside world but before agentbarrier
+    recorded the result, the action stays `executing` until its execution lease
+    expires, and the next call for the key then finds it unknown. Make the
+    downstream operation idempotent on the same business key so that
+    reconciliation is safe.
 
-    When a consequential tool raises, its outcome is unknown, and agentbarrier
-    refuses to run the action again until an operator reconciles it. With a
-    checkpointer, the run pauses with a reconciliation interrupt; resuming after
-    reconciliation retries the call, which replays the operator's result when
-    the action was committed and runs exactly once when it was not. Without a
-    checkpointer, and for direct `execute` calls, agentbarrier's
-    `ActionOutcomeUnknown` is raised with the action, chained from the tool's
-    error, whatever the error type, Agloom errors included. Results reconciled
-    as committed reach the model whole: a string as it is, any other JSON value
-    as JSON text.
+    When the agent has a checkpointer, a pending approval pauses the run with a
+    LangGraph interrupt; resuming after a reviewer approved runs the call at
+    most once, and a rejection fails closed. Without a checkpointer,
+    agentbarrier's `ApprovalRequired` propagates to the caller.
+
+    When a consequential tool raises, or its execution lease expires before its
+    result is recorded, its outcome is unknown, and agentbarrier refuses to run
+    the action again until an operator reconciles it. With a checkpointer, the
+    run pauses with a reconciliation interrupt; resuming after reconciliation
+    retries the call, which replays the operator's result when the action was
+    committed. When it was not committed, the call runs again once, after a
+    fresh approval if its rule requires one. Without a checkpointer, and for
+    direct `execute` calls, agentbarrier's `ActionOutcomeUnknown` is raised
+    with the action, chained from the tool's error, whatever the error type,
+    Agloom errors included. Results reconciled as committed reach the model
+    whole: a string as it is, any other JSON value as JSON text.
 
     Args:
         policy: The policy, a path to a strict JSON policy file, or a mapping.
@@ -294,7 +305,7 @@ class PolicyManager:
     ) -> Any:
         """Run an application operation under the policy, outside a tool call.
 
-        The operation gets the same rules, approvals, and exactly-once
+        The operation gets the same rules, approvals, idempotency, and replay
         guarantees as an agent tool with that name. Consequential results must
         be JSON-compatible because agentbarrier stores them for replay.
         Approvals never pause here, and a call made while the same action is

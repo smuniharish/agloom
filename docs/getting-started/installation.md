@@ -76,7 +76,7 @@ ecosystem packages it integrates with:
 |---|---|
 | `langchain`, `langchain-core`, `langgraph` | Agents, middleware, graphs, checkpoints, interrupts, streaming |
 | `pydantic` | Validated, immutable configuration and models |
-| `agentbarrier` | Policy enforcement, approvals, exactly-once consequential tools, audit receipts |
+| `agentbarrier` | Policy enforcement, approvals, idempotent consequential tools, audit receipts |
 | `mcp-capability-router[langchain]` | MCP server registration, discovery, and invocation |
 | `a2a-sdk[http-server]` | Serving agents over A2A and calling remote A2A agents |
 | `behaviorweave` | Behavioral patterns and interventions, as LangChain middleware |

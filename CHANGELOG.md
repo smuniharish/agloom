@@ -78,6 +78,14 @@ maintainer publishes it.
   repeating completed tool calls.
 - Continuous integration for Python 3.12–3.14: Ruff, Pyrefly, tests with a
   100% coverage gate, a strict documentation build, and a package build.
+- Distribution verification: `scripts/check_dist.py` holds the wheel and sdist
+  to an explicit inventory (package, tests, README, LICENSE, CHANGELOG,
+  SECURITY), rejects caches, bytecode, virtual environments, build outputs,
+  nested archives, environment and credential files, links, duplicate entries,
+  and unsafe paths, verifies every wheel RECORD hash, and checks that the
+  file names, METADATA, PKG-INFO, CHANGELOG, and SECURITY agree on the
+  version. `scripts/check_installed.py` confirms a clean wheel installation
+  imports from site-packages, not the source tree.
 - Regression fixes for tool argument validation: raw string normalization,
   undeclared extra rejection, canonical aliases, and non-finite number rejection.
 - `agloom.integrations`, exported from `agloom`, plugs every ecosystem package
@@ -221,9 +229,17 @@ maintainer publishes it.
     (`API_PRINCIPALS`). The reviewer is the authenticated principal, and
     requesters cannot approve their own decisions. Records are isolated per
     tenant. Browser navigation goes through an egress proxy that checks every
-    request, redirect, and resolved address, so private, loopback,
-    link-local, and metadata targets, alternate IP spellings, and DNS
-    rebinding are refused. WebRTC is restricted to proxied connections, so it
+    request, redirect, and resolved address against the IANA special-purpose
+    address registries, so private, loopback, link-local, CGNAT,
+    documentation, metadata, and NAT64- or 6to4-embedded targets, alternate
+    IP spellings, and DNS rebinding are refused. Hosts listed in
+    `EGRESS_INTERNAL_HOSTS` may reach only private-use, unique-local, or
+    loopback addresses, never the other special-purpose ranges, and the proxy
+    verifies the connected peer is the address it checked. The proxy refuses
+    ambiguous HTTP framing (conflicting or malformed Content-Length,
+    Transfer-Encoding, oversized or truncated bodies, malformed request
+    lines and headers) before connecting upstream, and times out stalled
+    requests and responses. WebRTC is restricted to proxied connections, so it
     cannot send UDP around the proxy.
   - Project Engineering Studio:
     - The release inventory includes every file and refuses links, special
@@ -286,6 +302,15 @@ maintainer publishes it.
   which time counts against `max_duration`.
 - The policy-writing guide documents the governance guarantees and limitations
   of provider-native tools.
+- Consequential tools are described by what Agloom actually guarantees instead
+  of "exactly-once" execution: durable idempotency per business key, at most
+  one automatic execution, replay of recorded results, and unknown outcomes
+  held for operator reconciliation. A new *Execution guarantees* section on the
+  policies page covers each stage, the crash windows around an external
+  effect, the shared-store and execution-lease requirements, and why a single
+  external effect also needs a downstream operation that is idempotent on the
+  same key. README, security policy, guides, examples, reference applications,
+  diagrams, and the agent skill use the same wording.
 
 ### Tooling
 
@@ -319,7 +344,8 @@ changes below require code changes; see the
   the model, emits `ToolCallDenied` with reason `InvalidArguments`, and records
   no action; `execute_capability` raises `CapabilityResolutionError` instead.
 - Consequential tools (`consequential={tool: idempotency_key}`) with approval
-  binding, exactly-once execution, replay of recorded results, emergency
+  binding, durable idempotency with at-most-once automatic execution, replay
+  of recorded results, emergency
   pauses, action limits, and audit receipts, backed by a SQLite or PostgreSQL
   agentbarrier store. A consequential tool that raises fails closed: its
   outcome is recorded as unknown (with an `ActionFailed` event), and calls with
@@ -330,7 +356,8 @@ changes below require code changes; see the
   approval pauses the run (`APPROVAL_INTERRUPT`), and so does a consequential
   tool that raised (`RECONCILIATION_INTERRUPT`). After a reviewer decides, or
   an operator reconciles the action, in agentbarrier, `agent.resume(config)`
-  continues: an approved or not-committed call executes exactly once, and a
+  continues: an approved call runs at most once, a not-committed call runs
+  again once (after a fresh approval when its rule requires one), and a
   committed result is replayed to the model. Without a checkpointer, and for
   direct `execute_capability` and `PolicyManager.execute` calls,
   `ApprovalRequired` or `ActionOutcomeUnknown` is raised instead.
@@ -447,7 +474,7 @@ changes below require code changes; see the
 - The durable runtime (`agloom.runtime.durable`, including `DurableWorker`,
   `InMemoryDurableStore`, `RunControl`, `CheckpointTakeoverPolicy`,
   `verify_durable_store`, and `ResumeMode`). Use a LangGraph checkpointer with
-  `agent.resume(config)`, consequential tools for exactly-once side effects,
+  `agent.resume(config)`, consequential tools for idempotent side effects,
   and your application's job queue for background execution.
 - `RuntimeController` (call `agent.stop()` on each agent), `Lifecycle`, and
   `LifecycleState` (observe events instead).

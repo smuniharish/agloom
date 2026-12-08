@@ -61,7 +61,7 @@ The tasks cover what agents get wrong without the skill:
 
 | Skill | Tasks |
 | --- | --- |
-| `agloom` | Move a LangChain support agent to Agloom with approvals, denials, and exactly-once refunds; stop a loop that always runs to its budget; fix MCP registration after mcp-capability-router 3; set up Langfuse with the extra |
+| `agloom` | Move a LangChain support agent to Agloom with approvals, denials, and idempotent refunds; stop a loop that always runs to its budget; fix MCP registration after mcp-capability-router 3; set up Langfuse with the extra |
 | `agloom-extend` | Write a non-blocking observer for a slow audit service; write a deterministic loop evaluator for generated SQL; fix a capability filter that depends on global request state |
 
 To evaluate a change to a skill:

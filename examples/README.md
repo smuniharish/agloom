@@ -103,10 +103,10 @@ To run every script as a test, use `uv run pytest tests/test_examples.py -m netw
 | Example | Shows |
 |---|---|
 | [`40_policy_allow_deny.py`](40_policy_allow_deny.py) | Allow and deny tool calls with an agentbarrier runtime policy. |
-| [`41_policy_approval.py`](41_policy_approval.py) | Pause for a human, then execute exactly once, or never. |
+| [`41_policy_approval.py`](41_policy_approval.py) | Pause for a human, then run at most once, or never. |
 | [`42_policy_custom_rules.py`](42_policy_custom_rules.py) | Bring your own rules as Python objects or versioned JSON files ([`policies/`](policies/)). |
 | [`43_policy_mcp.py`](43_policy_mcp.py) | Govern MCP tools, resources, and prompts like local tools. |
-| [`44_policy_postgres.py`](44_policy_postgres.py) | Shared approvals, exactly-once effects, and reconciliation on PostgreSQL. |
+| [`44_policy_postgres.py`](44_policy_postgres.py) | Shared approvals, idempotent effects, and reconciliation on PostgreSQL. |
 
 ## Reference applications
 

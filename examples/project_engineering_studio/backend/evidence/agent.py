@@ -146,7 +146,7 @@ def evidence_tools(
         """Publish the evidence synthesis to the tenant's evidence ledger.
 
         The synthesis is validated deterministically first. An approval-ready
-        synthesis waits for a human reviewer and is then published exactly once.
+        synthesis waits for a human reviewer and is then published at most once.
         """
         synthesis = Synthesis(
             summary=summary,

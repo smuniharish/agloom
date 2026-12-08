@@ -22,7 +22,7 @@ Agents apply the policy to every tool call automatically, and
 [`Agent.execute_capability`](agent.md#agloom.Agent.execute_capability) applies it to
 calls made by your code. `execute` and `aexecute` run any application
 operation under the policy outside an agent, for example in a background job,
-with the same rules, approvals, and exactly-once guarantees as an agent tool of
+with the same rules, approvals, idempotency, and replay guarantees as an agent tool of
 that name.
 
 ::: agloom.APPROVAL_INTERRUPT

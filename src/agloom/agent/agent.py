@@ -559,7 +559,7 @@ class Agent(Runnable[Any, Any]):
         `interrupt_before`/`interrupt_after` breakpoint, or interrupted by a
         crash or cancellation, continues from its last checkpoint; completed
         steps are not repeated. For policy approvals, decide the action in
-        agentbarrier first; the resumed call then executes exactly once, or
+        agentbarrier first; the resumed call then runs at most once, or
         fails closed when it was rejected.
 
         Args:

@@ -7,7 +7,7 @@ test applications with Agloom. It covers:
   topologies, pinned topologies, allow-lists, and Hybrid compositions;
 - bounded recursion with `ExecutionLimits`;
 - capability routing and MCP servers;
-- agentbarrier `PolicyManager` rules, approvals, and exactly-once tools;
+- agentbarrier `PolicyManager` rules, approvals, and idempotent consequential tools;
 - Loop Engineering with `LoopPolicy` and evaluators;
 - checkpointing and resume, streaming, and structured output;
 - serving and calling agents over A2A;

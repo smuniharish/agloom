@@ -91,7 +91,8 @@ class Investigator:
     MCP evidence is gathered through `Agent.aexecute_capability`, so the
     runtime policy governs the application's own tool calls as well as the
     model's. Publishing the decision is a consequential action: agentbarrier
-    records it exactly once per investigation and holds go decisions for a
+    records it once per investigation (the register write is idempotent)
+    and holds go decisions for a
     release manager.
     """
 
@@ -227,7 +228,7 @@ class Investigator:
         """Publish a decision again once an operator reconciled its unknown outcome.
 
         A decision reconciled as committed replays the stored receipt; one
-        reconciled as not committed is published exactly once.
+        reconciled as not committed is published once more.
         """
         investigation = await self.get(investigation_id, principal)
         current = investigation.release_decision

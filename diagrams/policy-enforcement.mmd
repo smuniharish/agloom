@@ -9,7 +9,7 @@ sequenceDiagram
   alt consequential tool
     P->>B: mediate<br/>(idempotency key)
     alt allowed
-      B->>T: claim + execute once
+      B->>T: claim, then run<br/>at most once
       T-->>B: result
     else approval required
       B-->>P: approval pending
@@ -17,7 +17,7 @@ sequenceDiagram
       R->>B: reviewer decides<br/>(store.decide, CLI, or API)
       R->>P: agent.resume(config)
       P->>B: mediate again
-      B->>T: execute once
+      B->>T: run at most once
       T-->>B: result
     else completed earlier
       Note over B: replay the stored result
