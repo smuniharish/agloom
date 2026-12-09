@@ -38,12 +38,11 @@ from agloom.models import (
     WorkerSpec,
     parse_composition,
     parse_pattern,
+    validate_names,
 )
 from agloom.observability.base import Observer
 from agloom.observability.events import AgentEvent
 from agloom.policy.manager import PolicyManager
-from agloom.topology.supervisor import FINISH
-from agloom.topology.swarm import STOP
 
 if TYPE_CHECKING:
     from agxai import XAIRuntime
@@ -53,8 +52,6 @@ if TYPE_CHECKING:
 else:
     # Ecosystem runtimes are imported on first use; their fields skip validation.
     XAIRuntime = FeedbackManager = MCPRuntime = RefreshEngine = Any
-
-_RESERVED_WORKER_NAMES = frozenset({FINISH, STOP})
 
 
 def _runtime(default: Any = None) -> Any:
@@ -112,13 +109,7 @@ class TopologyConfig(_Section):
                 raise ValueError(
                     "composition is only valid when Hybrid can be selected"
                 )
-        _require_unique("worker", [worker.name for worker in self.workers])
-        _require_unique("pipeline stage", [stage.name for stage in self.stages])
-        reserved = sorted(
-            {worker.name for worker in self.workers} & _RESERVED_WORKER_NAMES
-        )
-        if reserved:
-            raise ValueError(f"reserved worker names cannot be used: {reserved}")
+        validate_names(self.workers, self.stages)
         return self
 
     @property
@@ -279,8 +270,3 @@ class AgentConfig(_Section):
                 "or an allow-list of topologies"
             )
         return self
-
-
-def _require_unique(kind: str, names: list[str]) -> None:
-    if len(set(names)) != len(names):
-        raise ValueError(f"{kind} names must be unique")

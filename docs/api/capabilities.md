@@ -24,3 +24,11 @@ direct capability execution. See [Capabilities and MCP](../concepts/capabilities
 ::: agloom.CapabilityFilter
 
 ::: agloom.AllowAllCapabilities
+
+## Asynchronous execution
+
+Synchronous agent APIs reject components that only run asynchronously before
+any work starts. Most are recognized by inspection; declare the rest with
+`async_only`.
+
+::: agloom.async_only

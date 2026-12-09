@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 from langchain_core.tools import BaseTool
 from langchain_core.tools import tool as as_tool
 
+from agloom._asynchrony import async_only
 from agloom.capabilities.registry import CapabilityDescriptor, CapabilityKind
 from agloom.errors import CapabilityResolutionError, ConfigurationError
 
@@ -68,6 +69,11 @@ def application_descriptors(
     )
 
 
+def may_be_mcp_tool_name(name: str) -> bool:
+    """Whether `name` has a form `mcp_tool_name` can give an MCP tool."""
+    return "__" in name or _DIGEST_SUFFIX.search(name) is not None
+
+
 def mcp_tool_name(server_id: str, name: str) -> str:
     """Return a deterministic, function-calling-safe name for one MCP tool.
 
@@ -105,6 +111,7 @@ class MCPCapability:
     capability_type: str
     tool_name: str | None = None
 
+    @async_only
     def invoke(self, arguments: Any = None) -> Any:
         """Reject synchronous execution; MCP capabilities are asynchronous."""
         raise CapabilityResolutionError(

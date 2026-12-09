@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ToolCallRequest
@@ -15,10 +16,12 @@ from resourcera import (
     WorkloadRequirements,
 )
 
+from agloom._asynchrony import async_only
 from agloom.errors import ConfigurationError, ExecutionError
-from agloom.integrations._shared import async_only
+from agloom.integrations._shared import sync_unsupported
 
 
+@async_only
 class ResourceAdmissionMiddleware(AgentMiddleware):
     """Hold a resourcera capacity lease while model or tool calls run.
 
@@ -88,7 +91,7 @@ class ResourceAdmissionMiddleware(AgentMiddleware):
         """Reject synchronous execution; admission is asynchronous."""
         if self._model is None:
             return handler(request)
-        raise async_only("ResourceAdmissionMiddleware")
+        raise sync_unsupported("ResourceAdmissionMiddleware")
 
     async def awrap_model_call(
         self,
@@ -98,13 +101,14 @@ class ResourceAdmissionMiddleware(AgentMiddleware):
         """Run the model call while holding a capacity lease."""
         if self._model is None:
             return await handler(request)
-        try:
-            async with self._manager.admission(self._model):
-                return await handler(request)
-        except AdmissionRejectedError as error:
-            raise ExecutionError(
-                f"the model call was not admitted: {error.decision.reason}"
-            ) from error
+        async with AsyncExitStack() as lease:
+            try:
+                await lease.enter_async_context(self._manager.admission(self._model))
+            except AdmissionRejectedError as error:
+                raise ExecutionError(
+                    f"the model call was not admitted: {error.decision.reason}"
+                ) from error
+            return await handler(request)
 
     def wrap_tool_call(
         self,
@@ -114,7 +118,7 @@ class ResourceAdmissionMiddleware(AgentMiddleware):
         """Reject synchronous execution; admission is asynchronous."""
         if self._tools is None:
             return handler(request)
-        raise async_only("ResourceAdmissionMiddleware")
+        raise sync_unsupported("ResourceAdmissionMiddleware")
 
     async def awrap_tool_call(
         self,
@@ -124,18 +128,25 @@ class ResourceAdmissionMiddleware(AgentMiddleware):
         """Run the tool call while holding a capacity lease."""
         if self._tools is None:
             return await handler(request)
-        try:
-            async with self._manager.admission(self._tools):
-                return await handler(request)
-        except AdmissionRejectedError as error:
-            name = request.tool_call["name"]
-            return ToolMessage(
-                content=(
-                    f"Tool {name!r} was not run: not enough capacity "
-                    f"({error.decision.reason}). Try again later or continue "
-                    "without it."
-                ),
-                tool_call_id=request.tool_call.get("id") or "",
-                name=name,
-                status="error",
-            )
+        async with AsyncExitStack() as lease:
+            try:
+                await lease.enter_async_context(self._manager.admission(self._tools))
+            except AdmissionRejectedError as error:
+                return _not_admitted(request, error)
+            return await handler(request)
+
+
+def _not_admitted(
+    request: ToolCallRequest, error: AdmissionRejectedError
+) -> ToolMessage:
+    name = request.tool_call["name"]
+    return ToolMessage(
+        content=(
+            f"Tool {name!r} was not run: not enough capacity "
+            f"({error.decision.reason}). Try again later or continue "
+            "without it."
+        ),
+        tool_call_id=request.tool_call.get("id") or "",
+        name=name,
+        status="error",
+    )

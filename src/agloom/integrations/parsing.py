@@ -16,8 +16,9 @@ from parsefabric import (
     ParseRequest,
 )
 
+from agloom._asynchrony import async_only
 from agloom.errors import ConfigurationError
-from agloom.integrations._shared import async_only
+from agloom.integrations._shared import sync_unsupported
 
 
 class ToolOutputParsingMiddleware(AgentMiddleware):
@@ -55,6 +56,7 @@ class ToolOutputParsingMiddleware(AgentMiddleware):
         """The middleware name."""
         return "agloom_tool_output_parsing"
 
+    @async_only
     def wrap_tool_call(
         self,
         request: ToolCallRequest,
@@ -63,7 +65,7 @@ class ToolOutputParsingMiddleware(AgentMiddleware):
         """Reject synchronous execution of parsed tools; parsing is asynchronous."""
         if request.tool_call["name"] not in self._parsers:
             return handler(request)
-        raise async_only("ToolOutputParsingMiddleware")
+        raise sync_unsupported("ToolOutputParsingMiddleware")
 
     async def awrap_tool_call(
         self,

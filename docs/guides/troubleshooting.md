@@ -37,10 +37,11 @@ when the agent runs.
 | Message | Cause | Fix |
 | --- | --- | --- |
 | `tool names must be unique` or `capability ... is already registered` | Two tools, or a tool and a `CapabilityConfig.objects` entry, share a name | Rename one of them |
-| `consequential tools are not configured: [...]` | A `consequential=` name is not among the agent's tools or capabilities, and no MCP runtime is set | Add the tool, or fix the name |
+| `consequential tools are not configured: [...]` | A `consequential=` name is not among the agent's tools or capabilities. With an MCP runtime, only names an MCP tool can have (`server__tool`) are left to the runtime catalog | Add the tool, or fix the name |
 | `the policy cannot judge the arguments of ...` | A governed tool without a usable argument schema | Declare arguments with `@tool`, `StructuredTool`, a Pydantic v2 model, or a JSON schema |
 | `invalid runtime policy: ...` | The policy file or mapping cannot be loaded | Fix the JSON; unknown keys are rejected. See [Write policies](writing-policies.md#rules-in-json). |
-| `this agent uses asynchronous integrations (mcp, refresh, feedback); use ainvoke, ainvoke_loop, astream, or aresume` | A synchronous method on an agent with `CapabilityConfig(mcp=...)`, `refresh=`, or `feedback=` | Use the async methods |
+| `this agent uses asynchronous components (...); use ainvoke, ainvoke_loop, astream, or aresume` | A synchronous method on an agent with a component that only runs asynchronously: an MCP runtime, `refresh=` or `feedback=`, an async-only tool, middleware, router, or loop component, or one declared with `async_only` | Use the async methods. Nothing has run yet. |
+| `... is asynchronous; use aroute_capabilities` or `the capability is asynchronous; use Agent.aexecute_capability` | `route_capabilities` with an asynchronous router, or `execute_capability` with an async-only capability | Use the async method |
 | `A2A SDK clients are asynchronous; use ainvoke or astream` | A tool from `a2a_send_message_tool` called through a synchronous method | Use `ainvoke` or `astream`. See [A2A](../integrations/a2a.md). |
 | `checkpoint state requires a configured checkpointer` | `resume`, `get_state`, or `invoke(None, ...)` on an agent without a checkpointer | Configure `CheckpointConfig(checkpointer=..., authorizer=...)` |
 | `a non-empty configurable.thread_id is required with a checkpointer` | A checkpointed agent invoked without a thread | Pass `{"configurable": {"thread_id": ...}}` |

@@ -14,6 +14,7 @@ from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
 from langgraph.errors import GraphBubbleUp
 
 from agloom._runtime import PAUSED_WORKERS, current_run, scoped
+from agloom._trust import NOTICE, untrusted
 from agloom.errors import CancellationError, ExecutionError, WorkerTimeoutError
 from agloom.models import WorkerSpec
 from agloom.observability.events import EventName
@@ -73,6 +74,13 @@ def _worker_lifecycle(
     resumed by the same agent instance (after a restart it reports
     `WorkerStarted`). Yields the seconds left before the deadline,
     or `None` without a worker timeout.
+
+    The deadline is authoritative: an execution that finishes or fails after
+    it expired is reported as timed out, never as completed or failed.
+    Asynchronous workers are interrupted at the deadline; a synchronous
+    runnable cannot be interrupted, so its timeout is cooperative: tools and
+    nested agents check the deadline, and the worker's result is discarded if
+    it returns late.
     """
     run = current_run(config) if worker is not None else None
     if run is None:
@@ -85,6 +93,15 @@ def _worker_lifecycle(
     scope = run
     if run.worker_timeout is not None:
         scope = run.derive(deadline=started + run.worker_timeout)
+
+    def timed_out(cause: BaseException | None) -> WorkerTimeoutError:
+        run.emit(EventName.WORKER_TIMED_OUT, {**details, **_elapsed(started)})
+        if isinstance(cause, WorkerTimeoutError):
+            return cause
+        return WorkerTimeoutError(
+            f"worker {worker!r} exceeded its {run.worker_timeout}s timeout"
+        )
+
     try:
         with scoped(scope):
             yield None if scope.deadline is None else scope.deadline - started
@@ -96,18 +113,18 @@ def _worker_lifecycle(
         run.emit(EventName.WORKER_CANCELLED, {**details, **_elapsed(started)})
         raise
     except Exception as error:
-        if isinstance(error, WorkerTimeoutError | TimeoutError) and scope.expired():
-            run.emit(EventName.WORKER_TIMED_OUT, {**details, **_elapsed(started)})
-            if isinstance(error, WorkerTimeoutError):
+        if scope.expired():
+            timeout = timed_out(error)
+            if timeout is error:
                 raise
-            raise WorkerTimeoutError(
-                f"worker {worker!r} exceeded its {run.worker_timeout}s timeout"
-            ) from error
+            raise timeout from error
         run.emit(
             EventName.WORKER_FAILED,
             {**details, **_elapsed(started), "error": type(error).__name__},
         )
         raise
+    if scope.expired():
+        raise timed_out(None)
     run.emit(EventName.WORKER_COMPLETED, {**details, **_elapsed(started)})
 
 
@@ -176,14 +193,23 @@ def structured_response(result: Mapping[str, Any]) -> Any:
     return response
 
 
-def request(state: State, *sections: tuple[str, str | None]) -> str:
-    """Compose the prompt for one node from the request, sections, and loop context."""
-    parts: list[str] = []
+def request(
+    state: State, *sections: tuple[str, str | None], assignment: str | None = None
+) -> str:
+    """Compose the prompt for one node from the request, sections, and loop context.
+
+    Every part except the loop context, which delimits its own untrusted parts,
+    is an untrusted data block. The request and the optional `assignment` are
+    marked as the work to accomplish; sections are information only.
+    """
+    parts = [NOTICE]
     history = conversation(state.get("messages") or ())
     if history:
-        parts.append(f"Conversation so far:\n{history}")
-    parts.append(f"Request:\n{state['task']}")
-    parts.extend(f"{title}:\n{body}" for title, body in sections if body)
+        parts.append(untrusted("conversation so far", history))
+    parts.append(untrusted("request", state["task"], task=True))
+    if assignment:
+        parts.append(untrusted("your assignment", assignment, task=True))
+    parts.extend(untrusted(title, body) for title, body in sections if body)
     context = state.get("context")
     if context:
         parts.append(context)
@@ -215,6 +241,18 @@ def worker_instruction(worker: WorkerSpec) -> str:
     return instruction
 
 
+def roster(workers: Sequence[WorkerSpec]) -> str:
+    """Return the workers' names and scopes as a data block.
+
+    Task analysis may draft the scopes from the untrusted task, so the roster
+    only describes the workers and never instructs the model.
+    """
+    return untrusted(
+        "workers",
+        "\n".join(f"- {worker.name}: {worker.description}" for worker in workers),
+    )
+
+
 def choices(values: Sequence[str]) -> Any:
     """Return a `Literal` type restricted to values known only at runtime."""
     subscript = getattr(Literal, "__getitem__")  # noqa: B009 - runtime-built Literal
@@ -234,10 +272,11 @@ def transcript(entries: Sequence[Mapping[str, str]]) -> str:
 def with_context(
     messages: Sequence[BaseMessage], context: str | None
 ) -> list[BaseMessage]:
-    """Append loop context to the latest user message of a conversation."""
+    """Append loop context, after the trust notice, to the latest user message."""
     resolved = list(messages)
     if not context:
         return resolved
+    context = f"{NOTICE}\n\n{context}"
     for index in range(len(resolved) - 1, -1, -1):
         message = resolved[index]
         if message.type == "human":

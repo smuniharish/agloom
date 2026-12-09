@@ -65,9 +65,12 @@ def decide(self, state, observation, evaluation, policy, budget) -> LoopDecision
 
 `LoopDecision(action=LoopAction..., reason=..., next_topology=...,
 termination_reason=...)`. `next_topology` is required exactly for
-`CHANGE_TOPOLOGY`. The runner still enforces the policy: actions the policy
-does not allow (refresh, replan, topology change, human intervention) and
-exhausted budgets raise `LoopDecisionError` or `LoopBudgetExceededError`.
+`CHANGE_TOPOLOGY`. Terminal actions need a matching `termination_reason`
+(`COMPLETE` a completion reason, `STOP`/`FAIL` a stop reason, `WAIT` and
+`HUMAN_INTERVENTION` `human_intervention`); continuing actions take none. The
+runner enforces the policy on every decision: forbidden retries, replans,
+refreshes, topology changes, or human intervention end the loop with
+`policy_violation`, and exhausted budgets end it with the matching limit.
 Start from `DefaultLoopController` and override only what differs.
 
 ## Testing

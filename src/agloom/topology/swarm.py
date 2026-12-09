@@ -9,8 +9,9 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field, create_model
 
+from agloom._trust import NOTICE
 from agloom.errors import ConfigurationError
-from agloom.models import TopologyName
+from agloom.models import STOP, TopologyName
 from agloom.topology._shared import (
     State,
     agent_input,
@@ -19,20 +20,19 @@ from agloom.topology._shared import (
     node,
     node_name,
     request,
+    roster,
     structured_response,
     transcript,
     worker_instruction,
 )
 from agloom.topology.base import TopologyArtifact, TopologyBuildContext, compose_prompt
 
-STOP = "STOP"
-
 _INSTRUCTION = """\
 You work in a swarm of peers:
 {roster}
 Contribute within your scope, then hand off to the peer best suited to continue,
 or choose STOP once the request is fully answered and write the complete final
-answer. Never repeat work another peer completed."""
+answer. Never repeat work another peer completed. {notice}"""
 
 _SYNTHESIS = "Write the complete final answer to the request from the peers' work."
 
@@ -81,9 +81,7 @@ class SwarmTopology:
                 Field(default="", description="The complete final answer, with STOP."),
             ),
         )
-        roster = "\n".join(
-            f"- {worker.name}: {worker.description}" for worker in workers
-        )
+        team = roster(workers)
         ids = {
             worker.name: node_name("peer", index, worker.name)
             for index, worker in enumerate(workers)
@@ -117,7 +115,8 @@ class SwarmTopology:
         for worker in workers:
             peer = context.agent(
                 compose_prompt(
-                    worker_instruction(worker), _INSTRUCTION.format(roster=roster)
+                    worker_instruction(worker),
+                    _INSTRUCTION.format(roster=team, notice=NOTICE),
                 )
                 or "",
                 name=f"agloom_{ids[worker.name]}",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
 from typing import Any
@@ -27,7 +28,7 @@ from agloom import (
     TopologyConfig,
     create_agent,
 )
-from agloom.capabilities.providers import MCPCapability, mcp_descriptors
+from agloom.capabilities.providers import MCPCapability, mcp_descriptors, mcp_tool_name
 from helpers import Call, ScriptedChatModel, tool_call
 
 restarts: list[str] = []
@@ -118,7 +119,7 @@ async def test_agent_routes_and_calls_mcp_tools(
     answer = await agent.ainvoke("Check billing status.")
     assert answer.text == "Done: billing is healthy"
     assert "ops__service_status" in scripted.calls[0].tools
-    with pytest.raises(ConfigurationError, match="asynchronous integrations"):
+    with pytest.raises(ConfigurationError, match="asynchronous components \\(mcp\\)"):
         agent.invoke("sync")
 
 
@@ -185,6 +186,63 @@ async def test_mcp_tools_under_policy(
         governed = await agent.aexecute_capability("ops__restart", {"service": "api"})
         assert "api restarted" in str(governed)
         assert restarts == ["api"]
+    finally:
+        store.close()
+
+
+@pytest.mark.parametrize(
+    ("consequential", "rejected"),
+    [
+        ({"ops__restart": "service", "refnud": "id"}, "['refnud']"),
+        ({"refund": "id"}, "['refund']"),
+    ],
+)
+async def test_mcp_runtime_does_not_hide_unknown_local_consequential_tools(
+    runtime: MCPRuntime,
+    model: Callable[..., ScriptedChatModel],
+    tmp_path: Path,
+    consequential: dict[str, str],
+    rejected: str,
+) -> None:
+    store = SQLiteRuntimeStore(str(tmp_path / "typo.db"))
+    try:
+        policy = PolicyManager(
+            policy=RuntimePolicy(version="v1", rules=()),
+            store=store,
+            consequential=consequential,
+            namespace="ops",
+        )
+        with pytest.raises(ConfigurationError, match=re.escape(rejected)):
+            create_agent(
+                AgentConfig(
+                    model=model(),
+                    capabilities=CapabilityConfig(mcp=runtime),
+                    policy=policy,
+                )
+            )
+    finally:
+        store.close()
+
+
+async def test_mcp_form_consequential_names_are_deferred_to_the_runtime(
+    runtime: MCPRuntime, model: Callable[..., ScriptedChatModel], tmp_path: Path
+) -> None:
+    store = SQLiteRuntimeStore(str(tmp_path / "mcp-form.db"))
+    try:
+        digest_form = mcp_tool_name("bad server", "x")
+        policy = PolicyManager(
+            policy=RuntimePolicy(version="v1", rules=()),
+            store=store,
+            consequential={"ops__restart": "service", digest_form: "id"},
+            namespace="ops",
+        )
+        create_agent(
+            AgentConfig(
+                model=model(), capabilities=CapabilityConfig(mcp=runtime), policy=policy
+            )
+        )
+        with pytest.raises(ConfigurationError, match="not configured"):
+            create_agent(AgentConfig(model=model(), policy=policy))
     finally:
         store.close()
 

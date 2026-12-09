@@ -24,6 +24,7 @@ from a2a.types import (
     Artifact,
     ContentTypeNotSupportedError,
     InvalidAgentResponseError,
+    InvalidRequestError,
     Message,
     Part,
     Role,
@@ -44,6 +45,7 @@ from agentbarrier.runtime import (
 from google.protobuf.struct_pb2 import Struct, Value
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
+from langgraph.checkpoint.memory import InMemorySaver
 from starlette.applications import Starlette
 from starlette.authentication import (
     AuthCredentials,
@@ -54,7 +56,14 @@ from starlette.middleware import Middleware
 from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection
 
-from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
+from agloom import (
+    AgentConfig,
+    CheckpointConfig,
+    ObservabilityConfig,
+    TopologyConfig,
+    create_agent,
+)
+from agloom._asynchrony import runs_only_asynchronously
 from agloom.a2a import (
     A2AUser,
     AgloomAgentExecutor,
@@ -65,7 +74,6 @@ from agloom.a2a import (
     invoke_in_process,
 )
 from agloom.errors import ConfigurationError
-from agloom.policy._arguments import runs_only_asynchronously
 from agloom.policy.manager import PolicyManager
 from helpers import ScriptedChatModel, tool_call
 
@@ -127,8 +135,11 @@ class _Agent:
         policy: PolicyManager,
         response: AIMessage | None = None,
         operation: Callable[[str, dict[str, Any]], Awaitable[AIMessage]] | None = None,
+        *,
+        persistent: bool = True,
     ) -> None:
         self.policy = policy
+        self.persistent = persistent
         self.response = response or AIMessage(content="A2A answer")
         self.operation = operation
         self.calls: list[tuple[str, dict[str, Any]]] = []
@@ -963,6 +974,102 @@ def test_thread_ids_are_scoped_to_tenant_user_and_context() -> None:
     assert all(value.startswith("a2a:") for value in ids)
 
 
+async def _answer(
+    executor: AgloomAgentExecutor, caller: ServerCallContext, context_id: str
+) -> str:
+    queue = _CaptureQueue()
+    await executor.execute(
+        _context(
+            _user_message(Part(text="hello")),
+            context_id=context_id,
+            call_context=caller,
+        ),
+        queue,
+    )
+    completed = queue.events[-1]
+    assert isinstance(completed, TaskStatusUpdateEvent)
+    return completed.status.message.parts[0].text
+
+
+def _persistent_agent(
+    policy: PolicyManager, saver: InMemorySaver | None
+) -> tuple[Any, list[str]]:
+    threads: list[str] = []
+
+    def authorize(thread_id: str) -> bool:
+        threads.append(thread_id)
+        return thread_id.startswith("a2a:")
+
+    def respond(call: Any) -> str:
+        return f"turns={sum(message.type == 'human' for message in call.messages)}"
+
+    agent = create_agent(
+        AgentConfig(
+            model=ScriptedChatModel(responder=respond),
+            topology=TopologyConfig(pattern="react"),
+            policy=policy,
+            checkpoint=CheckpointConfig(checkpointer=saver, authorizer=authorize)
+            if saver is not None
+            else CheckpointConfig(),
+        )
+    )
+    return agent, threads
+
+
+async def test_checkpointed_executor_keeps_history_per_tenant_user_and_context(
+    policy: PolicyManager,
+) -> None:
+    saver = InMemorySaver()
+    agent, threads = _persistent_agent(policy, saver)
+    executor = AgloomAgentExecutor(agent, policy, require_history=True)
+    alice, bob = _caller("alice"), _caller("bob")
+    tenant = _caller("alice", tenant="other")
+
+    assert await _answer(executor, alice, "shared") == "turns=1"
+    assert await _answer(executor, alice, "shared") == "turns=2"
+    assert await _answer(executor, bob, "shared") == "turns=1"
+    assert await _answer(executor, tenant, "shared") == "turns=1"
+    assert await _answer(executor, alice, "other") == "turns=1"
+    assert set(threads) == {
+        _thread_id(caller, context)
+        for caller, context in (
+            (alice, "shared"),
+            (bob, "shared"),
+            (tenant, "shared"),
+            (alice, "other"),
+        )
+    }
+
+    restarted, _ = _persistent_agent(policy, saver)
+    recovered = AgloomAgentExecutor(restarted, policy, require_history=True)
+    assert await _answer(recovered, alice, "shared") == "turns=3"
+    denied = AgloomAgentExecutor(
+        agent, policy, authorize=lambda caller: caller.user.user_name == "alice"
+    )
+    with pytest.raises(InvalidRequestError, match="not authorized"):
+        await _answer(denied, bob, "shared")
+    assert await _answer(executor, bob, "shared") == "turns=2"
+
+
+async def test_executor_without_checkpointer_is_stateless_unless_history_required(
+    policy: PolicyManager,
+) -> None:
+    agent, _ = _persistent_agent(policy, None)
+    assert not agent.persistent
+    with pytest.raises(ConfigurationError, match="require_history"):
+        AgloomAgentExecutor(agent, policy, require_history=True)
+    with pytest.raises(ConfigurationError, match="require_history"):
+        create_a2a_handler(agent, policy, _card(), require_history=True)
+    executor = AgloomAgentExecutor(agent, policy)
+    assert await _answer(executor, _caller(), "shared") == "turns=1"
+    assert await _answer(executor, _caller(), "shared") == "turns=1"
+    fake = _Agent(policy, persistent=False)
+    await AgloomAgentExecutor(fake, policy).execute(  # type: ignore[arg-type]
+        _context(_user_message(Part(text="hi"))), _CaptureQueue()
+    )
+    assert fake.calls == [("hi", {})]
+
+
 def test_a2a_user_requires_a_name() -> None:
     assert A2AUser("alice").is_authenticated
     with pytest.raises(ConfigurationError, match="must not be empty"):
@@ -991,19 +1098,34 @@ def test_agent_card_matches_executor_modes_and_copies_skills() -> None:
     assert list(card.skills[0].input_modes) == ["text/plain"]
     assert list(skill.input_modes) == []
 
-    custom = AgentSkill(
+    explicit = AgentSkill(
         id="x",
         name="X",
         description="X",
         tags=["x"],
-        input_modes=["text/markdown"],
-        output_modes=["text/markdown"],
+        input_modes=["text/plain"],
+        output_modes=["text/plain"],
     )
     card = create_a2a_agent_card(
-        name="A", description="B", url="http://a/a2a", version="1", skills=[custom]
+        name="A", description="B", url="http://a/a2a", version="1", skills=[explicit]
     )
-    assert list(card.skills[0].input_modes) == ["text/markdown"]
-    assert list(card.skills[0].output_modes) == ["text/markdown"]
+    assert list(card.skills[0].input_modes) == ["text/plain"]
+    assert list(card.skills[0].output_modes) == ["text/plain"]
+    for modes in (
+        {"input_modes": ["text/markdown"]},
+        {"output_modes": ["text/plain", "image/png"]},
+        {"input_modes": ["application/octet-stream"], "output_modes": ["audio/wav"]},
+    ):
+        unsupported = AgentSkill(id="u", name="U", description="U", **modes)
+        with pytest.raises(ConfigurationError, match="'u' declares unsupported"):
+            create_a2a_agent_card(
+                name="A",
+                description="B",
+                url="http://a/a2a",
+                version="1",
+                skills=[explicit, unsupported],
+            )
+    custom = explicit
     with pytest.raises(ConfigurationError, match="must not be empty"):
         create_a2a_agent_card(
             name="", description="d", url="u", version="1", skills=[custom]

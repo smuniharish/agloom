@@ -15,6 +15,7 @@ from langchain_core.documents.compressor import BaseDocumentCompressor
 from langchain_core.embeddings import Embeddings
 from langchain_core.retrievers import BaseRetriever
 
+from agloom._asynchrony import component_runs_only_asynchronously
 from agloom.capabilities.registry import CapabilityDescriptor
 from agloom.errors import CapabilityResolutionError, ConfigurationError
 
@@ -68,7 +69,17 @@ class CapabilitySelection:
 
 
 class CapabilityRouter(ABC):
-    """Selects the capabilities relevant to one task."""
+    """Selects the capabilities relevant to one task.
+
+    A router that can only route asynchronously declares its `route` with
+    [`async_only`][agloom.async_only]; synchronous agent APIs then reject it
+    before a run starts.
+    """
+
+    @property
+    def synchronous(self) -> bool:
+        """Whether `route` can run; checked by the synchronous agent APIs."""
+        return not component_runs_only_asynchronously(self, ("route",))
 
     @abstractmethod
     def route(
@@ -131,6 +142,23 @@ class DefaultCapabilityRouter(CapabilityRouter):
         return any(
             component is not None
             for component in (self._embeddings, self._retriever, self._reranker)
+        )
+
+    @property
+    def synchronous(self) -> bool:
+        """Whether `route` and every configured component can run synchronously."""
+        return (
+            super().synchronous
+            and not component_runs_only_asynchronously(self._filter, ("allows",))
+            and not component_runs_only_asynchronously(
+                self._embeddings, ("embed_documents", "embed_query")
+            )
+            and not component_runs_only_asynchronously(
+                self._retriever, ("invoke", "_get_relevant_documents")
+            )
+            and not component_runs_only_asynchronously(
+                self._reranker, ("compress_documents",)
+            )
         )
 
     def route(
@@ -264,12 +292,8 @@ def _exact_matches(
     normalized = task.casefold()
     matches = []
     for capability in allowed.values():
-        aliases = capability.metadata.get("aliases", ())
-        names: list[object] = [
-            capability.name,
-            *((aliases,) if isinstance(aliases, str) else aliases),
-        ]
-        if any(_mentions(normalized, str(name)) for name in names):
+        names = (capability.name, *capability.metadata.get("aliases", ()))
+        if any(_mentions(normalized, name) for name in names):
             matches.append(capability)
     return tuple(matches)
 

@@ -27,7 +27,7 @@ from langchain_core.documents import Document
 from langchain_core.documents.compressor import BaseDocumentCompressor
 from langchain_core.messages import AIMessage
 from langchain_core.retrievers import BaseRetriever
-from langchain_core.tools import BaseTool, tool
+from langchain_core.tools import BaseTool, StructuredTool, tool
 
 from agloom import (
     AgentConfig,
@@ -137,6 +137,91 @@ class TestDescriptorsAndRegistry:
     ) -> None:
         with pytest.raises(ConfigurationError, match=message):
             CapabilityDescriptor(name, "", CapabilityKind.TOOL, None, provider)
+
+    def test_descriptor_metadata_is_deeply_immutable(self) -> None:
+        nested = {"tags": ["a"], "limits": {"rate": 1}}
+        descriptor = describe("app", config=nested)
+        nested["tags"].append("b")
+        nested["limits"]["rate"] = 2
+        assert descriptor.metadata["config"] == {"tags": ["a"], "limits": {"rate": 1}}
+        with pytest.raises(TypeError):
+            descriptor.metadata["config"]["tags"].append("c")
+        with pytest.raises(TypeError):
+            descriptor.metadata["config"]["limits"]["rate"] = 3
+
+    @pytest.mark.parametrize(
+        ("kind", "expected"),
+        [
+            (CapabilityKind.TOOL, CapabilityKind.TOOL),
+            ("tool", CapabilityKind.TOOL),
+            ("application", CapabilityKind.APPLICATION),
+            ("mcp", CapabilityKind.MCP),
+        ],
+    )
+    def test_descriptor_normalizes_kind(
+        self, kind: Any, expected: CapabilityKind
+    ) -> None:
+        descriptor = CapabilityDescriptor("n", "", kind, None)
+        assert descriptor.kind is expected
+        assert descriptor.model_callable is (expected is CapabilityKind.TOOL)
+
+    @pytest.mark.parametrize("kind", ["Tool", "service", 1, None])
+    def test_descriptor_rejects_unknown_kinds(self, kind: Any) -> None:
+        with pytest.raises(ConfigurationError, match="unknown kind"):
+            CapabilityDescriptor("n", "", kind, None)
+
+    @pytest.mark.parametrize(
+        ("aliases", "expected"),
+        [
+            (None, ()),
+            ("desk", ("desk",)),
+            (["desk", " desk ", "", "help"], ("desk", "help")),
+            (("a", "b"), ("a", "b")),
+        ],
+    )
+    def test_descriptor_normalizes_aliases(
+        self, aliases: Any, expected: tuple[str, ...]
+    ) -> None:
+        assert describe("n", aliases=aliases).metadata["aliases"] == expected
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [
+            ({"aliases": 3}, "aliases must be a string or a sequence"),
+            ({"aliases": {"a": 1}}, "aliases must be a string or a sequence"),
+            ({"aliases": ["a", 2]}, "aliases must be strings"),
+        ],
+    )
+    def test_descriptor_rejects_malformed_aliases(
+        self, changes: dict[str, Any], message: str
+    ) -> None:
+        with pytest.raises(ConfigurationError, match=message):
+            describe("n", **changes)
+
+    @pytest.mark.parametrize(
+        ("arguments", "message"),
+        [
+            ((1, "", CapabilityKind.TOOL, None), "name must be a string"),
+            (("n", None, CapabilityKind.TOOL, None), "description must be a string"),
+            (("n", "", CapabilityKind.TOOL, None, 3), "provider must be a string"),
+            (("n", "", CapabilityKind.TOOL, None, "p", ["a"]), "must be a mapping"),
+        ],
+    )
+    def test_descriptor_rejects_malformed_fields(
+        self, arguments: tuple[Any, ...], message: str
+    ) -> None:
+        with pytest.raises(ConfigurationError, match=message):
+            CapabilityDescriptor(*arguments)
+
+    def test_routing_tolerates_absent_aliases(self) -> None:
+        router = DefaultCapabilityRouter(
+            embeddings=KeywordEmbeddings(["bill", "parcel"]), max_results=1
+        )
+        catalog = (
+            describe("billing", aliases=None),
+            describe("parcel", aliases="ship"),
+        )
+        assert router.route("please ship it", catalog).names == ("parcel",)
 
     def test_model_callable_kinds(self) -> None:
         assert CapabilityDescriptor("t", "", CapabilityKind.TOOL, None).model_callable
@@ -819,3 +904,110 @@ class TestProviderNativeTools:
         with scoped(unbudgeted):
             assert guard.wrap_model_call(request, lambda _: reply) is reply  # type: ignore[arg-type]
             assert await guard.awrap_model_call(request, answer) is reply  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize("asynchronous", [False, True])
+    async def test_provider_tools_respect_zero_one_and_exhausted_budgets(
+        self, asynchronous: bool
+    ) -> None:
+        """AG-25: provider-native tools never run on an exhausted budget."""
+
+        def server_calls(count: int) -> AIMessage:
+            return AIMessage(
+                content=[
+                    *(
+                        {
+                            "type": "server_tool_call",
+                            "id": f"s{i}",
+                            "name": "web",
+                            "args": {},
+                        }
+                        for i in range(count)
+                    ),
+                    {"type": "text", "text": "done"},
+                ]
+            )
+
+        offered: list[list[Any]] = []
+
+        class Request:
+            def __init__(self, tools: list[Any]) -> None:
+                self.tools = tools
+
+            def override(self, *, tools: list[Any]) -> Request:
+                return Request(tools)
+
+        guard = ProviderToolGuard()
+
+        async def call(budget: ToolBudget, executed: int) -> None:
+            run = RunContext(
+                "a",
+                "r",
+                threading.Event(),
+                lambda *_: None,
+                tool_names=frozenset({"lookup"}),
+                tool_budget=budget,
+            )
+            local = StructuredTool.from_function(
+                lambda: "x", name="lookup", description="Look up."
+            )
+            request = Request([local, WEB_SEARCH])
+
+            def handler(sent: Request) -> AIMessage:
+                offered.append(sent.tools)
+                provider = [t for t in sent.tools if isinstance(t, dict)]
+                return server_calls(executed if provider else 0)
+
+            async def ahandler(sent: Request) -> AIMessage:
+                return handler(sent)
+
+            with scoped(run):
+                if asynchronous:
+                    await guard.awrap_model_call(request, ahandler)  # type: ignore[arg-type]
+                else:
+                    guard.wrap_model_call(request, handler)  # type: ignore[arg-type]
+
+        zero = ToolBudget(0)
+        await call(zero, 3)
+        assert offered[-1]
+        assert all(not isinstance(t, dict) for t in offered[-1])
+        assert zero.used == 0
+        one = ToolBudget(1)
+        await call(one, 1)
+        assert WEB_SEARCH in offered[-1]
+        assert one.used == 1
+        assert one.remaining == 0
+        await call(one, 1)
+        assert WEB_SEARCH not in offered[-1]
+        assert one.used == 1
+        overrun = ToolBudget(1)
+        with pytest.raises(LoopBudgetExceededError, match="overrunning") as raised:
+            await call(overrun, 3)
+        assert "accounted after" in str(raised.value)
+        assert overrun.used == 3
+
+    async def test_provider_calls_are_recorded_in_the_ledger_even_when_overrunning(
+        self,
+    ) -> None:
+        recorded: list[int] = []
+
+        class Ledger:
+            def record(self, count: int) -> None:
+                recorded.append(count)
+
+            async def arecord(self, count: int) -> None:
+                recorded.append(-count)
+
+        budget = ToolBudget(2, ledger=Ledger())  # type: ignore[arg-type]
+        budget.record_executed(0)
+        assert recorded == []
+        budget.record_executed(2)
+        with pytest.raises(LoopBudgetExceededError):
+            budget.record_executed(2)
+        assert recorded == [2, 4]
+        assert budget.remaining == 0
+        later = ToolBudget(3, ledger=Ledger())  # type: ignore[arg-type]
+        await later.arecord_executed(0)
+        await later.arecord_executed(1)
+        with pytest.raises(LoopBudgetExceededError):
+            await later.arecord_executed(3)
+        assert recorded[2:] == [-1, -4]

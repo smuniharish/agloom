@@ -60,12 +60,13 @@ from a2a.types import (
 from google.protobuf import json_format
 from google.protobuf.timestamp_pb2 import Timestamp
 from langchain_core.messages import AIMessage
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
 from pydantic import BaseModel, ConfigDict, Field
 
+from agloom._asynchrony import async_only
 from agloom.agent.agent import Agent
 from agloom.errors import ConfigurationError
-from agloom.policy._arguments import mark_async_only
 from agloom.policy.manager import PolicyManager
 
 __all__ = [
@@ -129,10 +130,15 @@ class AgloomAgentExecutor(AgentExecutor):
 
     Every request and cancellation is checked before any work happens: the
     caller must be authenticated (unless ``allow_anonymous``) and, when an
-    ``authorize`` callback is given, it must return ``True``. Each caller's
-    conversation is stored under its own LangGraph thread, derived from the
-    tenant, user name, and A2A context ID, so callers cannot read or extend
-    another caller's checkpointed history by reusing a context ID.
+    ``authorize`` callback is given, it must return ``True``.
+
+    Conversation history across messages exists only when the agent has a
+    checkpointer. Each caller's conversation is then stored under its own
+    LangGraph thread, derived from the tenant, user name, and A2A context ID,
+    so callers cannot read or extend another caller's history by reusing a
+    context ID. The agent's checkpoint authorizer must accept these
+    ``a2a:``-prefixed thread IDs. Without a checkpointer every message is
+    answered statelessly; pass ``require_history=True`` to reject that setup.
 
     Args:
         agent: The policy-bound agent to run.
@@ -140,6 +146,12 @@ class AgloomAgentExecutor(AgentExecutor):
         authorize: Optional, possibly asynchronous, caller authorization check.
         allow_anonymous: Accept unauthenticated callers. Only for trusted,
             network-isolated deployments.
+        require_history: Require a checkpointed agent, so that messages in
+            one A2A context share conversation history.
+
+    Raises:
+        ConfigurationError: If ``policy`` is not the agent's policy manager,
+            or history is required and the agent has no checkpointer.
     """
 
     def __init__(
@@ -149,12 +161,17 @@ class AgloomAgentExecutor(AgentExecutor):
         *,
         authorize: A2AAuthorizer | None = None,
         allow_anonymous: bool = False,
+        require_history: bool = False,
     ) -> None:
         if not isinstance(policy, PolicyManager):
             raise ConfigurationError("policy must be an Agloom PolicyManager")
         if agent.policy is not policy:
             raise ConfigurationError(
                 "agent must be created with the supplied PolicyManager"
+            )
+        if require_history and not agent.persistent:
+            raise ConfigurationError(
+                "require_history needs an agent configured with a checkpointer"
             )
         self._agent = agent
         self._authorize_caller = authorize
@@ -183,14 +200,12 @@ class AgloomAgentExecutor(AgentExecutor):
             )
         )
 
-        result = await self._agent.ainvoke(
-            text,
-            config={
-                "configurable": {
-                    "thread_id": _thread_id(context.call_context, context_id)
-                }
-            },
-        )
+        config: RunnableConfig = {}
+        if self._agent.persistent:
+            config["configurable"] = {
+                "thread_id": _thread_id(context.call_context, context_id)
+            }
+        result = await self._agent.ainvoke(text, config=config)
         response_text = _response_text(result)
         artifact = Artifact(
             artifact_id=uuid4().hex,
@@ -264,9 +279,9 @@ def create_a2a_agent_card(
     """Build an SDK ``AgentCard`` matching what ``AgloomAgentExecutor`` serves.
 
     The card advertises the JSON-RPC binding of A2A 1.0 at ``url`` and
-    ``text/plain`` input and output modes, which is what the executor accepts
-    and returns. Skills default to their card's text modes when they declare
-    none.
+    ``text/plain`` input and output modes, which is the only content the
+    executor accepts and returns. Skills default to these modes when they
+    declare none and may not declare any other.
 
     Args:
         name: The agent's display name.
@@ -279,7 +294,8 @@ def create_a2a_agent_card(
             enable this when the handler has a push config store and sender.
 
     Raises:
-        ConfigurationError: If a required field is empty or no skill is given.
+        ConfigurationError: If a required field is empty, no skill is given,
+            or a skill declares a mode other than ``text/plain``.
     """
     if not name or not description or not url or not version:
         raise ConfigurationError("A2A agent card fields must not be empty")
@@ -287,6 +303,14 @@ def create_a2a_agent_card(
         raise ConfigurationError("A2A agent cards require at least one skill")
     card_skills = []
     for skill in skills:
+        unsupported = sorted(
+            {*skill.input_modes, *skill.output_modes}.difference(_TEXT_MODES)
+        )
+        if unsupported:
+            raise ConfigurationError(
+                f"A2A skill {skill.id!r} declares unsupported modes "
+                f"{unsupported}; the Agloom executor handles only text/plain"
+            )
         copied = AgentSkill()
         copied.CopyFrom(skill)
         if not copied.input_modes:
@@ -321,6 +345,7 @@ def create_a2a_handler(
     plugins: PluginManager | None = None,
     authorize: A2AAuthorizer | None = None,
     allow_anonymous: bool = False,
+    require_history: bool = False,
 ) -> DefaultRequestHandler:
     """Create the official SDK request handler for an Agloom agent.
 
@@ -344,7 +369,11 @@ def create_a2a_handler(
             "push notifications need both push_config_store and push_sender"
         )
     executor = AgloomAgentExecutor(
-        agent, policy, authorize=authorize, allow_anonymous=allow_anonymous
+        agent,
+        policy,
+        authorize=authorize,
+        allow_anonymous=allow_anonymous,
+        require_history=require_history,
     )
     return DefaultRequestHandler(
         agent_executor=executor,
@@ -409,7 +438,7 @@ def a2a_send_message_tool(
         request = SendMessageRequest(message=message)
         return await _send_remote_request(client, request, client_context)
 
-    @mark_async_only
+    @async_only
     def send_message_sync(
         text: str,
         context_id: str | None = None,

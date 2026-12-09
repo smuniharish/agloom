@@ -53,7 +53,8 @@ def test_analysis_sends_untrusted_inventory_as_data(
     assert data["task"] == "Find the invoice"
     inventory = data["inventory"]
     assert [tool["name"] for tool in inventory["tools"]] == ["search"]
-    assert [item["name"] for item in inventory["capabilities"]] == ["billing"]
+    assert [item["name"] for item in inventory["runtime_capabilities"]] == ["billing"]
+    assert "Only inventory.tools can be\ncalled" in call.system
     assert inventory["workers"] == [
         {"name": "w", "description": "d", "instructions": "i"}
     ]

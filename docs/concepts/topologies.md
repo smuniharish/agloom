@@ -330,7 +330,10 @@ worker.
   messages or tool calls. Tools, policy, and budgets are shared with the run.
 - **Timeouts.** `ExecutionLimits(worker_timeout=...)` bounds each worker run
   and raises [`WorkerTimeoutError`](../api/errors.md#agloom.WorkerTimeoutError)
-  when exceeded.
+  when exceeded. Asynchronous workers are cancelled at the deadline.
+  Synchronous code cannot be interrupted, so a synchronous worker stops at its
+  next model or tool boundary, and a result it returns after the deadline is
+  discarded and reported as a timeout, never as completed.
 - **Lifecycle events.** Each worker run emits `WorkerStarted` (or
   `WorkerResumed`) and ends with `WorkerCompleted`, `WorkerFailed`,
   `WorkerCancelled`, `WorkerTimedOut`, or `WorkerPaused`; see the

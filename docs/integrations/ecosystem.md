@@ -153,8 +153,14 @@ agent = create_agent(
 
 `RetrievalLoomCapabilityRouter` ranks the capability catalog against the
 request with a retrievalloom engine. The
-catalog is indexed once per distinct catalog; when nothing matches, every
-allowed capability is offered, up to `max_results`.
+catalog is indexed once per distinct catalog, even under concurrent requests;
+when nothing matches, every allowed capability is offered, up to `max_results`.
+
+Each distinct catalog gets its own collection, and at most `max_catalogs`
+(default 8) stay indexed. The least recently used collection no call is using
+is purged when a new catalog arrives, so catalogs that change over time do not
+accumulate. Call `aclose()` on shutdown to purge the rest; failed or
+interrupted purges are retried by the next `aclose()`.
 
 ```python
 from retrievalloom import EngineSetup, RetrievalEngine

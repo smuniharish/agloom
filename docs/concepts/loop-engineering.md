@@ -156,6 +156,22 @@ judge only the next steps the policy allows (`retry`, `replan`, and `refresh`
 need `allow_retry`, `allow_replan`, and `allow_refresh`) and ignores any other
 suggestion, so the loop continues instead of failing on a judge's hint.
 
+Agloom enforces the `LoopPolicy` on every decision, including those of a
+custom `LoopController`: a forbidden retry, replan, refresh, topology change,
+or human intervention, or a continuation past the retry, replan, duration, or
+tool-call budget, ends the loop with `policy_violation` or the matching limit
+instead of running. A terminal action must carry a termination reason that
+fits it (`complete` a completion reason, `stop` and `fail` a stop reason,
+`wait` and `human_intervention` `human_intervention`), and continuing actions
+carry none.
+
+Oscillation is judged over the current iteration and the ones before it, so
+progress in the current iteration rules it out. Convergence compares a
+fingerprint of the whole result, including structured content, tool calls,
+and `loop` signals, so an identical answer with new progress is not a
+convergence. A failed iteration cannot report progress or completion, and it
+never replaces the last successful progress measurement.
+
 ## Budget accounting
 
 - **Tool calls** are checked before every tool runs, so a runaway execution

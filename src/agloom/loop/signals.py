@@ -29,7 +29,7 @@ def behavior_signals(decision: Any, event: Any) -> None:
     """
     del event
     collector = _COLLECTOR.get()
-    if collector is None or not getattr(decision, "actionable", False):
+    if collector is None or getattr(decision, "actionable", False) is not True:
         return
     kind = getattr(getattr(decision, "intervention", None), "kind", None)
     if kind is not None:

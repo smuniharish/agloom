@@ -40,6 +40,7 @@ from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp, GraphInterrupt
 from langgraph.types import Command, interrupt
 
+from agloom._asynchrony import runs_only_asynchronously
 from agloom._runtime import RunContext
 from agloom.errors import (
     CapabilityResolutionError,
@@ -51,7 +52,6 @@ from agloom.observability.events import EventName
 from agloom.policy._arguments import (
     InvalidArguments,
     call_arguments,
-    runs_only_asynchronously,
     tool_with_validated_arguments,
     use_validated_arguments,
 )

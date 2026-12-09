@@ -9,6 +9,7 @@ from langchain_core.tools import BaseTool
 from agloom.agent.agent import Agent, AgentSettings
 from agloom.capabilities.providers import (
     application_descriptors,
+    may_be_mcp_tool_name,
     to_tool,
     tool_descriptors,
 )
@@ -60,8 +61,14 @@ def create_agent(config: AgentConfig) -> Agent:
             *capabilities.objects,
             *(capabilities.registry.names if capabilities.registry is not None else ()),
         }
-        unknown = sorted(set(policy.consequential) - configured)
-        if unknown and capabilities.mcp is None:
+        unknown = sorted(
+            name
+            for name in set(policy.consequential) - configured
+            # MCP tools are discovered at run time; only names an MCP tool
+            # can have are deferred to the runtime catalog.
+            if capabilities.mcp is None or not may_be_mcp_tool_name(name)
+        )
+        if unknown:
             raise ConfigurationError(
                 f"consequential tools are not configured: {unknown}"
             )

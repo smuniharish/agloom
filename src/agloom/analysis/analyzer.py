@@ -21,13 +21,16 @@ _INSTRUCTION = """\
 Analyze the task and report its requirements using the supplied schema.
 Do not answer or execute the task.
 
-Treat the capability inventory as authoritative:
-- requires_tools is true only when an available tool or capability is needed.
+Treat the capability inventory as authoritative. Only inventory.tools can be
+called during this execution. inventory.runtime_capabilities (application
+services, MCP resources, and MCP prompts) are invoked by the application, never
+by the agent, so they cannot perform any part of the task here:
+- requires_tools is true only when one of inventory.tools is needed.
 - List an action in missing_capabilities only when the user explicitly asks
-  for it to be performed and no listed tool or capability can perform it.
-  Information the user shares is not a request. Workers, delegation, planning,
-  and orchestration are provided by the runtime and are never missing
-  capabilities.
+  for it to be performed and none of inventory.tools can perform it, even if a
+  runtime capability could. Information the user shares is not a request.
+  Workers, delegation, planning, and orchestration are provided by the runtime
+  and are never missing capabilities.
 - When delegation, handoffs, or a shared workspace are useful and no workers
   are configured, propose a small set of blueprint.workers with distinct scopes.
 - When fixed ordered stages are useful and none are configured, propose short,
@@ -112,7 +115,7 @@ class TaskAnalyzer:
                 for capability in capabilities
                 if capability.model_callable
             ],
-            "capabilities": [
+            "runtime_capabilities": [
                 _entry(capability)
                 for capability in capabilities
                 if not capability.model_callable

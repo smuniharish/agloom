@@ -16,9 +16,9 @@ from isolattice import (
 from langchain_core.tools import BaseTool, StructuredTool, ToolException
 from pydantic import BaseModel, Field
 
+from agloom._asynchrony import async_only
 from agloom.errors import ConfigurationError
-from agloom.integrations._shared import async_only
-from agloom.policy._arguments import mark_async_only
+from agloom.integrations._shared import sync_unsupported
 
 _DESCRIPTION = (
     "Run a command in an isolated sandbox and return its exit code, standard "
@@ -80,9 +80,9 @@ def sandbox_tool(
     if max_output_chars < 1:
         raise ConfigurationError("max_output_chars must be positive")
 
-    @mark_async_only
+    @async_only
     def run_sync(**_: Any) -> str:
-        raise async_only(f"the {name} sandbox tool")
+        raise sync_unsupported(f"the {name} sandbox tool")
 
     async def run(
         argv: list[str], stdin: str | None = None, time_limit: float | None = None

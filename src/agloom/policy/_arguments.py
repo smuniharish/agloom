@@ -5,7 +5,7 @@ from __future__ import annotations
 import copy
 import inspect
 import json
-from collections.abc import Callable, Generator, Mapping
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
@@ -14,7 +14,7 @@ from typing import Annotated, Any, cast
 
 from jsonschema.validators import validator_for
 from langchain_core.runnables import RunnableConfig
-from langchain_core.tools import BaseTool, StructuredTool
+from langchain_core.tools import BaseTool
 from pydantic import (
     AliasChoices,
     AliasPath,
@@ -33,33 +33,6 @@ _INFERRED = (
     "RunnableConfig parameters; declare an args_schema"
 )
 _VARIADIC = (inspect.Parameter.VAR_POSITIONAL, inspect.Parameter.VAR_KEYWORD)
-_ASYNC_ONLY = "__agloom_async_only__"
-
-
-def mark_async_only[F: Callable[..., Any]](func: F) -> F:
-    """Mark the synchronous function of a tool as a stub that only raises."""
-    setattr(func, _ASYNC_ONLY, True)
-    return func
-
-
-def runs_only_asynchronously(capability: Any) -> bool:
-    """Return whether a synchronous call of the capability cannot start.
-
-    Checked before a consequential call is recorded, so a call that could never
-    run leaves no action with an unknown outcome behind.
-    """
-    if isinstance(capability, StructuredTool):
-        func = capability.func
-        if func is None:
-            return capability.coroutine is not None
-        return bool(getattr(func, _ASYNC_ONLY, False))
-    if isinstance(capability, BaseTool) or callable(
-        getattr(capability, "invoke", None)
-    ):
-        return False
-    return inspect.iscoroutinefunction(capability) or inspect.iscoroutinefunction(
-        type(capability).__call__
-    )
 
 
 class InvalidArguments(ValueError):

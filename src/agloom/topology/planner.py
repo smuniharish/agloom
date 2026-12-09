@@ -138,13 +138,14 @@ class PlannerTopology:
         planning = compose_prompt(context.system_prompt, _PLANNING.format(limit=limit))
 
         def plan_input(state: State, problem: str | None) -> list[BaseMessage]:
-            correction = (
-                f"The previous plan was rejected: {problem}\n"
-                "Return a corrected plan that resolves this."
-                if problem
-                else None
-            )
-            return model_input(planning, request(state, ("Correction", correction)))
+            prompt = request(state, ("rejected plan", problem))
+            if problem:
+                prompt = (
+                    f"{prompt}\n\nThe previous plan was rejected for the reason in "
+                    'the "rejected plan" block. Return a corrected plan that '
+                    "resolves it."
+                )
+            return model_input(planning, prompt)
 
         def accept(plan: Any) -> dict[str, Any]:
             if not isinstance(plan, Plan):
@@ -174,8 +175,8 @@ class PlannerTopology:
             )
             return request(
                 payload,
-                ("Your step", payload["step"]["task"]),
                 ("Results of prerequisite steps", inputs),
+                assignment=payload["step"]["task"],
             )
 
         def finish_step(payload: State, text: str) -> dict[str, Any]:

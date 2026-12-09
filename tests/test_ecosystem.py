@@ -19,8 +19,13 @@ from langchain_core.tools import tool
 from langgraph.types import Command
 from parsefabric import ParseEngine, ParseError
 from parsefabric.builtins import ApplicationLogParser
-from resourcera import ResourceManager, WorkloadRequirements
-from retrievalloom import EngineSetup, RetrievalEngine
+from resourcera import (
+    AdmissionRejectedError,
+    AdmissionRequest,
+    ResourceManager,
+    WorkloadRequirements,
+)
+from retrievalloom import EngineSetup, RetrievalEngine, StatusRequest
 from skill_manager.api import SkillManager
 from skill_manager.models import Skill, SkillMetadata
 from skill_manager.requests import RegisterSkillRequest
@@ -48,9 +53,9 @@ from agloom import (
     integrations,
     sandbox_tool,
 )
+from agloom._asynchrony import runs_only_asynchronously
 from agloom.integrations._shared import BoundedCache, latest_human_text
 from agloom.integrations.sufficiency import _clarification
-from agloom.policy._arguments import runs_only_asynchronously
 from helpers import Call, ScriptedChatModel, tool_call
 
 LOG = (
@@ -215,6 +220,8 @@ async def test_skills_are_added_to_the_system_prompt(
         assert await middleware.instructions("zzz qqq") == ()
         with pytest.raises(ConfigurationError, match="asynchronous"):
             agent.invoke("The production database outage needs triage.")
+        with pytest.raises(ConfigurationError, match="SkillsMiddleware"):
+            middleware.wrap_model_call(SimpleNamespace(), lambda _: "m")  # type: ignore[arg-type]
     finally:
         await manager.aclose()
 
@@ -447,6 +454,138 @@ async def test_retrievalloom_routes_capabilities() -> None:
             router.route("find order 42", CATALOG)
     with pytest.raises(ConfigurationError):
         RetrievalLoomCapabilityRouter(engine, max_results=0)
+    with pytest.raises(ConfigurationError, match="max_catalogs"):
+        RetrievalLoomCapabilityRouter(engine, max_catalogs=0)
+
+
+def _catalog(version: int) -> tuple[CapabilityDescriptor, ...]:
+    return (
+        _capability("search_orders", f"Look up customer orders, revision {version}"),
+        _capability("weather.get", "Get the weather forecast for a city"),
+    )
+
+
+async def _active(engine: RetrievalEngine, scope: Any) -> int:
+    return (await engine.status(StatusRequest(scope=scope))).documents_active
+
+
+async def test_retrievalloom_router_bounds_and_purges_catalog_collections() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=2)
+        scopes = []
+        for version in range(4):
+            selection = await router.aroute("customer orders", _catalog(version))
+            assert selection.names[0] == "search_orders"
+            scopes.append(router.collections[-1])
+        assert router.collections == tuple(scopes[2:])
+        assert [await _active(engine, scope) for scope in scopes] == [0, 0, 2, 2]
+        again = await router.aroute("customer orders", _catalog(0))
+        assert again.names[0] == "search_orders"
+        assert router.collections[-1] != scopes[0]
+        assert await _active(engine, router.collections[-1]) == 2
+        await router.aclose()
+        assert router.collections == ()
+        assert [await _active(engine, scope) for scope in scopes] == [0, 0, 0, 0]
+
+
+async def test_retrievalloom_router_never_purges_a_collection_in_use() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        retrieve, ingest = engine.retrieve, engine.ingest
+        entered, release = asyncio.Event(), asyncio.Event()
+        indexed: list[Any] = []
+
+        async def recorded(request: Any) -> Any:
+            indexed.append(request.scope)
+            return await ingest(request)
+
+        async def held(request: Any) -> Any:
+            if not entered.is_set():
+                entered.set()
+                await release.wait()
+            return await retrieve(request)
+
+        engine.ingest = recorded  # type: ignore[method-assign]
+        engine.retrieve = held  # type: ignore[method-assign]
+        first = asyncio.create_task(router.aroute("customer orders", _catalog(0)))
+        await entered.wait()
+        in_use = router.collections[0]
+        for version in (1, 2):
+            await router.aroute("customer orders", _catalog(version))
+            assert router.collections == (in_use,)
+        assert await _active(engine, in_use) == 2
+        assert [await _active(engine, scope) for scope in indexed[1:]] == [0, 0]
+        await router.aclose()
+        assert router.collections == (in_use,)
+        assert await _active(engine, in_use) == 2
+        release.set()
+        assert (await first).names[0] == "search_orders"
+        assert router.collections == (in_use,)
+
+
+async def test_retrievalloom_router_indexes_concurrent_requests_once_per_catalog() -> (
+    None
+):
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        selections = await asyncio.gather(
+            *(router.aroute("customer orders", _catalog(0)) for _ in range(8))
+        )
+        assert {selection.names[0] for selection in selections} == {"search_orders"}
+        assert len(router.collections) == 1
+        assert await _active(engine, router.collections[0]) == 2
+
+
+async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        ingest, purge = engine.ingest, engine.purge
+        failures = {"ingest": 1, "purge": 2}
+
+        async def flaky_ingest(request: Any) -> Any:
+            if failures["ingest"]:
+                failures["ingest"] -= 1
+                raise RuntimeError("ingest failed")
+            return await ingest(request)
+
+        async def flaky_purge(request: Any) -> Any:
+            if failures["purge"]:
+                failures["purge"] -= 1
+                raise RuntimeError("purge failed")
+            return await purge(request)
+
+        engine.ingest = flaky_ingest  # type: ignore[method-assign]
+        engine.purge = flaky_purge  # type: ignore[method-assign]
+        with pytest.raises(RuntimeError, match="ingest failed"):
+            await router.aroute("customer orders", _catalog(0))
+        assert (await router.aroute("customer orders", _catalog(0))).names[0] == (
+            "search_orders"
+        )
+        first = router.collections[0]
+        await router.aroute("customer orders", _catalog(1))
+        assert await _active(engine, first) == 2
+        with pytest.raises(ExceptionGroup, match="not purged"):
+            await router.aclose()
+        await router.aclose()
+        assert router.collections == ()
+        assert await _active(engine, first) == 0
+
+        cancelled = {"purge": True}
+
+        async def cancelled_purge(request: Any) -> Any:
+            if cancelled["purge"]:
+                cancelled["purge"] = False
+                raise asyncio.CancelledError
+            return await purge(request)
+
+        engine.purge = cancelled_purge  # type: ignore[method-assign]
+        await router.aroute("customer orders", _catalog(2))
+        kept = router.collections[0]
+        with pytest.raises(asyncio.CancelledError):
+            await router.aclose()
+        assert await _active(engine, kept) == 2
+        await router.aclose()
+        assert await _active(engine, kept) == 0
 
 
 async def test_retrievalloom_router_selects_agent_tools(
@@ -534,6 +673,8 @@ async def test_sufficiency_asks_for_missing_information(
 async def test_sufficiency_ignores_requests_without_user_text() -> None:
     middleware = SufficiencyMiddleware(SufficiencyEngine(model_call=_assess))
     assert await middleware.abefore_agent({"messages": []}, None) is None
+    with pytest.raises(ConfigurationError, match="SufficiencyMiddleware"):
+        middleware.before_agent({"messages": []}, None)
     with pytest.raises(ConfigurationError):
         SufficiencyMiddleware(SufficiencyEngine(model_call=_assess), cache_size=0)
 
@@ -631,6 +772,37 @@ async def test_ungoverned_calls_pass_through() -> None:
         assert await model_only.awrap_tool_call(request, _final) == "handled"
         with pytest.raises(ConfigurationError, match="asynchronous"):
             tools_only.wrap_tool_call(request, lambda _: "t")  # type: ignore[arg-type,return-value]
+        with pytest.raises(ConfigurationError, match="asynchronous"):
+            model_only.wrap_model_call(request, lambda _: "m")
+
+
+async def test_downstream_admission_errors_are_not_reported_as_admission() -> None:
+    small = WorkloadRequirements(memory="1MiB")
+    async with ResourceManager() as manager:
+        try:
+            refused = AdmissionRequest(
+                requirements=WorkloadRequirements(memory="1PiB"), wait=False
+            )
+            async with manager.admission(refused):
+                pytest.fail("a petabyte must not be admitted")
+        except AdmissionRejectedError as error:
+            downstream = error
+        middleware = ResourceAdmissionMiddleware(manager, model=small, tools=small)
+        handled: list[str] = []
+
+        async def failing(request: Any) -> Any:
+            handled.append("ran")
+            raise downstream
+
+        request: Any = SimpleNamespace(tool_call={"name": "lookup", "id": "c-1"})
+        with pytest.raises(AdmissionRejectedError) as model_error:
+            await middleware.awrap_model_call(request, failing)
+        assert model_error.value is downstream
+        with pytest.raises(AdmissionRejectedError) as tool_error:
+            await middleware.awrap_tool_call(request, failing)
+        assert tool_error.value is downstream
+        assert handled == ["ran", "ran"]
+        assert await middleware.awrap_model_call(request, _final) == "handled"
 
 
 # parsefabric
@@ -671,6 +843,14 @@ async def test_tool_output_is_parsed(
     assert message.artifact.parser_name == "application-log"
     with pytest.raises(ConfigurationError, match="asynchronous"):
         agent.invoke("Why did checkout fail?")
+    parsing = ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})
+    other: Any = SimpleNamespace(tool_call={"name": "other"})
+    assert parsing.wrap_tool_call(other, lambda _: "raw") == "raw"  # type: ignore[arg-type,return-value]
+    with pytest.raises(ConfigurationError, match="ToolOutputParsingMiddleware"):
+        parsing.wrap_tool_call(
+            SimpleNamespace(tool_call={"name": "read_log"}),  # type: ignore[arg-type]
+            lambda _: "raw",  # type: ignore[arg-type,return-value]
+        )
 
 
 class FailingEngine:

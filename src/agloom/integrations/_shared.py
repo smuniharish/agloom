@@ -20,7 +20,7 @@ def latest_human_text(messages: Sequence[Any]) -> str:
     return ""
 
 
-def async_only(component: str) -> ConfigurationError:
+def sync_unsupported(component: str) -> ConfigurationError:
     """Return the error raised when an asynchronous integration runs synchronously."""
     return ConfigurationError(
         f"{component} is asynchronous; run the agent with ainvoke, astream, "

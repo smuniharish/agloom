@@ -8,7 +8,12 @@ from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage
 from sufficiency_engine import AssessmentRequest, AssessmentResult, SufficiencyEngine
 
-from agloom.integrations._shared import BoundedCache, async_only, latest_human_text
+from agloom._asynchrony import async_only
+from agloom.integrations._shared import (
+    BoundedCache,
+    latest_human_text,
+    sync_unsupported,
+)
 
 
 class SufficiencyMiddleware(AgentMiddleware):
@@ -43,9 +48,10 @@ class SufficiencyMiddleware(AgentMiddleware):
         """The middleware name."""
         return "agloom_sufficiency"
 
+    @async_only
     def before_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:
         """Reject synchronous execution; assessment is asynchronous."""
-        raise async_only("SufficiencyMiddleware")
+        raise sync_unsupported("SufficiencyMiddleware")
 
     @hook_config(can_jump_to=["end"])
     async def abefore_agent(self, state: Any, runtime: Any) -> dict[str, Any] | None:

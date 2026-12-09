@@ -51,6 +51,24 @@ def test_events_are_immutable_and_named_uniquely() -> None:
     assert len({member.value for member in EventName}) == len(EventName)
 
 
+def test_event_payloads_are_deeply_immutable_and_json_compatible() -> None:
+    import json
+
+    selected = ["a"]
+    details = {"selected": selected, "limits": {"tools": 1}}
+    recorded = event(EventName.CAPABILITIES_ROUTED, details=details)
+    selected.append("b")
+    details["limits"]["tools"] = 9
+    assert recorded.payload["details"] == {"selected": ["a"], "limits": {"tools": 1}}
+    with pytest.raises(TypeError):
+        recorded.payload["details"]["selected"].append("c")
+    with pytest.raises(TypeError):
+        recorded.payload["details"]["limits"]["tools"] = 2
+    assert json.loads(json.dumps(dict(recorded.payload))) == {
+        "details": {"selected": ["a"], "limits": {"tools": 1}}
+    }
+
+
 class Failing(Observer):
     def on_event(self, event: AgentEvent) -> None:
         raise RuntimeError("down")

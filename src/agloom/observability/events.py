@@ -6,8 +6,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import StrEnum
-from types import MappingProxyType
 from typing import Any
+
+from agloom._frozen import frozen_mapping
 
 
 class EventName(StrEnum):
@@ -55,8 +56,9 @@ class AgentEvent:
         run_id: Identifier of the invocation the event belongs to.
         timestamp: UTC time at which the event was created.
         topology: The topology involved, when known.
-        payload: Event-specific, JSON-compatible details. Never contains
-            model prompts, tool arguments, or credentials.
+        payload: Event-specific, JSON-compatible details, deeply copied and
+            read-only. Never contains model prompts, tool arguments, or
+            credentials.
     """
 
     name: str
@@ -67,4 +69,4 @@ class AgentEvent:
     payload: Mapping[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
-        object.__setattr__(self, "payload", MappingProxyType(dict(self.payload)))
+        object.__setattr__(self, "payload", frozen_mapping(self.payload))

@@ -84,6 +84,20 @@ the caller's user name, and the A2A `context_id`, so two callers that reuse the
 same `context_id` never share checkpoints. The SDK task store is also scoped
 to the caller: another user's task is reported as not found.
 
+Conversation history needs a checkpointer on the agent
+(`CheckpointConfig(checkpointer=..., authorizer=...)`); with a durable one,
+history also survives a restart. An agent without a checkpointer answers every
+message on its own (`Agent.persistent` is `False`). Pass
+`require_history=True` to `create_a2a_handler` or `AgloomAgentExecutor` to
+refuse that setup with a `ConfigurationError`.
+
+### Content modes
+
+The executor reads text parts and answers with text, so agent skills may
+declare only `text/plain` input and output modes. `create_a2a_agent_card`
+raises `ConfigurationError` for any other mode, such as images or files,
+instead of advertising content the agent would never receive.
+
 ### Push notifications
 
 To advertise push notifications, build the card with
