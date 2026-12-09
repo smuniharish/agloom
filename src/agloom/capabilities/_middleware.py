@@ -137,12 +137,10 @@ class ProviderToolGuard(AgentMiddleware):
     call of them and they are not consequential, and otherwise the model call
     fails closed.
 
-    The tool-call budget governs them in two steps. Before the call, they are
-    withheld once the budget is exhausted, so an exhausted budget is a hard
-    limit for them too. A provider decides how many calls one response makes,
-    so the calls it reports are accounted after they ran: every executed call
-    is recorded, and a response that overran the remaining budget ends the
-    iteration with `LoopBudgetExceededError`.
+    A finite tool-call budget is incompatible with provider-native tools:
+    the provider can execute multiple calls in a single request. Reject that
+    combination before the model call, and only account for reported provider
+    usage on runs that explicitly disable the tool-call limit.
     """
 
     def __init__(self, policy: PolicyManager | None = None) -> None:
@@ -165,7 +163,7 @@ class ProviderToolGuard(AgentMiddleware):
             return handler(request)
         response = handler(request.override(tools=self._governed(request, run)))
         if run.tool_budget is not None:
-            run.tool_budget.record_executed(_provider_calls(response))
+            run.tool_budget.record_executed(_provider_usage(response, run.tool_budget))
         return response
 
     async def awrap_model_call(
@@ -179,28 +177,42 @@ class ProviderToolGuard(AgentMiddleware):
             return await handler(request)
         response = await handler(request.override(tools=self._governed(request, run)))
         if run.tool_budget is not None:
-            await run.tool_budget.arecord_executed(_provider_calls(response))
+            await run.tool_budget.arecord_executed(
+                _provider_usage(response, run.tool_budget)
+            )
         return response
 
     def _governed(
         self, request: ModelRequest, run: RunContext
     ) -> list[BaseTool | dict[str, Any]]:
+        if "tools" in request.model_settings:
+            raise PolicyConfigurationError(
+                "model_settings cannot bind tools outside Agloom's tool guard; "
+                "declare them in ModelRequest.tools"
+            )
         tools = _routed_tools(request, run)
         budget = run.tool_budget
-        if budget is not None and budget.remaining == 0:
-            return [tool for tool in tools if isinstance(tool, BaseTool)]
-        if self._policy is not None:
-            for tool in tools:
-                if isinstance(tool, BaseTool):
-                    continue
-                name = provider_tool_name(tool)
-                if name is None or not self._policy._permits_unmediated(name):
-                    raise PolicyConfigurationError(
-                        f"provider-native tool {name or tool!r} runs at the model "
-                        "provider, outside the policy's tool-call enforcement; "
-                        "allow every call of it with an unconditional policy rule "
-                        "and do not declare it consequential, or remove it"
-                    )
+        for tool in tools:
+            if isinstance(tool, BaseTool):
+                continue
+            name = provider_tool_name(tool)
+            label = name or "<unnamed>"
+            if budget is not None and budget.limit is not None:
+                raise PolicyConfigurationError(
+                    f"provider-native tool {label!r} cannot enforce "
+                    "LoopPolicy.max_tool_calls at the model provider; use a local "
+                    "tool or explicitly disable the limit with "
+                    "LoopPolicy(max_tool_calls=None)"
+                )
+            if self._policy is not None and (
+                name is None or not self._policy._permits_unmediated(name)
+            ):
+                raise PolicyConfigurationError(
+                    f"provider-native tool {label!r} runs at the model "
+                    "provider, outside the policy's tool-call enforcement; "
+                    "allow every call of it with an unconditional policy rule "
+                    "and do not declare it consequential, or remove it"
+                )
         return tools
 
 
@@ -217,18 +229,24 @@ def provider_tool_name(tool: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _provider_calls(response: Any) -> int:
-    """Count the tool calls the provider executed while producing the response."""
+def _provider_usage(response: Any, budget: ToolBudget) -> int:
+    """Count reported provider usage, rejecting unexpected hosted execution."""
     if isinstance(response, ExtendedModelResponse):
         response = response.model_response
     messages = response.result if isinstance(response, ModelResponse) else [response]
-    return sum(
+    count = sum(
         1
         for message in messages
         if isinstance(message, AIMessage)
         for block in message.content_blocks
         if block.get("type") == "server_tool_call"
     )
+    if count and budget.limit is not None:
+        raise PolicyConfigurationError(
+            "the model reported provider-native tool calls despite a finite "
+            "LoopPolicy.max_tool_calls; disable provider-side tool execution"
+        )
+    return count
 
 
 def _admit_tool_call(

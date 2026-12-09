@@ -107,8 +107,10 @@ class LoopPolicy(BaseModel):
             each iteration ends; an iteration in progress is not interrupted,
             so set timeouts on the chat model and tools for per-call deadlines.
             Time spent waiting for a human or an approval is not counted.
-        max_tool_calls: Maximum tool calls across all iterations. See
-            `LoopBudget` for how iterations resumed after a pause are counted.
+        max_tool_calls: Maximum tool calls across all iterations. `None`
+            disables the limit but still counts usage. Provider-native tools
+            require `None` because the provider controls how many calls run.
+            See `LoopBudget` for how iterations resumed after a pause are counted.
         max_retries: Maximum retries, after failed iterations or when an
             evaluator recommends retrying.
         max_replans: Maximum replans.
@@ -134,7 +136,7 @@ class LoopPolicy(BaseModel):
 
     max_iterations: int = Field(default=1, ge=1, le=1_000)
     max_duration: float = Field(default=300.0, gt=0, le=86_400)
-    max_tool_calls: int = Field(default=1_000, ge=0, le=1_000_000)
+    max_tool_calls: int | None = Field(default=1_000, ge=0, le=1_000_000)
     max_retries: int = Field(default=0, ge=0, le=100)
     max_replans: int = Field(default=0, ge=0, le=100)
     history_limit: int = Field(default=20, ge=1, le=1_000)
@@ -182,7 +184,7 @@ class LoopBudget(BaseModel):
 
     max_iterations: int
     max_duration: float
-    max_tool_calls: int
+    max_tool_calls: int | None
     max_retries: int
     max_replans: int
     iterations: int = Field(default=0, ge=0)

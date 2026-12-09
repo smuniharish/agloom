@@ -56,6 +56,12 @@ maintainer publishes it.
   capabilities, and the asynchronous integrations. Previously such runs
   could fail midway. `route_capabilities` likewise rejects an asynchronous
   router, and `execute_capability` an asynchronous capability.
+- Worker deadlines (`ExecutionLimits.worker_timeout`) require asynchronous
+  execution. Sync APIs reject them before any work starts instead of allowing
+  a blocking worker to outlive its deadline.
+- Provider-native tools are rejected before the model call whenever
+  `LoopPolicy.max_tool_calls` is finite. Explicitly set `max_tool_calls=None`
+  to allow a hosted tool without an execution cap while still reporting usage.
 - `CapabilityDescriptor` validates its fields: `kind` must be a
   `CapabilityKind` (or its value) and is normalized to the enum, and
   `metadata["aliases"]` must be a string, a sequence of strings, or `None` and
@@ -315,15 +321,11 @@ maintainer publishes it.
   termination reason. A terminal decision always produces a terminal state.
 - An exhausted recursion budget (depth, child count, or recursive deadline)
   is not retried by the default loop controller.
-- A synchronous worker that returns after its deadline reports
-  `WorkerTimedOut` once and raises `WorkerTimeoutError` instead of reporting
-  completion. Worker timeouts are cooperative for synchronous runnables:
-  Agloom cannot interrupt blocking code, so it discards a late result.
-- Provider-native tools are withheld from the model once the tool-call budget
-  is exhausted, and every call a provider reports is recorded; a response
-  whose calls overran the remaining budget ends the iteration with
-  `LoopBudgetExceededError`, which states that these calls are accounted
-  after they run.
+- A worker that finishes after its deadline reports `WorkerTimedOut` once
+  and raises `WorkerTimeoutError` instead of reporting completion.
+- Partial-backed `StructuredTool` functions and coroutines can be invoked
+  through the agent graph on Python 3.12 and 3.13 without losing runtime
+  annotations or mutating application-owned tools.
 - `ArchitectureSpec` enforces unique worker and stage names and reserved
   worker names when built directly, not only through `AgentConfig`, and its
   cache key hashes stage transforms by identity, so unhashable callables

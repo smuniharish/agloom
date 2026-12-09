@@ -319,19 +319,24 @@ class TestWorkerLifecycle:
             EventName.WORKER_FAILED,
         ]
 
-    async def test_async_result_after_the_deadline_is_a_timeout(
-        self, clock: list[float]
+    @pytest.mark.parametrize("check_boundary", [False, True])
+    async def test_async_worker_rejects_late_results_or_further_work(
+        self, clock: list[float], check_boundary: bool
     ) -> None:
         from langchain_core.runnables import RunnableLambda
 
         from agloom import WorkerTimeoutError
         from agloom.observability.events import EventName
-        from agloom.topology._shared import node
+        from agloom.topology._shared import ensure_active, node
 
         events: list[tuple[str, dict[str, Any]]] = []
+        side_effects: list[str] = []
 
         async def late(state: Any) -> str:
             clock[0] += 5
+            if check_boundary:
+                ensure_active(None)
+                side_effects.append("ran")
             return "late answer"
 
         run = run_context(
@@ -347,6 +352,7 @@ class TestWorkerLifecycle:
         )
         with pytest.raises(WorkerTimeoutError):
             await graph_node.ainvoke({}, with_run(None, run))
+        assert side_effects == []
         assert self.names(events) == [
             EventName.WORKER_STARTED,
             EventName.WORKER_TIMED_OUT,

@@ -236,7 +236,7 @@ def enforce_policy(
     # a LoopStateError before any further work starts.
     if budget.elapsed >= budget.max_duration:
         return _stop(decision, LoopTerminationReason.TIMEOUT, "duration")
-    if budget.tool_calls > budget.max_tool_calls:
+    if budget.max_tool_calls is not None and budget.tool_calls > budget.max_tool_calls:
         return _stop(decision, LoopTerminationReason.TOOL_CALL_LIMIT, "tool-call")
     return decision
 
