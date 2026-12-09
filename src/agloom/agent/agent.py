@@ -56,7 +56,7 @@ from agloom.agent._inputs import answer_message, normalize_input, shape_result
 from agloom.agent._recursion import RecursionSession
 from agloom.analysis.analyzer import TaskAnalyzer
 from agloom.capabilities._middleware import ProviderToolGuard, ToolRoutingMiddleware
-from agloom.capabilities.providers import MCPCapability, mcp_descriptors
+from agloom.capabilities.providers import MCPCapability, graph_tool, mcp_descriptors
 from agloom.capabilities.registry import (
     CapabilityDescriptor,
     CapabilityKind,
@@ -213,7 +213,7 @@ def _registry_tool(descriptor: CapabilityDescriptor) -> BaseTool:
             f"tool capability {descriptor.name!r} must hold a LangChain tool "
             "with the same name"
         )
-    return tool
+    return graph_tool(tool)
 
 
 async def _mcp_tool(descriptor: CapabilityDescriptor) -> BaseTool:
@@ -745,6 +745,11 @@ class Agent(Runnable[Any, Any]):
     def _require_sync(self) -> None:
         """Reject a synchronous run before it starts if any component is async-only."""
         settings = self._settings
+        if settings.limits.worker_timeout is not None:
+            raise ConfigurationError(
+                "ExecutionLimits.worker_timeout requires asynchronous execution; "
+                "use ainvoke, ainvoke_loop, astream, or aresume"
+            )
         components = [
             name
             for name, present in (

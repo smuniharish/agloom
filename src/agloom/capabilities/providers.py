@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import hashlib
+import inspect
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from functools import partial, wraps
+from typing import TYPE_CHECKING, Any, get_type_hints
 
-from langchain_core.tools import BaseTool
+from langchain_core.tools import BaseTool, StructuredTool
 from langchain_core.tools import tool as as_tool
 
 from agloom._asynchrony import async_only
@@ -34,6 +36,58 @@ def to_tool(value: BaseTool | Callable[..., Any]) -> BaseTool:
     raise ConfigurationError(
         f"tools must be LangChain tools or functions, not {value!r}"
     )
+
+
+def graph_tool(tool: BaseTool) -> BaseTool:
+    """Make partial-backed tools introspectable by LangGraph's ToolNode."""
+    if not isinstance(tool, StructuredTool):
+        return tool
+    updates = {}
+    for field in ("func", "coroutine"):
+        bound = getattr(tool, field)
+        if not isinstance(bound, partial):
+            continue
+        try:
+            updates[field] = _annotated_partial(
+                bound, asynchronous=field == "coroutine"
+            )
+        except (NameError, TypeError, ValueError) as error:
+            raise ConfigurationError(
+                f"cannot inspect {field} of partial-backed tool {tool.name!r}: {error}"
+            ) from error
+    return tool.model_copy(update=updates) if updates else tool
+
+
+def _annotated_partial(
+    bound: partial[Any], *, asynchronous: bool
+) -> Callable[..., Any]:
+    # ToolNode inspects the callable directly, while StructuredTool unwraps a
+    # partial once. A function exposes the bound signature and hints to both.
+    parameters = inspect.signature(bound).parameters
+    source = bound.func
+    while isinstance(source, partial):
+        source = source.func
+    if not (inspect.isroutine(source) or isinstance(source, type)):
+        source = source.__call__
+    hints = get_type_hints(source, include_extras=True)
+    if asynchronous:
+
+        @wraps(bound)
+        async def invoke(*args: Any, **kwargs: Any) -> Any:
+            return await bound(*args, **kwargs)
+
+    else:
+
+        @wraps(bound)
+        def invoke(*args: Any, **kwargs: Any) -> Any:
+            return bound(*args, **kwargs)
+
+    invoke.__annotations__ = {
+        name: hint
+        for name, hint in hints.items()
+        if name in parameters or name == "return"
+    }
+    return invoke
 
 
 def tool_descriptors(

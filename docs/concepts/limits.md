@@ -19,8 +19,15 @@ when created.
 | `max_plan_steps` | `8` | 1 to 64 | Steps in one Planner plan |
 | `max_handoffs` | `8` | 1 to 64 | Supervisor delegations or Swarm transfers of control in one run |
 | `max_execution_time` | `120.0` | up to 3600 s | Wall-clock time of recursive work in one invocation, from the start of the first child |
-| `worker_timeout` | `None` (no limit) | up to 3600 s | Wall-clock time of one Supervisor, Swarm, or Blackboard worker; async workers are cancelled at the deadline, sync workers stop at their next model or tool boundary, and the run raises [`WorkerTimeoutError`](../api/errors.md#agloom.WorkerTimeoutError) |
+| `worker_timeout` | `None` (no limit) | up to 3600 s | Wall-clock timeout of one asynchronous Supervisor, Swarm, or Blackboard worker; raises [`WorkerTimeoutError`](../api/errors.md#agloom.WorkerTimeoutError) |
 | `allowed_nested_topologies` | all eight | non-empty, unique | Topologies that recursive children may select |
+
+Setting `worker_timeout` requires `ainvoke`, `ainvoke_loop`, `astream`, or
+`aresume`. Synchronous entry points reject the configuration before running
+anything. Cancellation applies to the worker's async task, not to blocking
+code running in a thread or to work already started on a remote service. Use
+cancellable async tools and model clients with their own timeouts when the
+underlying operations also need deadlines.
 
 ```python
 from agloom import AgentConfig, ExecutionLimits, TopologyConfig, create_agent
@@ -111,12 +118,15 @@ adaptivity: enable it for tasks whose steps genuinely differ in structure.
 |---|---|---|
 | `max_iterations` | `1` | Iterations of the outer loop |
 | `max_duration` | `300.0` s | Active execution and evaluation time, checked when each iteration ends; waiting for a human is not counted |
-| `max_tool_calls` | `1000` | Tool calls across all iterations, workers, and children |
+| `max_tool_calls` | `1000` | Tool calls across all iterations, workers, and children; `None` records usage without a limit |
 | `max_retries` | `0` | Retries after failures or evaluator recommendations |
 | `max_replans` | `0` | Replans |
 
-The tool-call budget is checked before every tool runs, so a runaway agent is
-stopped at the limit rather than after it. The duration budget does not
+Agloom checks the tool-call budget before each local or MCP tool runs. Hosted
+tools offered through Agloom are rejected before the model call when the
+tool-call budget is finite: the provider controls how many hosted calls run.
+See [Provider-native tools](../guides/writing-policies.md#provider-native-tools).
+The duration budget does not
 interrupt an iteration in progress: set timeouts on your model client and
 tools for hard per-call deadlines, and call `agent.stop()` to cancel the
 agent's active runs.

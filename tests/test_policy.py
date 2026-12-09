@@ -1812,23 +1812,7 @@ class TestArgumentValidation:
         assert handled == []
         assert barrier_store.list_actions() == ()
 
-    @pytest.mark.parametrize(
-        "variant",
-        [
-            "run",
-            "class",
-            "wrapped",
-            pytest.param(
-                "partial",
-                marks=pytest.mark.skipif(
-                    sys.version_info < (3, 14),
-                    reason="langgraph's ToolNode reads tool hints with "
-                    "typing.get_type_hints, which rejects functools.partial "
-                    "before Python 3.14",
-                ),
-            ),
-        ],
-    )
+    @pytest.mark.parametrize("variant", ["run", "class", "wrapped", "partial"])
     async def test_declared_async_only_tools_never_record_or_run_synchronously(
         self,
         barrier_store: SQLiteRuntimeStore,

@@ -566,10 +566,15 @@ class TestWorkerLifecycle:
     async def test_async_workers_are_cancelled_at_their_timeout(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
+        cancelled = asyncio.Event()
+
         @tool
         async def wait() -> str:
             """Wait for a long time."""
-            await asyncio.sleep(30)
+            try:
+                await asyncio.sleep(30)
+            finally:
+                cancelled.set()
             return "done"
 
         events = EventLog()
@@ -580,7 +585,7 @@ class TestWorkerLifecycle:
                 topology=TopologyConfig(
                     pattern="supervisor", workers=[RESEARCHER, WRITER]
                 ),
-                limits=ExecutionLimits(worker_timeout=0.2),
+                limits=ExecutionLimits(worker_timeout=1),
                 observability=ObservabilityConfig(observers=[events]),
             )
         )
@@ -588,25 +593,29 @@ class TestWorkerLifecycle:
         with pytest.raises(WorkerTimeoutError, match="researcher"):
             await agent.ainvoke("What is the answer?")
         assert time.monotonic() - started < 10
+        assert cancelled.is_set()
         assert self.worker_events(events) == [
             (EventName.WORKER_STARTED, "researcher"),
             (EventName.WORKER_TIMED_OUT, "researcher"),
         ]
         assert EventName.EXECUTION_FAILED in events.names
 
-    def test_sync_workers_stop_at_the_next_boundary_after_their_timeout(
+    def test_sync_worker_deadline_is_rejected_before_starting_any_work(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
+        ran = []
+
         @tool
         def slow() -> str:
-            """Work slowly."""
-            time.sleep(0.3)
-            return "partial"
+            """Record a side effect."""
+            ran.append("ran")
+            return "done"
 
         events = EventLog()
+        scripted = model(self.supervisor(self.calls_tool("slow")))
         agent = create_agent(
             AgentConfig(
-                model=model(self.supervisor(self.calls_tool("slow"))),
+                model=scripted,
                 tools=[slow],
                 topology=TopologyConfig(
                     pattern="supervisor", workers=[RESEARCHER, WRITER]
@@ -615,18 +624,17 @@ class TestWorkerLifecycle:
                 observability=ObservabilityConfig(observers=[events]),
             )
         )
-        with pytest.raises(WorkerTimeoutError):
-            agent.invoke("What is the answer?")
-        assert self.worker_events(events) == [
-            (EventName.WORKER_STARTED, "researcher"),
-            (EventName.WORKER_TIMED_OUT, "researcher"),
-        ]
-        terminal = [
-            name
-            for name, _ in self.worker_events(events)
-            if name != EventName.WORKER_STARTED
-        ]
-        assert len(terminal) == 1
+        for operation in (
+            lambda: agent.invoke("Go"),
+            lambda: agent.invoke_loop("Go"),
+            lambda: list(agent.stream("Go")),
+            lambda: agent.resume({"configurable": {"thread_id": "existing"}}),
+        ):
+            with pytest.raises(ConfigurationError, match=r"worker_timeout.*ainvoke"):
+                operation()
+        assert scripted.calls == []
+        assert ran == []
+        assert EventName.EXECUTION_STARTED not in events.names
 
     def test_worker_timeout_is_validated(self) -> None:
         with pytest.raises(ValueError, match="greater than 0"):

@@ -6,6 +6,7 @@ import re
 import threading
 from collections.abc import Callable, Sequence
 from dataclasses import replace
+from functools import partial
 from types import SimpleNamespace
 from typing import Any
 
@@ -27,7 +28,9 @@ from langchain_core.documents import Document
 from langchain_core.documents.compressor import BaseDocumentCompressor
 from langchain_core.messages import AIMessage
 from langchain_core.retrievers import BaseRetriever
+from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import BaseTool, StructuredTool, tool
+from langgraph.prebuilt import ToolRuntime
 
 from agloom import (
     AgentConfig,
@@ -41,7 +44,8 @@ from agloom import (
     ConfigurationError,
     DefaultCapabilityRouter,
     InMemoryCapabilityRegistry,
-    LoopBudgetExceededError,
+    LoopConfig,
+    LoopPolicy,
     PolicyConfigurationError,
     PolicyManager,
     TopologyConfig,
@@ -55,7 +59,7 @@ from agloom.capabilities.providers import (
     to_tool,
     tool_descriptors,
 )
-from helpers import Call, KeywordEmbeddings, ScriptedChatModel, analysis
+from helpers import Call, KeywordEmbeddings, ScriptedChatModel, analysis, tool_call
 
 
 @tool
@@ -523,14 +527,99 @@ def _registry_agent(
 
 
 def _calls_refund(call: Any) -> Any:
-    from helpers import tool_call
-
     if call.last.type == "tool":
         return f"Done: {call.last.text}"
     return tool_call("refund_order", {"order_id": "A-1"})
 
 
 class TestRegistryTools:
+    def test_synchronous_partial_tool_runs_with_bound_arguments(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def refund(prefix: str, order_id: str) -> str:
+            return prefix + order_id
+
+        refund_tool = StructuredTool.from_function(
+            func=partial(refund, "refunded ", order_id="unused"),
+            name="refund_order",
+            description="Refund an order.",
+            args_schema=refund_order.args_schema,
+        )
+        agent = _registry_agent(
+            model(_calls_refund), InMemoryCapabilityRegistry(), tools=[refund_tool]
+        )
+        assert agent.invoke("Refund A-1").text == "Done: refunded A-1"
+
+    @pytest.mark.parametrize("registered", [False, True])
+    async def test_partial_tool_keeps_bound_arguments_and_runtime_injection(
+        self, model: Callable[..., ScriptedChatModel], registered: bool
+    ) -> None:
+        called = tool_call("refund_order", {"order_id": "A1"})
+        call_id = called.tool_calls[0]["id"]
+
+        async def refund(
+            prefix: str,
+            order_id: str,
+            context: ToolRuntime,
+            config: RunnableConfig,
+        ) -> str:
+            assert context.tool_call_id == call_id
+            assert config["configurable"]["region"] == "west"
+            return prefix + order_id
+
+        if registered:
+
+            class Refund:
+                __call__ = staticmethod(refund)
+
+            inner = partial(Refund())
+            inner.label = "keep this partial's attributes"
+            bound = partial(inner, "refunded ")
+        else:
+            bound = partial(refund, "refunded ")
+        refund_tool = StructuredTool.from_function(
+            coroutine=bound,
+            name="refund_order",
+            description="Refund an order.",
+            args_schema={
+                "type": "object",
+                "properties": {"order_id": {"type": "string"}},
+                "required": ["order_id"],
+            },
+        )
+        scripted = model(
+            lambda call: call.last.text if call.last.type == "tool" else called
+        )
+        registry = InMemoryCapabilityRegistry(
+            tool_descriptors([refund_tool]) if registered else ()
+        )
+        agent = _registry_agent(
+            scripted, registry, tools=[] if registered else [refund_tool]
+        )
+        reply = await agent.ainvoke("Refund A1", {"configurable": {"region": "west"}})
+        assert reply.text == "refunded A1"
+        assert not hasattr(bound, "__annotations__")
+
+    def test_partial_tool_with_unresolvable_annotations_has_a_configuration_error(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def refund(order_id: str) -> str:
+            return order_id
+
+        refund.__annotations__["order_id"] = "UnresolvableOrderId"
+        refund_tool = StructuredTool.from_function(
+            func=partial(refund),
+            name="refund_order",
+            description="Refund an order.",
+            args_schema={"type": "object"},
+        )
+        with pytest.raises(
+            ConfigurationError, match=r"partial-backed tool 'refund_order'"
+        ):
+            _registry_agent(
+                model(_calls_refund), InMemoryCapabilityRegistry(), tools=[refund_tool]
+            )
+
     def test_registry_only_tool_is_offered_and_runs(self, model: Any) -> None:
         registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
         scripted = model(_calls_refund)
@@ -739,7 +828,11 @@ class TestProviderNativeTools:
     """Tools offered to the model pass Agloom's routing and governance boundary."""
 
     def react(
-        self, scripted: ScriptedChatModel, policy: PolicyManager | None = None
+        self,
+        scripted: ScriptedChatModel,
+        policy: PolicyManager | None = None,
+        *,
+        max_tool_calls: int | None = None,
     ) -> Any:
         return create_agent(
             AgentConfig(
@@ -748,6 +841,7 @@ class TestProviderNativeTools:
                 middleware=[InjectTools(WEB_SEARCH, secret)],
                 topology=TopologyConfig(pattern="react"),
                 policy=policy,
+                loop=LoopConfig(policy=LoopPolicy(max_tool_calls=max_tool_calls)),
             )
         )
 
@@ -844,7 +938,7 @@ class TestProviderNativeTools:
         guard = ProviderToolGuard(policy)
         run = RunContext("a", "r", threading.Event(), lambda *_: None)
         for definition in (WEB_SEARCH, {"strict": True}):
-            request = SimpleNamespace(tools=[definition], override=None)
+            request = SimpleNamespace(tools=[definition], model_settings={})
             with pytest.raises(PolicyConfigurationError, match="provider-native"):
                 guard._governed(request, run)  # type: ignore[arg-type]
 
@@ -860,7 +954,7 @@ class TestProviderNativeTools:
     def test_provider_tool_names(self, definition: dict[str, Any], name: str) -> None:
         assert provider_tool_name(definition) == name
 
-    async def test_provider_executed_calls_count_against_the_budget(self) -> None:
+    async def test_provider_executed_calls_are_counted_without_a_cap(self) -> None:
         reply = AIMessage(
             content=[
                 {"type": "server_tool_call", "id": "s1", "name": "web", "args": {}},
@@ -869,13 +963,15 @@ class TestProviderNativeTools:
             ]
         )
         guard = ProviderToolGuard()
-        request = SimpleNamespace(tools=[], override=lambda **_: request)
+        request = SimpleNamespace(
+            tools=[], model_settings={}, override=lambda **_: request
+        )
         for response in (
             reply,
             ModelResponse(result=[reply]),
             ExtendedModelResponse(model_response=ModelResponse(result=[reply])),
         ):
-            budget = ToolBudget(limit=5)
+            budget = ToolBudget(limit=None)
             run = RunContext(
                 "a", "r", threading.Event(), lambda *_: None, tool_budget=budget
             )
@@ -889,10 +985,13 @@ class TestProviderNativeTools:
 
                 assert await guard.awrap_model_call(request, handler) is response  # type: ignore[arg-type]
             assert budget.used == 4
-        exhausted = RunContext(
+        capped = RunContext(
             "a", "r", threading.Event(), lambda *_: None, tool_budget=ToolBudget(1)
         )
-        with scoped(exhausted), pytest.raises(LoopBudgetExceededError):
+        with (
+            scoped(capped),
+            pytest.raises(PolicyConfigurationError, match="despite a finite"),
+        ):
             guard.wrap_model_call(request, lambda _: reply)  # type: ignore[arg-type]
 
         async def answer(_: Any) -> Any:
@@ -905,89 +1004,57 @@ class TestProviderNativeTools:
             assert guard.wrap_model_call(request, lambda _: reply) is reply  # type: ignore[arg-type]
             assert await guard.awrap_model_call(request, answer) is reply  # type: ignore[arg-type]
 
-    @pytest.mark.parametrize("asynchronous", [False, True])
-    async def test_provider_tools_respect_zero_one_and_exhausted_budgets(
-        self, asynchronous: bool
+    @pytest.mark.parametrize("limit", [0, 1, 1000])
+    async def test_capped_runs_reject_hosted_tools_before_calling_the_model(
+        self, model: Callable[..., ScriptedChatModel], limit: int
     ) -> None:
-        """AG-25: provider-native tools never run on an exhausted budget."""
+        scripted = model(finish)
+        agent = self.react(scripted, max_tool_calls=limit)
+        match = r"web_search_preview.*max_tool_calls"
+        with pytest.raises(PolicyConfigurationError, match=match):
+            agent.invoke("Go")
+        with pytest.raises(PolicyConfigurationError, match=match):
+            await agent.ainvoke("Go")
+        assert scripted.calls == []
 
-        def server_calls(count: int) -> AIMessage:
+    def test_tools_cannot_be_bound_through_model_settings(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        scripted = model(finish)
+        request = ModelRequest(
+            model=scripted, messages=[], model_settings={"tools": [WEB_SEARCH]}
+        )
+        run = RunContext(
+            "a", "r", threading.Event(), lambda *_: None, tool_budget=ToolBudget(1)
+        )
+        with (
+            scoped(run),
+            pytest.raises(PolicyConfigurationError, match="model_settings"),
+        ):
+            ProviderToolGuard().wrap_model_call(
+                request, lambda sent: sent.model.invoke([])
+            )
+        assert scripted.calls == []
+
+    async def test_unbounded_loop_counts_local_and_hosted_calls(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def respond(call: Call) -> AIMessage:
+            if call.last.type != "tool":
+                return tool_call("lookup_order", {"order_id": "A1"})
             return AIMessage(
                 content=[
-                    *(
-                        {
-                            "type": "server_tool_call",
-                            "id": f"s{i}",
-                            "name": "web",
-                            "args": {},
-                        }
-                        for i in range(count)
-                    ),
+                    {"type": "server_tool_call", "id": "s1", "name": "web", "args": {}},
+                    {"type": "server_tool_call", "id": "s2", "name": "web", "args": {}},
                     {"type": "text", "text": "done"},
                 ]
             )
 
-        offered: list[list[Any]] = []
+        result = await self.react(model(respond)).ainvoke_loop("Go")
+        assert result.result.text == "done"
+        assert result.state.budget.tool_calls == 3
 
-        class Request:
-            def __init__(self, tools: list[Any]) -> None:
-                self.tools = tools
-
-            def override(self, *, tools: list[Any]) -> Request:
-                return Request(tools)
-
-        guard = ProviderToolGuard()
-
-        async def call(budget: ToolBudget, executed: int) -> None:
-            run = RunContext(
-                "a",
-                "r",
-                threading.Event(),
-                lambda *_: None,
-                tool_names=frozenset({"lookup"}),
-                tool_budget=budget,
-            )
-            local = StructuredTool.from_function(
-                lambda: "x", name="lookup", description="Look up."
-            )
-            request = Request([local, WEB_SEARCH])
-
-            def handler(sent: Request) -> AIMessage:
-                offered.append(sent.tools)
-                provider = [t for t in sent.tools if isinstance(t, dict)]
-                return server_calls(executed if provider else 0)
-
-            async def ahandler(sent: Request) -> AIMessage:
-                return handler(sent)
-
-            with scoped(run):
-                if asynchronous:
-                    await guard.awrap_model_call(request, ahandler)  # type: ignore[arg-type]
-                else:
-                    guard.wrap_model_call(request, handler)  # type: ignore[arg-type]
-
-        zero = ToolBudget(0)
-        await call(zero, 3)
-        assert offered[-1]
-        assert all(not isinstance(t, dict) for t in offered[-1])
-        assert zero.used == 0
-        one = ToolBudget(1)
-        await call(one, 1)
-        assert WEB_SEARCH in offered[-1]
-        assert one.used == 1
-        assert one.remaining == 0
-        await call(one, 1)
-        assert WEB_SEARCH not in offered[-1]
-        assert one.used == 1
-        overrun = ToolBudget(1)
-        with pytest.raises(LoopBudgetExceededError, match="overrunning") as raised:
-            await call(overrun, 3)
-        assert "accounted after" in str(raised.value)
-        assert overrun.used == 3
-
-    async def test_provider_calls_are_recorded_in_the_ledger_even_when_overrunning(
-        self,
-    ) -> None:
+    async def test_provider_usage_is_recorded_in_the_ledger(self) -> None:
         recorded: list[int] = []
 
         class Ledger:
@@ -997,17 +1064,14 @@ class TestProviderNativeTools:
             async def arecord(self, count: int) -> None:
                 recorded.append(-count)
 
-        budget = ToolBudget(2, ledger=Ledger())  # type: ignore[arg-type]
+        budget = ToolBudget(None, ledger=Ledger())  # type: ignore[arg-type]
         budget.record_executed(0)
         assert recorded == []
         budget.record_executed(2)
-        with pytest.raises(LoopBudgetExceededError):
-            budget.record_executed(2)
+        budget.record_executed(2)
         assert recorded == [2, 4]
-        assert budget.remaining == 0
-        later = ToolBudget(3, ledger=Ledger())  # type: ignore[arg-type]
+        later = ToolBudget(None, ledger=Ledger())  # type: ignore[arg-type]
         await later.arecord_executed(0)
         await later.arecord_executed(1)
-        with pytest.raises(LoopBudgetExceededError):
-            await later.arecord_executed(3)
+        await later.arecord_executed(3)
         assert recorded[2:] == [-1, -4]

@@ -119,7 +119,7 @@ class ToolBudget:
     """
 
     def __init__(
-        self, limit: int, used: int = 0, ledger: ToolUsageLedger | None = None
+        self, limit: int | None, used: int = 0, ledger: ToolUsageLedger | None = None
     ) -> None:
         self.limit = limit
         self._used = used
@@ -133,12 +133,6 @@ class ToolBudget:
         with self._lock:
             return self._used
 
-    @property
-    def remaining(self) -> int:
-        """The number of tool calls that can still be admitted."""
-        with self._lock:
-            return max(self.limit - self._used, 0)
-
     def consume(self) -> None:
         """Admit one tool call.
 
@@ -146,54 +140,33 @@ class ToolBudget:
             LoopBudgetExceededError: If the budget is exhausted.
         """
         with self._lock:
-            if self._used >= self.limit:
+            if self.limit is not None and self._used >= self.limit:
                 raise LoopBudgetExceededError(
                     f"tool-call budget of {self.limit} exhausted before tool execution"
                 )
             self._used += 1
 
     def record_executed(self, count: int) -> None:
-        """Account for `count` calls that already ran outside Agloom's control.
-
-        Raises:
-            LoopBudgetExceededError: If the calls overran the budget.
-        """
+        """Record provider tool usage on an unbounded run."""
         if count <= 0:
             return
         total = self._account(count)
         if self._ledger is not None:
             self._ledger.record(total)
-        self._require_within(count)
 
     async def arecord_executed(self, count: int) -> None:
-        """Account for `count` calls that already ran outside Agloom's control.
-
-        Raises:
-            LoopBudgetExceededError: If the calls overran the budget.
-        """
+        """Record provider tool usage on an unbounded run."""
         if count <= 0:
             return
         total = self._account(count)
         if self._ledger is not None:
             await self._ledger.arecord(total)
-        self._require_within(count)
 
     def _account(self, count: int) -> int:
         with self._lock:
             self._used += count
             self._settled += count
             return self._settled
-
-    def _require_within(self, count: int) -> None:
-        with self._lock:
-            used = self._used
-        if used > self.limit:
-            raise LoopBudgetExceededError(
-                f"the model provider executed {count} provider-native tool "
-                f"call(s), overrunning the tool-call budget of {self.limit} "
-                f"({used} used); provider-native calls are accounted after "
-                "they run"
-            )
 
     def release(self) -> None:
         """Return the admission of a call that a pause interrupted."""

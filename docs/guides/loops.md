@@ -59,8 +59,9 @@ bounded history, termination reason), any pending `interrupts`, and the
 of raising `ExecutionPaused`.
 
 Budget fields: `max_iterations`, `max_duration` (seconds, checked when each
-iteration ends), and `max_tool_calls` (checked before each tool runs; raises
-[`LoopBudgetExceededError`](../api/errors.md#agloom.LoopBudgetExceededError)).
+iteration ends), and `max_tool_calls` (checked before each local or MCP tool
+runs; raises [`LoopBudgetExceededError`](../api/errors.md#agloom.LoopBudgetExceededError)).
+Use `max_tool_calls=None` only when you want usage accounting without a limit.
 See [Limits and recursion](../concepts/limits.md) for how they combine with
 `ExecutionLimits`.
 

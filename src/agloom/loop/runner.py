@@ -385,6 +385,7 @@ class LoopRunner:
         topology: TopologyName | None,
         context: str | None,
     ) -> IterationScope:
+        limit = state.budget.max_tool_calls
         return IterationScope(
             task=inputs["task"],
             messages=conversation,
@@ -393,7 +394,7 @@ class LoopRunner:
             requested_topology=topology,
             context=context,
             tool_budget=ToolBudget(
-                max(0, state.budget.max_tool_calls - state.budget.tool_calls)
+                None if limit is None else max(0, limit - state.budget.tool_calls)
             ),
         )
 

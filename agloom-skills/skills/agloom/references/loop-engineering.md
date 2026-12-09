@@ -40,7 +40,7 @@ result.state.history  # one entry per iteration
 |---|---|---|
 | `max_iterations` | `1` | Iterations before the loop stops. |
 | `max_duration` | `300.0` | Active seconds, checked when each iteration ends. Waiting for people is not counted. |
-| `max_tool_calls` | `1000` | Tool calls across all iterations. |
+| `max_tool_calls` | `1000` | Tool calls across all iterations. A finite limit blocks hosted tools; `None` allows accounting without a limit. |
 | `max_retries`, `max_replans` | `0` | Retry and replan budgets. |
 | `allow_retry`, `allow_replan`, `allow_refresh`, `allow_topology_change`, `allow_human_intervention` | `False` | Permitted adaptations. |
 | `stagnation_threshold` | `3` | Iterations without progress that count as stagnation. |

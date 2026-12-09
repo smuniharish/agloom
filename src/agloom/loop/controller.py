@@ -84,7 +84,10 @@ class DefaultLoopController:
             return _stop(
                 "the duration budget is exhausted", LoopTerminationReason.TIMEOUT
             )
-        if budget.tool_calls > budget.max_tool_calls:
+        if (
+            budget.max_tool_calls is not None
+            and budget.tool_calls > budget.max_tool_calls
+        ):
             return _stop(
                 "the tool-call budget is exhausted",
                 LoopTerminationReason.TOOL_CALL_LIMIT,

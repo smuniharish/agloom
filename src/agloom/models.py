@@ -71,9 +71,10 @@ class ExecutionLimits(BaseModel):
             is not interrupted; bound children with `worker_timeout` and with
             model and tool timeouts.
         worker_timeout: Wall-clock limit in seconds for one Supervisor, Swarm,
-            or Blackboard worker execution, or `None` for no limit. Async
-            workers are cancelled at the deadline; sync workers stop at their
-            next cooperative check (model or tool boundary).
+            or Blackboard worker execution, or `None` for no limit. Requires
+            asynchronous execution. Agloom cancels the worker task at the
+            deadline; blocking operations offloaded to threads need their own
+            timeouts.
         allowed_nested_topologies: Topologies that recursive children may select.
     """
 

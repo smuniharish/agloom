@@ -21,6 +21,7 @@ from langgraph.graph.state import CompiledStateGraph
 
 from agloom._decisions import structured_decision
 from agloom._runtime import tools_withheld
+from agloom.capabilities.providers import graph_tool
 from agloom.models import (
     ArchitectureSpec,
     ExecutionLimits,
@@ -171,7 +172,7 @@ def compose_prompt(*parts: str | None) -> str | None:
 
 
 def langchain_agent(
-    model: BaseChatModel, *, name: str, **options: Any
+    model: BaseChatModel, *, name: str, tools: list[BaseTool], **options: Any
 ) -> CompiledStateGraph[Any, Any, Any, Any]:
     """Build a LangChain agent that leaves model responses unchanged.
 
@@ -180,7 +181,9 @@ def langchain_agent(
     messages. The name is kept as LangChain's `lc_agent_name` metadata, which
     identifies the agent in traces and streamed chunks.
     """
-    return create_agent(model, **options).with_config(metadata={"lc_agent_name": name})
+    return create_agent(
+        model, tools=[graph_tool(tool) for tool in tools], **options
+    ).with_config(metadata={"lc_agent_name": name})
 
 
 def _messages(system: str | None, prompt: str) -> list[BaseMessage]:

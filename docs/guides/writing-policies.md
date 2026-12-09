@@ -296,14 +296,17 @@ PolicyRule("allow hosted search", PolicyEffect.ALLOW, tool="web_search_preview")
 Any other provider-native tool, including one that a rule denies, puts behind
 an approval, or allows only for some arguments, stops the model call with a
 `PolicyConfigurationError` before the model is contacted. Provider-native tools
-are never offered when tools are withheld. The tool-call budget limits them in
-two steps: once it is exhausted they are no longer offered, and because the
-provider decides how many calls one response makes, the calls it reports are
-recorded after they ran. A response whose calls overran the remaining budget
-ends the iteration with `LoopBudgetExceededError`, so the budget is a hard
-limit on when such calls can start, not on how many one response makes.
-Prefer a local tool whenever the action needs argument checks, approvals,
-idempotent execution, or an exact call limit.
+are never offered when tools are withheld. Declare hosted tools through
+`ModelRequest.tools`, not through `model_settings` or independent provider
+configuration.
+
+A finite `LoopPolicy.max_tool_calls` (including the default) rejects hosted
+tools with `PolicyConfigurationError` **before** the model call. The provider
+controls how many calls it runs, so Agloom cannot enforce an exact cap. For
+hosted tools, explicitly set `LoopConfig(policy=LoopPolicy(max_tool_calls=None))`.
+Agloom then counts the calls reported by the provider for usage reporting,
+not enforcement. Prefer a local tool whenever the action needs argument
+checks, approvals, idempotent execution, or an exact call limit.
 
 To run application code outside a tool call under the same rules, use
 `policy.execute(tool_name, arguments, operation)` (or `aexecute`), or

@@ -106,7 +106,7 @@ Attributes: `id`, `capabilities`, `policy`, `loop_policy`, `limits`,
 | `max_plan_steps` | `8` | 1-64 |
 | `max_handoffs` | `8` | 1-64 |
 | `max_execution_time` | `120.0` seconds | up to 3600 |
-| `worker_timeout` | `None` (no limit) | seconds per Supervisor, Swarm, or Blackboard worker, up to 3600 |
+| `worker_timeout` | `None` (no limit) | seconds per Supervisor, Swarm, or Blackboard worker, up to 3600; requires asynchronous execution |
 | `allowed_nested_topologies` | all eight | topologies children may select |
 
 `WorkerSpec(name, description, instructions="")` and
