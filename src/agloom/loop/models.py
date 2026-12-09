@@ -7,6 +7,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
+from agloom._frozen import freeze
 from agloom.models import TopologyName
 
 
@@ -213,7 +214,7 @@ class LoopObservation(BaseModel):
     model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
 
     iteration: int = Field(ge=1)
-    success: bool
+    success: bool = Field(strict=True)
     result: Any = Field(default=None, repr=False, exclude=True)
     result_fingerprint: str
     error_type: str | None = None
@@ -222,17 +223,24 @@ class LoopObservation(BaseModel):
     duration: float = Field(default=0.0, ge=0)
     tool_calls: int = Field(default=0, ge=0)
     objective_progress: float | None = Field(default=None, ge=0, le=1)
-    objective_complete: bool | None = None
+    objective_complete: bool | None = Field(default=None, strict=True)
     quality: float | None = Field(default=None, ge=0, le=1)
-    validation_passed: bool | None = None
-    retryable: bool = False
-    refresh_required: bool = False
-    replan_required: bool = False
-    human_intervention_required: bool = False
+    validation_passed: bool | None = Field(default=None, strict=True)
+    retryable: bool = Field(default=False, strict=True)
+    refresh_required: bool = Field(default=False, strict=True)
+    replan_required: bool = Field(default=False, strict=True)
+    human_intervention_required: bool = Field(default=False, strict=True)
     requested_topology: TopologyName | None = None
     feedback: tuple[str, ...] = ()
     behavior_signals: tuple[str, ...] = ()
     metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @field_validator("metadata", mode="after")
+    @classmethod
+    def _freeze_metadata(cls, value: dict[str, Any]) -> dict[str, Any]:
+        # The model is frozen; nested metadata must not stay mutable through
+        # the caller's references or the returned dictionary.
+        return freeze(value)
 
     @model_validator(mode="after")
     def _validate_error(self) -> LoopObservation:
@@ -240,6 +248,18 @@ class LoopObservation(BaseModel):
             raise ValueError("successful observations cannot contain an error")
         if not self.success and not self.error_type:
             raise ValueError("failed observations require error_type")
+        if not self.success:
+            # A failed iteration measured nothing: success-only signals would
+            # overwrite the last successful progress or claim completion.
+            claimed = [
+                name
+                for name in _SUCCESS_ONLY_SIGNALS
+                if getattr(self, name) is not None
+            ]
+            if claimed:
+                raise ValueError(
+                    f"failed observations cannot report {', '.join(claimed)}"
+                )
         return self
 
 
@@ -280,6 +300,18 @@ class LoopDecision(BaseModel):
             self.next_topology is not None
         ):
             raise ValueError("next_topology is required exactly for CHANGE_TOPOLOGY")
+        allowed = _TERMINATION_REASONS.get(self.action)
+        if allowed is None:
+            if self.termination_reason is not None:
+                raise ValueError(
+                    f"{self.action.value} continues the loop and cannot carry a "
+                    "termination_reason"
+                )
+        elif self.termination_reason not in allowed:
+            raise ValueError(
+                f"{self.action.value} requires a termination_reason in "
+                f"{sorted(reason.value for reason in allowed)}"
+            )
         return self
 
 
@@ -371,6 +403,32 @@ class LoopResult(BaseModel):
             return ExecutionStatus.PARTIAL
         return ExecutionStatus.TERMINATED
 
+
+_SUCCESS_ONLY_SIGNALS = (
+    "objective_progress",
+    "objective_complete",
+    "quality",
+    "validation_passed",
+)
+_COMPLETION_REASONS = frozenset(
+    {
+        LoopTerminationReason.OBJECTIVE_SATISFIED,
+        LoopTerminationReason.VALIDATED,
+        LoopTerminationReason.CONVERGED,
+        LoopTerminationReason.ONE_SHOT_COMPLETE,
+    }
+)
+_STOP_REASONS = frozenset(LoopTerminationReason) - _COMPLETION_REASONS
+_PAUSE_REASONS = frozenset({LoopTerminationReason.HUMAN_INTERVENTION})
+# Terminal actions and the termination reasons each may carry; other actions
+# continue the loop and carry none.
+_TERMINATION_REASONS: dict[LoopAction, frozenset[LoopTerminationReason]] = {
+    LoopAction.COMPLETE: _COMPLETION_REASONS,
+    LoopAction.STOP: _STOP_REASONS,
+    LoopAction.FAIL: _STOP_REASONS,
+    LoopAction.WAIT: _PAUSE_REASONS,
+    LoopAction.HUMAN_INTERVENTION: _PAUSE_REASONS,
+}
 
 _PARTIAL_REASONS = frozenset(
     {

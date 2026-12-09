@@ -48,6 +48,29 @@ maintainer publishes it.
 - `LoopPolicy` rejects a `history_limit` smaller than `oscillation_window`.
   Oscillation detection inspects that many history entries, so such a policy
   silently never detected oscillation.
+- `invoke`, `invoke_loop`, `stream`, and `resume` reject an agent with any
+  component that only runs asynchronously before any model, tool, or policy
+  work starts, raising a `ConfigurationError` that names the component and
+  the asynchronous API to use. This covers tools, middleware, routers and
+  their retrievers, rerankers, embeddings and filters, loop components, MCP
+  capabilities, and the asynchronous integrations. Previously such runs
+  could fail midway. `route_capabilities` likewise rejects an asynchronous
+  router, and `execute_capability` an asynchronous capability.
+- `CapabilityDescriptor` validates its fields: `kind` must be a
+  `CapabilityKind` (or its value) and is normalized to the enum, and
+  `metadata["aliases"]` must be a string, a sequence of strings, or `None` and
+  is normalized to a tuple. Invalid descriptors raise `ConfigurationError`.
+- Loop contracts are strict. Execution signals (`retryable`,
+  `refresh_required`, `replan_required`, `human_intervention_required`) and
+  `LoopObservation`'s boolean fields accept only booleans, so a model's
+  `"false"` is rejected instead of read as true. A failed `LoopObservation`
+  cannot report objective progress, completion, quality, or validation, and
+  an evaluation of a failed iteration cannot report progress or completion
+  (`LoopEvaluationError`). A terminal `LoopDecision` requires a termination
+  reason that matches its action, and a continuing decision cannot carry one.
+- `create_a2a_agent_card` rejects skill input or output modes other than
+  `text/plain`, the only content the Agloom executor handles; cards
+  previously could advertise images, files, or audio it would drop.
 
 ### Added
 
@@ -114,9 +137,35 @@ maintainer publishes it.
 - The OpenUI over AG-UI Analytics Desk reference application: the same
   OpenUI answers carried over AG-UI events to an `@ag-ui/client` frontend,
   with follow-up actions sent as forwarded props.
+- `agloom.async_only` declares a tool, capability, router, middleware, or
+  loop component (or a method or class of one) as runnable only
+  asynchronously, for cases where its synchronous entry point cannot be
+  recognized by inspection. Synchronous APIs reject declared components up
+  front.
+- `Agent.persistent` reports whether the agent keeps conversation history
+  (it has a checkpointer). `AgloomAgentExecutor` and `create_a2a_handler`
+  accept `require_history=True` to refuse construction for a stateless agent.
+- `RetrievalLoomCapabilityRouter` accepts `max_catalogs` (default 8) and
+  exposes `collections` and `aclose()`; see Fixed.
 
 ### Changed
 
+- The capability inventory shown to task analysis separates model-callable
+  `tools` from `runtime_capabilities` (application services, MCP resources,
+  and MCP prompts), which the application invokes, so analysis no longer
+  plans work around capabilities the agent cannot call.
+- Prompts mark untrusted content consistently: the request, conversation,
+  worker contributions, plans, step results, evaluator feedback, error
+  messages, and previous answers are placed in `<data>` blocks whose nested
+  tags are escaped, with a notice that no block can override instructions,
+  policies, or tool permissions. Worker and stage roles drafted by task
+  analysis are marked as such and ranked below every other instruction, and
+  Supervisor and Swarm rosters are data. Only the request and a worker's
+  assignment (a Planner step or a Supervisor delegation) are marked as the
+  work to accomplish. The loop evaluator receives the
+  configured success criteria in its system prompt instead of the payload.
+- `FINISH` and `STOP` are defined in `agloom.models`, where `ArchitectureSpec`
+  validates them; the topology modules still export them.
 - agskillmanager 3.x and isolattice 0.3 are core dependencies.
 - mcp-capability-router 3.0.0 is installed from PyPI; the reference
   applications no longer build it from a local checkout.
@@ -246,6 +295,58 @@ maintainer publishes it.
 - `BoundedCache`, shared by the skills and sufficiency integrations across
   concurrent invocations, is thread-safe, and a size below one raises
   `ConfigurationError`.
+- Async-only tools are recognized however they are built: `StructuredTool`s
+  with only a coroutine, custom `BaseTool`s whose synchronous entry point is a
+  coroutine or declared `async_only`, and wrapped or partial functions.
+  Synchronous `BaseTool`s and tools that support both modes are not
+  misclassified. A rejected synchronous call never records an action or runs.
+- A failed loop iteration keeps the last successful objective-progress
+  baseline instead of overwriting it.
+- Loop convergence compares a fingerprint of the whole result, including
+  structured content, tool calls, and loop signals, instead of the first
+  20,000 characters of its text, so an identical answer with new progress is
+  not a convergence.
+- Oscillation detection includes the current iteration, so progress in it
+  prevents an oscillation stop.
+- Every `LoopDecision`, including those of custom controllers, is held to the
+  `LoopPolicy` before it applies: forbidden retries, replans, refreshes,
+  topology changes, and human interventions, and continuations past the
+  retry, replan, duration, or tool-call budgets, stop the loop with a typed
+  termination reason. A terminal decision always produces a terminal state.
+- An exhausted recursion budget (depth, child count, or recursive deadline)
+  is not retried by the default loop controller.
+- A synchronous worker that returns after its deadline reports
+  `WorkerTimedOut` once and raises `WorkerTimeoutError` instead of reporting
+  completion. Worker timeouts are cooperative for synchronous runnables:
+  Agloom cannot interrupt blocking code, so it discards a late result.
+- Provider-native tools are withheld from the model once the tool-call budget
+  is exhausted, and every call a provider reports is recorded; a response
+  whose calls overran the remaining budget ends the iteration with
+  `LoopBudgetExceededError`, which states that these calls are accounted
+  after they run.
+- `ArchitectureSpec` enforces unique worker and stage names and reserved
+  worker names when built directly, not only through `AgentConfig`, and its
+  cache key hashes stage transforms by identity, so unhashable callables
+  work.
+- A configured MCP runtime no longer suppresses validation of every unknown
+  consequential tool name: only names an MCP tool can have are deferred to
+  the runtime catalog, so a misspelled local tool is reported.
+- The A2A executor passes a conversation thread only to checkpointed agents
+  and documents that agents without a checkpointer answer each message
+  statelessly. Threads stay isolated per tenant, caller, and context.
+- `ResourceAdmissionMiddleware` translates only admission failures; an
+  `AdmissionRejectedError` raised by the model or tool it wraps propagates
+  unchanged.
+- `RetrievalLoomCapabilityRouter` keeps at most `max_catalogs` capability
+  catalogs indexed, indexes concurrent requests for one catalog once, purges
+  evicted collections once no call uses them, retries failed or cancelled
+  purges, and purges the rest on `aclose()`. Previously every catalog change
+  added a collection that was never removed.
+- `CapabilityDescriptor.metadata`, `AgentEvent.payload`, and
+  `LoopObservation.metadata` are deeply read-only: nested dictionaries,
+  lists, and sets can no longer be changed through the caller's references or
+  the returned values. Runtime state such as `Agent` and loop budgets stays
+  mutable.
 - Reference applications:
   - Engineering Evidence and Compliance requires bearer-token authentication
     (`API_PRINCIPALS`). The reviewer is the authenticated principal, and

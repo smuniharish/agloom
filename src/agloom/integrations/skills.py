@@ -14,8 +14,13 @@ from skill_manager.requests import (
     SkillDiscoveryFilters,
 )
 
+from agloom._asynchrony import async_only
 from agloom.errors import ConfigurationError
-from agloom.integrations._shared import BoundedCache, async_only, latest_human_text
+from agloom.integrations._shared import (
+    BoundedCache,
+    latest_human_text,
+    sync_unsupported,
+)
 
 _HEADER = "## Skills\nFollow these skill instructions when they apply:"
 
@@ -67,13 +72,14 @@ class SkillsMiddleware(AgentMiddleware):
         """The middleware name."""
         return "agloom_skills"
 
+    @async_only
     def wrap_model_call(
         self,
         request: ModelRequest,
         handler: Callable[[ModelRequest], Any],
     ) -> Any:
         """Reject synchronous execution; skill discovery is asynchronous."""
-        raise async_only("SkillsMiddleware")
+        raise sync_unsupported("SkillsMiddleware")
 
     async def awrap_model_call(
         self,

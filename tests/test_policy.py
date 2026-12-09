@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import os
 import subprocess
@@ -76,6 +77,7 @@ from agloom import (
     PolicyManager,
     PolicyViolationError,
     TopologyConfig,
+    async_only,
     create_agent,
 )
 from agloom.errors import RecursionLimitError
@@ -109,6 +111,55 @@ def refund(request_id: str, amount: float) -> str:
     """Refund an amount for a request."""
     executed.append(request_id)
     return f"refunded {amount} for {request_id}"
+
+
+class RefundArguments(BaseModel):
+    request_id: str
+    amount: float
+
+
+def _async_only_refund(variant: str, ran: list[str]) -> BaseTool:
+    """Build a `refund` tool whose synchronous path cannot run, in one of four forms."""
+
+    async def arefund(request_id: str, amount: float) -> str:
+        ran.append(request_id)
+        return f"async {request_id}"
+
+    def stub(request_id: str, amount: float) -> str:
+        ran.append(f"sync {request_id}")
+        return "sync"
+
+    if variant in {"run", "class"}:
+
+        class Refund(BaseTool):
+            name: str = "refund"
+            description: str = "Refund an order."
+            args_schema: type[BaseModel] = RefundArguments
+
+            def _run(self, request_id: str, amount: float) -> str:
+                return stub(request_id, amount)
+
+            async def _arun(self, request_id: str, amount: float) -> str:
+                return await arefund(request_id, amount)
+
+        if variant == "run":
+            async_only(Refund._run)
+            return Refund()
+        return async_only(Refund)()
+
+    @functools.wraps(stub)
+    def wrapped(request_id: str, amount: float) -> str:
+        return stub(request_id, amount)
+
+    func = wrapped if variant == "wrapped" else functools.partial(stub)
+    async_only(stub)
+    return StructuredTool.from_function(
+        func=func,
+        coroutine=arefund,
+        name="refund",
+        description="Refund an order.",
+        args_schema=RefundArguments,
+    )
 
 
 @tool
@@ -1725,7 +1776,7 @@ class TestArgumentValidation:
         agent = self.governed(
             barrier_store, model, calls("refund", arguments), [async_refund]
         )
-        with pytest.raises(CapabilityResolutionError, match="asynchronous"):
+        with pytest.raises(ConfigurationError, match=r"tool 'refund'.*ainvoke"):
             agent.invoke("Refund r-9")
         with pytest.raises(CapabilityResolutionError, match="aexecute_capability"):
             agent.execute_capability("refund", arguments)
@@ -1733,6 +1784,71 @@ class TestArgumentValidation:
         assert await agent.aexecute_capability("refund", arguments) == (
             "refunded 50.0 for r-9"
         )
+
+    def test_sync_tool_hook_rejects_async_only_consequential_tools(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        from agloom._runtime import RunContext
+
+        @tool("refund")
+        async def async_refund(request_id: str, amount: float) -> str:
+            """Refund an order."""
+            return "never"
+
+        handled: list[Any] = []
+        request = ToolCallRequest(
+            tool_call={
+                "name": "refund",
+                "args": {"request_id": "r-11", "amount": 5},
+                "id": "c1",
+            },
+            tool=async_refund,
+            state={},
+            runtime=None,
+        )
+        run = RunContext("a", "r", threading.Event(), lambda *_: None)
+        with pytest.raises(CapabilityResolutionError, match="ainvoke or astream"):
+            manager(barrier_store)._handle_tool_call(request, handled.append, run)  # type: ignore[arg-type]
+        assert handled == []
+        assert barrier_store.list_actions() == ()
+
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            "run",
+            "class",
+            "wrapped",
+            pytest.param(
+                "partial",
+                marks=pytest.mark.skipif(
+                    sys.version_info < (3, 14),
+                    reason="langgraph's ToolNode reads tool hints with "
+                    "typing.get_type_hints, which rejects functools.partial "
+                    "before Python 3.14",
+                ),
+            ),
+        ],
+    )
+    async def test_declared_async_only_tools_never_record_or_run_synchronously(
+        self,
+        barrier_store: SQLiteRuntimeStore,
+        model: Callable[..., ScriptedChatModel],
+        variant: str,
+    ) -> None:
+        ran: list[str] = []
+        refund_tool = _async_only_refund(variant, ran)
+        arguments = {"request_id": "r-10", "amount": 5}
+        agent = self.governed(
+            barrier_store, model, calls("refund", arguments), [refund_tool]
+        )
+        with pytest.raises(CapabilityResolutionError, match="aexecute_capability"):
+            agent.execute_capability("refund", arguments)
+        with pytest.raises(ConfigurationError, match=r"tool 'refund'.*ainvoke"):
+            agent.invoke("Refund r-10")
+        assert barrier_store.list_actions() == ()
+        assert ran == []
+        assert await agent.aexecute_capability("refund", arguments) == "async r-10"
+        assert ran == ["r-10"]
 
     @pytest.mark.parametrize(
         ("selector", "message"),

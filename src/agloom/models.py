@@ -237,7 +237,8 @@ class TaskAnalysis(BaseModel):
         ge=1, le=128, description="Estimated number of distinct steps."
     )
     requires_tools: bool = Field(
-        default=False, description="An available tool or capability is needed."
+        default=False,
+        description="A tool the model can call during this execution is needed.",
     )
     requires_decomposition: bool = Field(
         default=False, description="The task must be split into dependent subtasks."
@@ -270,8 +271,8 @@ class TaskAnalysis(BaseModel):
     missing_capabilities: tuple[str, ...] = Field(
         default=(),
         description=(
-            "Actions the user explicitly asked for that no listed tool or "
-            "capability can perform."
+            "Actions the user explicitly asked for that no model-callable tool "
+            "can perform."
         ),
     )
     rationale: str = Field(
@@ -305,7 +306,12 @@ class ExecutionDecision(BaseModel):
 
 
 class ArchitectureSpec(BaseModel):
-    """A validated, compiler-ready description of one topology execution."""
+    """A validated, compiler-ready description of one topology execution.
+
+    The spec enforces its invariants itself, however it is created: unique
+    worker and stage names, no reserved worker names, and a valid Hybrid
+    composition with the workers its topologies need.
+    """
 
     model_config = ConfigDict(frozen=True)
 
@@ -326,21 +332,63 @@ class ArchitectureSpec(BaseModel):
         )
         if needs_workers and not self.workers:
             raise ValueError(f"the {self.topology.value} topology requires workers")
+        validate_names(self.workers, self.stages)
         return self
 
     @property
     def cache_key(self) -> tuple[object, ...]:
-        """A hashable identity for compiled-graph caching."""
+        """A hashable identity for compiled-graph caching.
+
+        Stage transforms are compared by identity, so any callable works,
+        including unhashable ones; equal configurations sharing the same
+        transform objects produce equal keys.
+        """
         return (
             self.topology,
             self.composition,
             self.workers,
             tuple(
-                (stage.name, stage.instruction, stage.transform)
+                (stage.name, stage.instruction, _Identity(stage.transform))
                 for stage in self.stages
             ),
             self.system_prompt,
         )
+
+
+FINISH = "FINISH"
+"""The Supervisor's routing choice that ends delegation."""
+STOP = "STOP"
+"""The Swarm's routing choice that ends the hand-off chain."""
+RESERVED_WORKER_NAMES = frozenset({FINISH, STOP})
+"""Routing sentinels that cannot name a worker."""
+
+
+def validate_names(
+    workers: Sequence[WorkerSpec], stages: Sequence[PipelineStage]
+) -> None:
+    """Reject duplicate worker or stage names and reserved worker names."""
+    if len({worker.name for worker in workers}) != len(workers):
+        raise ValueError("worker names must be unique")
+    if len({stage.name for stage in stages}) != len(stages):
+        raise ValueError("pipeline stage names must be unique")
+    reserved = sorted({worker.name for worker in workers} & RESERVED_WORKER_NAMES)
+    if reserved:
+        raise ValueError(f"reserved worker names cannot be used: {reserved}")
+
+
+class _Identity:
+    """Hashes and compares a value by identity while keeping it alive."""
+
+    __slots__ = ("value",)
+
+    def __init__(self, value: object) -> None:
+        self.value = value
+
+    def __hash__(self) -> int:
+        return id(self.value)
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, _Identity) and other.value is self.value
 
 
 class Strategy(Protocol):

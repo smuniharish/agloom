@@ -7,6 +7,7 @@ Build agents with [`create_agent`][agloom.create_agent] from one
 from importlib.metadata import version as _version
 from typing import TYPE_CHECKING, Any
 
+from agloom._asynchrony import async_only
 from agloom.agent import Agent, create_agent
 from agloom.agent.agent import BREAKPOINT_INTERRUPT
 from agloom.capabilities import (
@@ -229,6 +230,7 @@ __all__ = [
     "WorkerTimeoutError",
     "__version__",
     "a2a_send_message_tool",
+    "async_only",
     "behavior_middleware",
     "behavior_signals",
     "context_middleware",

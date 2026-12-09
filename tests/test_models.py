@@ -164,6 +164,86 @@ class TestArchitectureSpec:
         assert first.cache_key != second.cache_key
         assert hash(first.cache_key) == hash(first.model_copy().cache_key)
 
+    @staticmethod
+    def _pipeline(*transforms: object) -> ArchitectureSpec:
+        return ArchitectureSpec(
+            topology=TopologyName.PIPELINE,
+            stages=tuple(
+                PipelineStage(name=f"s{index}", instruction="i", transform=transform)
+                for index, transform in enumerate(transforms)
+            ),
+        )
+
+    def test_cache_key_supports_every_callable_transform(self) -> None:
+        class Unhashable:
+            __hash__ = None  # type: ignore[assignment]  # the case under test
+
+            def __call__(self, text: str) -> str:
+                return text
+
+        def named(text: str) -> str:
+            return text
+
+        unhashable = Unhashable()
+        anonymous = lambda text: text  # noqa: E731  # lambdas are a supported input
+        for transforms in [
+            (named,),
+            (anonymous,),
+            (unhashable,),
+            (named, unhashable, None, anonymous),
+        ]:
+            spec = self._pipeline(*transforms)
+            key = spec.cache_key
+            assert {key: 1}[self._pipeline(*transforms).cache_key] == 1
+            assert hash(key) == hash(spec.cache_key)
+        assert (
+            self._pipeline(unhashable).cache_key
+            != self._pipeline(Unhashable()).cache_key
+        )
+        assert (
+            self._pipeline(lambda text: text).cache_key
+            != self._pipeline(lambda text: text).cache_key
+        )
+        assert (
+            self._pipeline(named, None).cache_key
+            != self._pipeline(None, named).cache_key
+        )
+
+    @pytest.mark.parametrize(
+        ("changes", "message"),
+        [
+            ({"workers": (WORKER, WORKER)}, "worker names must be unique"),
+            (
+                {
+                    "stages": (
+                        PipelineStage(name="s", instruction="a"),
+                        PipelineStage(name="s", instruction="b"),
+                    )
+                },
+                "stage names must be unique",
+            ),
+            (
+                {"workers": (WorkerSpec(name="FINISH", description="d"),)},
+                "reserved worker names",
+            ),
+            (
+                {"workers": (WorkerSpec(name="STOP", description="d"),)},
+                "reserved worker names",
+            ),
+        ],
+    )
+    def test_direct_specs_enforce_configuration_invariants(
+        self, changes: dict[str, object], message: str
+    ) -> None:
+        with pytest.raises(ValidationError, match=message):
+            ArchitectureSpec.model_validate(
+                {"topology": TopologyName.SUPERVISOR, "workers": (WORKER,), **changes}
+            )
+
+    def test_transforms_must_be_callable(self) -> None:
+        with pytest.raises(ValidationError, match="callable"):
+            PipelineStage(name="s", instruction="i", transform="upper")  # type: ignore[arg-type]
+
 
 class TestParsing:
     def test_parse_topology_accepts_names_and_members(self) -> None:

@@ -27,7 +27,6 @@ _SIGNAL_KEYS = frozenset(
         "feedback",
     }
 )
-_FINGERPRINT_CHARS = 20_000
 _ERROR_CHARS = 500
 
 
@@ -67,11 +66,16 @@ class DefaultLoopObserver:
             objective_complete=_flag(signals, "objective_complete"),
             quality=_number(signals, "quality"),
             validation_passed=_flag(signals, "validation_passed"),
-            retryable=bool(signals.get("retryable", details.get("retryable", False))),
-            refresh_required=bool(signals.get("refresh_required", False)),
-            replan_required=bool(signals.get("replan_required", False)),
-            human_intervention_required=bool(
-                signals.get("human_intervention_required", False)
+            retryable=_switch(
+                signals.get("retryable", details.get("retryable")), "retryable"
+            ),
+            refresh_required=_switch(
+                signals.get("refresh_required"), "refresh_required"
+            ),
+            replan_required=_switch(signals.get("replan_required"), "replan_required"),
+            human_intervention_required=_switch(
+                signals.get("human_intervention_required"),
+                "human_intervention_required",
             ),
             requested_topology=(
                 TopologyName(str(requested).strip().lower())
@@ -92,17 +96,33 @@ def error_type(error: BaseException | None) -> str | None:
 
 
 def fingerprint(result: Any, error: BaseException | None) -> str:
-    """Return a stable digest of a result or failure."""
+    """Return a stable digest of everything meaningful in a result or failure.
+
+    A message contributes its content (text and structured blocks), its tool
+    calls, and its loop signals, so an identical answer whose progress or
+    tool calls changed is a different result. The whole payload is hashed.
+    """
+    digest = hashlib.sha256()
     if error is not None:
-        payload = f"{error_type(error)}:{str(error)[:_ERROR_CHARS]}"
-    elif isinstance(result, BaseMessage):
-        payload = result.text
-    else:
-        try:
-            payload = json.dumps(result, sort_keys=True, default=_text)
-        except (TypeError, ValueError):
-            payload = repr(result)
-    return hashlib.sha256(payload[:_FINGERPRINT_CHARS].encode("utf-8")).hexdigest()
+        digest.update(f"{error_type(error)}:{str(error)[:_ERROR_CHARS]}".encode())
+        return digest.hexdigest()
+    payload: Any = result
+    if isinstance(result, BaseMessage):
+        payload = {
+            "content": result.content,
+            "tool_calls": [
+                {"name": call["name"], "args": call["args"]}
+                for call in getattr(result, "tool_calls", None) or ()
+            ],
+            "loop": result.additional_kwargs.get("loop"),
+        }
+    encoder = json.JSONEncoder(sort_keys=True, default=_text, ensure_ascii=False)
+    try:
+        for chunk in encoder.iterencode(payload):
+            digest.update(chunk.encode("utf-8"))
+    except (TypeError, ValueError):
+        digest = hashlib.sha256(repr(result).encode("utf-8"))
+    return digest.hexdigest()
 
 
 def _text(value: Any) -> str:
@@ -144,6 +164,15 @@ def _flag(signals: Mapping[str, Any], name: str) -> bool | None:
     value = signals.get(name)
     if value is None:
         return None
+    if not isinstance(value, bool):
+        raise ValueError(f"loop signal {name!r} must be a boolean")
+    return value
+
+
+def _switch(value: Any, name: str) -> bool:
+    """Return an execution signal: absent means false; only booleans are accepted."""
+    if value is None:
+        return False
     if not isinstance(value, bool):
         raise ValueError(f"loop signal {name!r} must be a boolean")
     return value

@@ -135,8 +135,14 @@ class ProviderToolGuard(AgentMiddleware):
     outside Agloom's tool-call path: they are offered only when the request
     offers tools; with a `PolicyManager`, only when the policy allows every
     call of them and they are not consequential, and otherwise the model call
-    fails closed. Calls the provider reports having executed count against the
-    loop tool-call budget.
+    fails closed.
+
+    The tool-call budget governs them in two steps. Before the call, they are
+    withheld once the budget is exhausted, so an exhausted budget is a hard
+    limit for them too. A provider decides how many calls one response makes,
+    so the calls it reports are accounted after they ran: every executed call
+    is recorded, and a response that overran the remaining budget ends the
+    iteration with `LoopBudgetExceededError`.
     """
 
     def __init__(self, policy: PolicyManager | None = None) -> None:
@@ -158,11 +164,8 @@ class ProviderToolGuard(AgentMiddleware):
         if run is None:
             return handler(request)
         response = handler(request.override(tools=self._governed(request, run)))
-        budget = run.tool_budget
-        if budget is not None:
-            for _ in range(_provider_calls(response)):
-                budget.consume()
-                budget.settle()
+        if run.tool_budget is not None:
+            run.tool_budget.record_executed(_provider_calls(response))
         return response
 
     async def awrap_model_call(
@@ -175,17 +178,17 @@ class ProviderToolGuard(AgentMiddleware):
         if run is None:
             return await handler(request)
         response = await handler(request.override(tools=self._governed(request, run)))
-        budget = run.tool_budget
-        if budget is not None:
-            for _ in range(_provider_calls(response)):
-                budget.consume()
-                await budget.asettle()
+        if run.tool_budget is not None:
+            await run.tool_budget.arecord_executed(_provider_calls(response))
         return response
 
     def _governed(
         self, request: ModelRequest, run: RunContext
     ) -> list[BaseTool | dict[str, Any]]:
         tools = _routed_tools(request, run)
+        budget = run.tool_budget
+        if budget is not None and budget.remaining == 0:
+            return [tool for tool in tools if isinstance(tool, BaseTool)]
         if self._policy is not None:
             for tool in tools:
                 if isinstance(tool, BaseTool):

@@ -9,8 +9,9 @@ from langchain_core.messages import AnyMessage
 from langgraph.graph import END, START, StateGraph
 from pydantic import Field, create_model
 
+from agloom._trust import NOTICE
 from agloom.errors import ConfigurationError
-from agloom.models import TopologyName
+from agloom.models import FINISH, TopologyName
 from agloom.topology._shared import (
     State,
     agent_input,
@@ -21,12 +22,11 @@ from agloom.topology._shared import (
     node,
     node_name,
     request,
+    roster,
     transcript,
     worker_instruction,
 )
 from agloom.topology.base import TopologyArtifact, TopologyBuildContext, compose_prompt
-
-FINISH = "FINISH"
 
 _INSTRUCTION = """\
 You coordinate a team of workers to fully answer the request.
@@ -35,7 +35,7 @@ Workers:
 Choose the single worker who should act next and give them a precise
 assignment, or choose FINISH once the completed work fully answers the request
 and write the complete final answer. You can delegate at most {limit} times.
-Never ask a worker to repeat completed work."""
+Never ask a worker to repeat completed work. {notice}"""
 
 _SYNTHESIS = "Write the complete final answer to the request from the workers' results."
 
@@ -94,11 +94,9 @@ class SupervisorTopology:
             ),
         )
         router = context.decision(route, name="agloom_supervisor_route")
-        roster = "\n".join(
-            f"- {worker.name}: {worker.description}" for worker in workers
-        )
         system = compose_prompt(
-            context.system_prompt, _INSTRUCTION.format(roster=roster, limit=limit)
+            context.system_prompt,
+            _INSTRUCTION.format(roster=roster(workers), limit=limit, notice=NOTICE),
         )
         ids = {
             worker.name: node_name("worker", index, worker.name)
@@ -148,11 +146,11 @@ class SupervisorTopology:
                     lambda state: agent_input(
                         request(
                             state,
-                            ("Your assignment", state.get("assignment")),
                             (
                                 "Completed work",
                                 transcript(state.get("contributions") or []),
                             ),
+                            assignment=state.get("assignment"),
                         )
                     ),
                     agent,

@@ -34,6 +34,8 @@ _UNRECOVERABLE = frozenset(
         "FrameworkControlSignalError",
         "PolicyConfigurationError",
         "ConfigurationError",
+        # A shared recursion budget never recovers within one execution.
+        "RecursionLimitError",
     }
 )
 _BUDGET_ERRORS = frozenset({"LoopBudgetExceededError"})
@@ -101,7 +103,7 @@ class DefaultLoopController:
             )
         if evaluation.stagnation:
             return _stagnation(policy, budget)
-        if _oscillates(state, policy):
+        if _oscillates(state, observation, evaluation, policy):
             return _stop(
                 "alternating actions or topologies made no progress",
                 LoopTerminationReason.OSCILLATION,
@@ -276,14 +278,37 @@ def _stagnation(policy: LoopPolicy, budget: LoopBudget) -> LoopDecision:
     return _stop("objective progress stagnated", LoopTerminationReason.STAGNATION)
 
 
-def _oscillates(state: LoopState, policy: LoopPolicy) -> bool:
-    entries = state.history[-policy.oscillation_window :]
-    if len(entries) < policy.oscillation_window:
+def _oscillates(
+    state: LoopState,
+    observation: LoopObservation,
+    evaluation: LoopEvaluation,
+    policy: LoopPolicy,
+) -> bool:
+    """Whether recent iterations alternate without progress, the current one included.
+
+    Topologies are compared over the previous `oscillation_window - 1`
+    iterations and the current one; decided actions over the last
+    `oscillation_window` recorded decisions. Progress in any inspected
+    iteration, including the current one, rules oscillation out.
+    """
+    window = policy.oscillation_window
+    if evaluation.progress:
         return False
-    actions = tuple(entry.decision.action for entry in entries)
-    topologies = tuple(entry.observation.topology for entry in entries)
-    return (_alternates(actions) or _alternates(topologies)) and not any(
-        entry.evaluation.progress for entry in entries
+    previous = state.history[-(window - 1) :]
+    if len(previous) < window - 1:
+        return False
+    if any(entry.evaluation.progress for entry in previous):
+        return False
+    topologies = (
+        *(entry.observation.topology for entry in previous),
+        observation.topology,
+    )
+    decided = state.history[-window:]
+    actions = tuple(entry.decision.action for entry in decided)
+    return _alternates(topologies) or (
+        len(decided) == window
+        and not any(entry.evaluation.progress for entry in decided)
+        and _alternates(actions)
     )
 
 
