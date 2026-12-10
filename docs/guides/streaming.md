@@ -133,6 +133,9 @@ Tokens print as the model generates them, and event dictionaries such as
 `{"agloom_event": "TopologySelected", "run_id": "...", ...}` arrive as Agloom
 decides. Cancelling the stream (for example when the client disconnects)
 stops the run and reports `ExecutionCancelled` to observers.
+If you stop reading early, call `close()` on `stream()` or await `aclose()`
+on `astream()`. You can also use `contextlib.closing` or `contextlib.aclosing`
+to do this when leaving a block.
 
 ??? example "examples/22_streaming.py"
 

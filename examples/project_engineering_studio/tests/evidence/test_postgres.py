@@ -187,6 +187,66 @@ async def test_store_admission_retrieval_and_events(platform: Platform):
         assert await store.search("encryption") != []
 
 
+async def test_event_stream_pages_the_persisted_log_when_resuming(
+    platform: Platform, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store = platform.store
+    run_id, _ = await store.admit_run(
+        RunRequest(**RUN),
+        idempotency_key="event-replay",
+        enqueue=enqueuer(platform.jobs),
+    )
+    cursor = await store.append_event(run_id, "started", {})
+    async with store.connection() as db:
+        await db.execute(
+            """INSERT INTO run_events (tenant_id, run_id, event_type, payload)
+               SELECT %s, %s, 'progress', jsonb_build_object('step', step)
+               FROM generate_series(1, 501) AS step ORDER BY step""",
+            (TEST_PRINCIPAL.tenant_id, run_id),
+        )
+    completed = await store.append_event(run_id, "completed", {})
+    read_events = store.read_events
+    page_sizes: list[int] = []
+
+    async def track_pages(*args: Any, **kwargs: Any) -> list[dict[str, Any]]:
+        page = await read_events(*args, **kwargs)
+        page_sizes.append(len(page))
+        return page
+
+    monkeypatch.setattr(store, "read_events", track_pages)
+    app = create_app(
+        evidence=platform.settings,
+        evidence_resources=ApiResources(
+            store=store,
+            jobs=platform.jobs,
+            approvals=ApprovalDesk(platform.barrier),
+        ),
+        authenticator=StaticAuthenticator(TEST_PRINCIPAL),
+    )
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app),
+            base_url="http://evidence.test",
+            headers=AUTHORIZATION,
+        ) as client,
+    ):
+        async with asyncio.timeout(5):
+            response = await client.get(
+                f"/api/evidence/runs/{run_id}/events",
+                headers={"Last-Event-ID": str(cursor["id"])},
+            )
+    assert response.status_code == 200
+    events = [
+        json.loads(line.removeprefix("data: "))
+        for line in response.text.splitlines()
+        if line.startswith("data: ")
+    ]
+    assert [event["step"] for event in events[:-1]] == list(range(1, 502))
+    assert events[-1] == completed
+    assert page_sizes == [500, 2]
+
+
 async def test_review_flow_with_workers_checkpoints_and_agentbarrier(
     platform: Platform,
 ):

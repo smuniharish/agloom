@@ -7,7 +7,16 @@ import inspect
 import threading
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping, Sequence
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterator,
+    Callable,
+    Generator,
+    Iterator,
+    Mapping,
+    Sequence,
+)
+from contextlib import aclosing, closing
 from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, TypedDict, cast
 
@@ -28,7 +37,7 @@ from langchain_core.runnables import (
     RunnableLambda,
     ensure_config,
 )
-from langchain_core.runnables.config import var_child_runnable_config
+from langchain_core.runnables.config import run_in_executor, var_child_runnable_config
 from langchain_core.tools import BaseTool
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.errors import GraphDrained, GraphInterrupt
@@ -458,7 +467,7 @@ class Agent(Runnable[Any, Any]):
         subgraphs: bool = False,
         context: Any = None,
         **kwargs: Any,
-    ) -> Iterator[Any]:
+    ) -> Generator[Any, None, None]:
         """Stream one run with LangGraph stream modes.
 
         Use `stream_mode="messages"` for the tokens of every model call (internal
@@ -466,22 +475,26 @@ class Agent(Runnable[Any, Any]):
         `"updates"` for loop progress. `"messages"` and `"custom"` include the
         nested topology graphs; other modes report the top level unless
         `subgraphs=True`, which also yields LangGraph namespaces. Additional
-        keyword arguments are passed to LangGraph's `stream`.
+        keyword arguments are passed to LangGraph's `stream`. Close a stream
+        you stop reading early to release its graph resources.
         """
         self._require_sync()
         prepared = self._prepare(input, config)
         try:
-            for item in self._runner.graph.stream(
+            source = self._runner.graph.stream(
                 prepared.graph_input,
                 prepared.config,
                 stream_mode=stream_mode,
                 subgraphs=True,
                 context=context,
                 **kwargs,
-            ):
-                part = _stream_part(item, stream_mode, subgraphs)
-                if part is not _SKIPPED:
-                    yield part
+            )
+            # LangGraph returns a generator, annotated as an Iterator.
+            with closing(cast("Generator[Any, None, None]", source)) as items:
+                for item in items:
+                    part = _stream_part(item, stream_mode, subgraphs)
+                    if part is not _SKIPPED:
+                        yield part
         except BaseException as error:
             self._stopped(prepared, error)
             raise
@@ -501,21 +514,24 @@ class Agent(Runnable[Any, Any]):
         subgraphs: bool = False,
         context: Any = None,
         **kwargs: Any,
-    ) -> AsyncIterator[Any]:
+    ) -> AsyncGenerator[Any, None]:
         """Asynchronously stream one run. See `stream`."""
         prepared = self._prepare(input, config)
         try:
-            async for item in self._runner.agraph.astream(
+            source = self._runner.agraph.astream(
                 prepared.graph_input,
                 prepared.config,
                 stream_mode=stream_mode,
                 subgraphs=True,
                 context=context,
                 **kwargs,
-            ):
-                part = _stream_part(item, stream_mode, subgraphs)
-                if part is not _SKIPPED:
-                    yield part
+            )
+            # LangGraph returns an async generator, annotated as an AsyncIterator.
+            async with aclosing(cast("AsyncGenerator[Any, None]", source)) as items:
+                async for item in items:
+                    part = _stream_part(item, stream_mode, subgraphs)
+                    if part is not _SKIPPED:
+                        yield part
         except BaseException as error:
             self._stopped(prepared, error)
             raise
@@ -666,6 +682,9 @@ class Agent(Runnable[Any, Any]):
     async def aexecute_capability(self, name: str, input: Any = None) -> Any:
         """Execute one capability under the policy, including MCP capabilities.
 
+        Synchronous application capabilities run in a worker thread. Cancelling
+        the await does not stop a synchronous operation that has already started.
+
         Returns what the capability produces. MCP results come from
         `mcp-capability-router` unchanged: a tool call returns a LangChain
         `ToolMessage`, a resource read returns the list of MCP resource
@@ -728,19 +747,24 @@ class Agent(Runnable[Any, Any]):
 
     def flush(self) -> None:
         """Flush observer and explainability telemetry."""
-        if self._settings.explainability is not None:
-            xai = self._settings.explainability
-            xai.run_sync(xai.flush())
-        self._observers.flush()
+        try:
+            if self._settings.explainability is not None:
+                xai = self._settings.explainability
+                xai.run_sync(xai.flush())
+        finally:
+            self._observers.flush()
 
     def close(self) -> None:
         """Flush telemetry and shut the observers down.
 
+        Observers are shut down even if the explainability flush raises.
         Injected components (MCP runtime, refresh engine, feedback manager,
         policy store, explainability runtime) are owned by the application.
         """
-        self.flush()
-        self._observers.shutdown()
+        try:
+            self.flush()
+        finally:
+            self._observers.shutdown()
 
     def _require_sync(self) -> None:
         """Reject a synchronous run before it starts if any component is async-only."""
@@ -1817,14 +1841,19 @@ def _call(capability: Any, value: Any) -> Any:
 async def _acall(capability: Any, value: Any) -> Any:
     if isinstance(capability, BaseTool):
         return await capability.ainvoke(value if value is not None else {})
-    if callable(getattr(capability, "ainvoke", None)):
-        result = capability.ainvoke(value)
-    elif callable(getattr(capability, "invoke", None)):
-        result = capability.invoke(value)
-    elif callable(capability):
-        result = capability(value)
+    ainvoke = getattr(capability, "ainvoke", None)
+    if callable(ainvoke):
+        result = ainvoke(value)
     else:
-        raise CapabilityResolutionError("the capability is not executable")
+        invoke = getattr(capability, "invoke", None)
+        operation = invoke if callable(invoke) else capability
+        if not callable(operation):
+            raise CapabilityResolutionError("the capability is not executable")
+        result = (
+            operation(value)
+            if runs_only_asynchronously(capability)
+            else await run_in_executor(None, operation, value)
+        )
     return await result if inspect.isawaitable(result) else result
 
 

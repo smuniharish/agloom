@@ -8,22 +8,12 @@ artifact lifecycle; it does not define a separate protocol. This page covers
 serving an agent, authentication, in-process dispatch, calling remote agents,
 and tracing.
 
-```mermaid
-sequenceDiagram
-    participant C as A2A client
-    participant M as Auth middleware
-    participant H as SDK request handler
-    participant E as AgloomAgentExecutor
-    participant A as Agloom agent
-    C->>M: JSON-RPC (Bearer token, traceparent)
-    M->>H: request.user = verified caller
-    H->>E: RequestContext (user, tenant)
-    E->>E: authenticated? authorize(context)?
-    E->>A: ainvoke(thread = hash(tenant, user, context_id))
-    A-->>E: answer (policy-governed tools)
-    E-->>H: Task + artifact events
-    H-->>C: Task / stream
-```
+The [A2A round-trip example](../examples/index.md#integrations-and-runtime)
+runs an authenticated SDK client and server locally without model credentials.
+
+The host authenticates the request before dispatch. Agloom checks authorization
+and scopes checkpoint threads to the verified caller and A2A context. The SDK
+returns the agent's answer through its task and artifact events.
 
 ## Serving an Agloom agent
 

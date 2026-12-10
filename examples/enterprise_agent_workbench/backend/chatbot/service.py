@@ -373,10 +373,12 @@ class SupportArea:
         self.feedback_manager = FeedbackManager()
 
     async def close(self) -> None:
-        self.runner.close()
-        if self.feedback_manager is not None:
-            await self.feedback_manager.aclose()
-            self.feedback_manager = None
+        feedback, self.feedback_manager = self.feedback_manager, None
+        try:
+            self.runner.close()
+        finally:
+            if feedback is not None:
+                await feedback.aclose()
 
     def health(self) -> dict[str, object]:
         configured = model.model_configured()

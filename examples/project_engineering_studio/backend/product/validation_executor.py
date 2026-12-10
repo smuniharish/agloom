@@ -20,8 +20,7 @@ FRONTEND_INSTALL = (
     "--no-fund",
     "--package-lock=false",
 )
-ALLOWED_COMMANDS = {
-    FRONTEND_INSTALL,
+FRONTEND_CHECKS = {
     ("npm", "run", "build"),
     ("npm", "run", "test"),
 }
@@ -58,7 +57,7 @@ def execute(request: ExecutionRequest) -> dict[str, object]:
     frontend_commands = (
         len(commands) == 2
         and commands[0] == FRONTEND_INSTALL
-        and commands[1] in ALLOWED_COMMANDS
+        and commands[1] in FRONTEND_CHECKS
     )
     if not (backend_command or frontend_commands):
         raise HTTPException(400, "command pipeline is not allowlisted")

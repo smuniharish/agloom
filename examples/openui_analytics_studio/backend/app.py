@@ -4,17 +4,16 @@ from __future__ import annotations
 
 import json
 import os
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import aclosing, asynccontextmanager
 from typing import Any
 
-from backend.studio import AnalyticsStudio, ModelFactory, StudioError
-from fastapi import FastAPI, Request
+from backend.studio import AnalyticsStudio, ModelFactory, StudioError, StudioRun
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, Field
-from starlette.background import BackgroundTask
 
 
 def chat_model() -> BaseChatModel:
@@ -69,19 +68,26 @@ def create_app(model_factory: ModelFactory = chat_model) -> FastAPI:
     async def get_thread(thread_id: str) -> dict[str, Any]:
         return {"threadId": thread_id, "messages": studio().history(thread_id)}
 
-    @app.post("/api/threads/{thread_id}/turns")
-    async def run_turn(thread_id: str, turn: Turn) -> StreamingResponse:
+    async def admit_turn(thread_id: str, turn: Turn) -> AsyncGenerator[StudioRun, None]:
         admitted = studio().start(thread_id, turn.content, turn.context)
+        try:
+            async with aclosing(admitted.events):
+                yield admitted
+        finally:
+            admitted.release()
 
-        async def body(stream: AsyncIterator[dict[str, Any]]) -> AsyncIterator[str]:
-            async for event in stream:
+    admitted_turn = Depends(admit_turn, scope="request")
+
+    @app.post("/api/threads/{thread_id}/turns")
+    async def run_turn(admitted: StudioRun = admitted_turn) -> StreamingResponse:
+        async def body() -> AsyncGenerator[str, None]:
+            async for event in admitted.events:
                 yield f"data: {json.dumps(event, ensure_ascii=False)}\n\n"
 
         return StreamingResponse(
-            body(admitted.events),
+            body(),
             media_type="text/event-stream",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            background=BackgroundTask(admitted.release),
         )
 
     return app

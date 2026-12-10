@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
+import logging
 import threading
 from collections import OrderedDict
 from collections.abc import Sequence
+from concurrent.futures import Future
 from dataclasses import dataclass
+from uuid import uuid4
 
 from retrievalloom import (
     DocumentInput,
@@ -27,8 +31,10 @@ from agloom.capabilities.router import (
     CapabilityRouter,
     CapabilitySelection,
 )
-from agloom.errors import ConfigurationError
+from agloom.errors import CapabilityError, ConfigurationError
 from agloom.integrations._shared import sync_unsupported
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class RetrievalLoomCapabilityRouter(CapabilityRouter):
@@ -48,15 +54,17 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
     At most `max_catalogs` catalog collections are kept. Each routing call
     leases its collection; when a new catalog exceeds the bound, the least
     recently used collections that no call is using are purged from the
-    engine. A purge that fails is retried on the next eviction or by `aclose`.
+    engine. An eviction purge failure is logged and retried on a later route
+    or by `aclose`.
     A catalog indexed again after eviction gets a new collection, so a purge
     never races a re-index. Bookkeeping is thread-safe and no lock is held
-    while the engine works, so one router can serve concurrent calls on any
-    event loop; concurrent first calls for the same catalog may both ingest
-    it, which retrievalloom treats as an unchanged redelivery.
+    while the engine works. Applications must respect the engine's own
+    concurrency requirements. Concurrent first calls share one ingestion.
+    If that attempt fails or is cancelled, another route can retry it.
 
-    The application owns the engine and its lifecycle; call `aclose` before
-    closing the engine to remove the router's collections. Retrieval is
+    The application owns the engine and its lifecycle. Await `aclose` before
+    closing the engine: the router rejects new routing calls, waits for
+    in-flight engine operations, and purges its own collections. Retrieval is
     asynchronous: run the agent with `ainvoke`, `astream`, or `ainvoke_loop`.
 
     Args:
@@ -94,7 +102,12 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
         self._lock = threading.Lock()
         self._catalogs: OrderedDict[str, _Catalog] = OrderedDict()
         self._retired: list[_Catalog] = []
+        self._instance_id = uuid4().hex
         self._generation = 0
+        self._active = 0
+        # Thread-safe futures let callers on different event loops share shutdown.
+        self._drained: Future[None] | None = None
+        self._close_attempt: Future[list[Exception] | None] | None = None
 
     @property
     def collections(self) -> tuple[Scope, ...]:
@@ -112,7 +125,14 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
     async def aroute(
         self, task: str, catalog: Sequence[CapabilityDescriptor]
     ) -> CapabilitySelection:
-        """Select the capabilities that best match the task."""
+        """Select the capabilities that best match the task.
+
+        Raises:
+            CapabilityError: If RetrievalLoom fails to ingest part of the catalog.
+            ConfigurationError: If shutdown has started.
+        """
+        with self._lock:
+            self._require_open()
         allowed = [
             capability
             for capability in catalog
@@ -122,17 +142,26 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
             return CapabilitySelection(task, tuple(allowed[: self._max_results]))
         entry = self._lease(allowed)
         try:
-            await self._ensure_indexed(entry, allowed)
-            result = await self._engine.retrieve(
-                RetrievalRequest(
-                    query=task,
-                    scope=entry.scope,
-                    top_k=min(self._max_results, len(allowed)),
+            try:
+                await self._ensure_indexed(entry, allowed)
+                result = await self._engine.retrieve(
+                    RetrievalRequest(
+                        query=task,
+                        scope=entry.scope,
+                        top_k=min(self._max_results, len(allowed)),
+                    )
                 )
-            )
+            finally:
+                self._release(entry)
+            if failures := await self._purge_retired():
+                _LOGGER.warning(
+                    "Capability catalog eviction failed; cleanup will be retried",
+                    exc_info=ExceptionGroup(
+                        "capability collections were not purged", failures
+                    ),
+                )
         finally:
-            self._release(entry)
-        await self._purge_retired()
+            self._finish_route()
         selected: list[CapabilityDescriptor] = []
         for evidence in result.evidence:
             for source in evidence.sources:
@@ -144,24 +173,57 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
         return CapabilitySelection(task, tuple(selected[: self._max_results]))
 
     async def aclose(self) -> None:
-        """Purge every collection no call is using, retrying failed purges.
+        """Stop accepting work, drain active routes, and purge owned collections.
+
+        Concurrent calls share cleanup. If cleanup is cancelled, another caller
+        can finish it. Cancellation does not reopen the router. Active routes
+        are not cancelled; callers must bound or cancel stalled routes themselves.
 
         Raises:
             ExceptionGroup: If purges failed; they stay pending and the next
                 `aclose` retries them.
         """
         with self._lock:
-            for fingerprint, entry in tuple(self._catalogs.items()):
-                if entry.users == 0:
-                    del self._catalogs[fingerprint]
-                    self._retired.append(entry)
-        failures = await self._purge_retired()
-        if failures:
-            raise ExceptionGroup("capability collections were not purged", failures)
+            if self._drained is None:
+                self._drained = Future()
+                if not self._active:
+                    self._drained.set_result(None)
+            drained = self._drained
+        await asyncio.shield(asyncio.wrap_future(drained))
+
+        while True:
+            with self._lock:
+                owner = self._close_attempt is None
+                if self._close_attempt is None:
+                    self._close_attempt = Future()
+                    self._retired.extend(self._catalogs.values())
+                    self._catalogs.clear()
+                attempt = self._close_attempt
+            if owner:
+                failures: list[Exception] | None = None
+                try:
+                    failures = await self._purge_retired()
+                finally:
+                    with self._lock:
+                        if failures is None or failures:
+                            self._close_attempt = None
+                        attempt.set_result(failures)
+            else:
+                failures = await asyncio.shield(asyncio.wrap_future(attempt))
+            if failures is None:
+                continue
+            if failures:
+                raise ExceptionGroup("capability collections were not purged", failures)
+            return
+
+    def _require_open(self) -> None:
+        if self._drained is not None:
+            raise ConfigurationError("RetrievalLoomCapabilityRouter is closed")
 
     def _lease(self, catalog: Sequence[CapabilityDescriptor]) -> _Catalog:
         fingerprint = _fingerprint(catalog)
         with self._lock:
+            self._require_open()
             entry = self._catalogs.get(fingerprint)
             if entry is None:
                 self._generation += 1
@@ -169,13 +231,17 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
                     scope=Scope(
                         tenant_id=self._tenant_id,
                         namespace=self._namespace,
-                        collection=f"catalog-{fingerprint}-{self._generation}",
+                        collection=(
+                            f"catalog-{self._instance_id}-{fingerprint}"
+                            f"-{self._generation}"
+                        ),
                     ),
                     size=len(catalog),
                 )
                 self._catalogs[fingerprint] = entry
             self._catalogs.move_to_end(fingerprint)
             entry.users += 1
+            self._active += 1
             self._evict()
             return entry
 
@@ -183,6 +249,12 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
         with self._lock:
             entry.users -= 1
             self._evict()
+
+    def _finish_route(self) -> None:
+        with self._lock:
+            self._active -= 1
+            if self._drained is not None and not self._active:
+                self._drained.set_result(None)
 
     def _evict(self) -> None:
         excess = len(self._catalogs) - self._max_catalogs
@@ -197,22 +269,47 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
     async def _ensure_indexed(
         self, entry: _Catalog, catalog: Sequence[CapabilityDescriptor]
     ) -> None:
-        if entry.indexed:
-            return
-        await self._engine.ingest(
-            IngestionRequest(
-                documents=tuple(
-                    DocumentInput(
-                        id=str(position),
-                        metadata={"capability_name": capability.name},
-                        representations=(TextRepresentation(text=_text(capability)),),
-                    )
-                    for position, capability in enumerate(catalog)
-                ),
-                scope=entry.scope,
+        while True:
+            with self._lock:
+                owner = entry.indexing is None
+                if entry.indexing is None:
+                    entry.indexing = Future()
+                attempt = entry.indexing
+            if owner:
+                break
+            if await asyncio.shield(asyncio.wrap_future(attempt)):
+                return
+
+        try:
+            report = await self._engine.ingest(
+                IngestionRequest(
+                    documents=tuple(
+                        DocumentInput(
+                            id=str(position),
+                            metadata={"capability_name": capability.name},
+                            representations=(
+                                TextRepresentation(text=_text(capability)),
+                            ),
+                        )
+                        for position, capability in enumerate(catalog)
+                    ),
+                    scope=entry.scope,
+                )
             )
-        )
-        entry.indexed = True
+            if failed := report.failed:
+                first = failed[0]
+                raise CapabilityError(
+                    f"RetrievalLoom capability catalog ingestion rejected or failed "
+                    f"for {len(failed)} document(s); first failure: "
+                    f"{first.document_id!r} ({first.outcome})"
+                )
+        except BaseException:
+            with self._lock:
+                entry.indexing = None
+                attempt.set_result(False)
+            raise
+        else:
+            attempt.set_result(True)
 
     async def _purge_retired(self) -> list[Exception]:
         with self._lock:
@@ -244,7 +341,7 @@ class _Catalog:
     scope: Scope
     size: int
     users: int = 0
-    indexed: bool = False
+    indexing: Future[bool] | None = None
 
 
 def _text(capability: CapabilityDescriptor) -> str:

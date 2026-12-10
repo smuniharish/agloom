@@ -14,15 +14,8 @@ receiver) and to Langfuse, and describes the ready-made stack in
 
 OpenTelemetry is Agloom's metrics and tracing instrumentation. Backends such as
 Prometheus receive the data through an exporter or an OpenTelemetry Collector.
-
-```mermaid
-flowchart LR
-    events["Agloom runtime events"] --> observer["OpenTelemetryObserver"]
-    observer --> providers["Tracer and meter providers"]
-    providers -- "OTLP" --> collector["OpenTelemetry Collector"]
-    collector --> prometheus["Prometheus"]
-    collector --> traces["Tracing backend"]
-```
+The observer records events through tracer and meter providers. You can route
+metrics and traces to different backends without changing the agent.
 
 ### Agloom-built providers
 
@@ -61,8 +54,10 @@ agent = create_agent(
 try:
     agent.invoke("Where is order A-1001?")
 finally:
-    agent.close()
-    telemetry.shutdown()  # the application owns the providers
+    try:
+        agent.close()
+    finally:
+        telemetry.shutdown()  # the application owns the providers
 ```
 
 | `TelemetryConfig` field | Default | Purpose |
@@ -85,6 +80,10 @@ loops. `telemetry.force_flush()` exports pending data, and
 `telemetry.shutdown()` (or a `with` block) flushes and releases the exporters
 once; agents never shut them down. Exporter failures are logged by the
 OpenTelemetry SDK and never reach agent execution.
+
+`agent.close()` still shuts down its observers if explainability flushing
+fails and propagates that error. The application must separately close any
+`XAIRuntime` it supplied.
 
 ### Host-owned providers
 

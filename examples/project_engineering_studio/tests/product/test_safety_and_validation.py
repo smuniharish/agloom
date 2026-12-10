@@ -675,6 +675,35 @@ def test_failure_during_the_swap_restores_the_previous_release(tmp_path, monkeyp
     ]
 
 
+def test_failure_syncing_the_swap_restores_the_previous_release(tmp_path, monkeypatch):
+    projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
+    attempt = RunWorkspace.open(projects, project_id, uuid4())
+    attempt.workspace.write("a.txt", "v2")
+    sync_directory = safety._fsync_directory
+    failed = False
+
+    def fail_commit(path):
+        nonlocal failed
+        if path == active.root.parent and not failed:
+            failed = True
+            assert active.read("a.txt") == "v2"
+            raise OSError("could not sync the release")
+        sync_directory(path)
+
+    monkeypatch.setattr(safety, "_fsync_directory", fail_commit)
+    with pytest.raises(OSError, match="could not sync the release"):
+        attempt.publish(_unguarded())
+
+    assert active.read("a.txt") == "v1"
+    assert attempt.workspace.read("a.txt") == "v2"
+    assert sorted(path.name for path in projects.iterdir()) == [
+        ".runs",
+        str(project_id),
+    ]
+    attempt.publish(_unguarded())
+    assert active.read("a.txt") == "v2"
+
+
 def test_a_publication_interrupted_between_renames_is_recovered(tmp_path):
     projects, project_id, active = _project_with_run(tmp_path, {"a.txt": "v1"})
     staging, backup = safety._publication_paths(active.root)
@@ -1162,10 +1191,21 @@ def test_identical_sources_reuse_a_previous_check_result(tmp_path):
     assert len(boundary.calls) == 2
 
 
-def test_validation_executor_rejects_non_allowlisted_commands():
+@pytest.mark.parametrize(
+    "commands",
+    [
+        [["python", "-c", "print('not allowed')"]],
+        [list(validation_executor.FRONTEND_INSTALL)] * 2,
+    ],
+)
+def test_validation_executor_rejects_non_allowlisted_commands(commands, monkeypatch):
+    def unexpected_execution(*args):
+        pytest.fail("invalid pipeline reached the execution boundary")
+
+    monkeypatch.setattr(validation_executor.boundary, "run_files", unexpected_execution)
     request = validation_executor.ExecutionRequest(
         files={"backend/test_app.py": "def test_ok(): pass"},
-        commands=[["python", "-c", "print('not allowed')"]],
+        commands=commands,
         timeout=10,
     )
     with pytest.raises(HTTPException, match="command pipeline is not allowlisted"):

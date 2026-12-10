@@ -3,12 +3,12 @@
 Offline (always): every example compiles, documents what it shows and how to
 run it, defines `main()` behind a `__main__` guard, imports only the public
 `agloom` API, and never names an agent or message (several providers reject
-`name` on assistant messages). Policy files parse as agentbarrier policies.
+`name` on assistant messages). Examples with scripted models also run as
+subprocesses. Policy files parse as agentbarrier policies.
 
-Live (opt-in): `pytest tests/test_examples.py -m network` runs every example
-as a subprocess against the model configured by `EXPLABS_*` (environment or
-the repository `.env`). The PostgreSQL examples also need
-`AGLOOM_POSTGRES_URL`.
+Network (opt-in): `pytest tests/test_examples.py -m network` runs the
+remaining examples against the model configured by `EXPLABS_*` or the
+disposable database configured by `AGLOOM_POSTGRES_URL`.
 """
 
 from __future__ import annotations
@@ -74,9 +74,34 @@ EXPECTED = (
     "44_policy_postgres.py",
     "45_capability_routing.py",
     "47_postgres_checkpointer.py",
+    "48_triage_middleware.py",
+    "49_retrieval_routing.py",
+    "50_sandbox.py",
+    "51_a2a_round_trip.py",
+    "52_evidence_extensions.py",
 )
-HELPERS = ("_support.py", "_mcp_server.py")
-POSTGRES = frozenset({"44_policy_postgres.py", "47_postgres_checkpointer.py"})
+HELPERS = ("_support.py", "_mcp_server.py", "_offline.py")
+OFFLINE = (
+    "03_planner.py",
+    "05_supervisor.py",
+    "07_reflection.py",
+    "08_swarm.py",
+    "09_blackboard.py",
+    "10_hybrid.py",
+    "15_feedback.py",
+    "18_explainability.py",
+    "21_checkpoint_resume.py",
+    "24_complete_configuration.py",
+    "32_loop_budget.py",
+    "34_loop_checkpoint_resume.py",
+    "39_loop_long_running.py",
+    "48_triage_middleware.py",
+    "49_retrieval_routing.py",
+    "51_a2a_round_trip.py",
+    "52_evidence_extensions.py",
+)
+POSTGRES = ("44_policy_postgres.py", "47_postgres_checkpointer.py")
+SANDBOX = "50_sandbox.py"
 LIVE_TIMEOUT = 600
 
 
@@ -169,17 +194,44 @@ def _configured(variable: str) -> bool:
     return env_file.is_file() and bool(dotenv_values(env_file).get(variable))
 
 
+@pytest.mark.parametrize("name", OFFLINE)
+def test_example_runs_offline(name: str) -> None:
+    _run_example(name, timeout=90)
+
+
 @pytest.mark.network
 @pytest.mark.timeout(LIVE_TIMEOUT + 60)
-@pytest.mark.parametrize("name", EXPECTED)
+@pytest.mark.parametrize(
+    "name", [name for name in EXPECTED if name not in (*OFFLINE, *POSTGRES, SANDBOX)]
+)
 def test_example_runs_live(name: str, request: pytest.FixtureRequest) -> None:
     if "network" not in (request.config.getoption("markexpr") or ""):
         pytest.skip("live examples run only when selected with -m network")
     if not _configured("EXPLABS_API_KEY"):
         pytest.skip("EXPLABS_API_KEY is not configured")
-    if name in POSTGRES and not _configured("AGLOOM_POSTGRES_URL"):
-        pytest.skip("AGLOOM_POSTGRES_URL is not configured")
+    _run_example(name, timeout=LIVE_TIMEOUT)
 
+
+@pytest.mark.network
+@pytest.mark.parametrize("name", POSTGRES)
+def test_postgres_example(name: str, request: pytest.FixtureRequest) -> None:
+    if "network" not in (request.config.getoption("markexpr") or ""):
+        pytest.skip("PostgreSQL examples run only when selected with -m network")
+    if not _configured("AGLOOM_POSTGRES_URL"):
+        pytest.skip("AGLOOM_POSTGRES_URL is not configured")
+    _run_example(name, timeout=110)
+
+
+@pytest.mark.network
+def test_sandbox_example(request: pytest.FixtureRequest) -> None:
+    if "network" not in (request.config.getoption("markexpr") or ""):
+        pytest.skip("sandbox example runs only when selected with -m network")
+    if not _configured("AGLOOM_PODMAN_CONNECTION"):
+        pytest.skip("AGLOOM_PODMAN_CONNECTION is not configured")
+    _run_example(SANDBOX, timeout=110)
+
+
+def _run_example(name: str, *, timeout: int) -> None:
     completed = subprocess.run(
         [sys.executable, str(EXAMPLES / name)],
         cwd=ROOT,
@@ -188,7 +240,7 @@ def test_example_runs_live(name: str, request: pytest.FixtureRequest) -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=LIVE_TIMEOUT,
+        timeout=timeout,
         check=False,
     )
 

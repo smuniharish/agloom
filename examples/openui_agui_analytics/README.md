@@ -117,6 +117,10 @@ npm ci
 npm run dev
 ```
 
+The frontend pins patched KaTeX and uses the same `@ag-ui/core` version for
+the transport and OpenUI's headless renderer. Recheck the dependency
+overrides when upgrading OpenUI.
+
 Open the URL printed by Vite. The frontend proxies `/api` to
 `http://localhost:8000`; set `ANALYTICS_DESK_API` to use another backend.
 Run `npm run prompt` after upgrading any `@openuidev` package; it regenerates
@@ -140,12 +144,15 @@ an unknown thread, 409 while a run is active, 422 for a missing, empty or
 oversized message or context or more than 50 messages, and 503 when the
 model is not configured. Other server errors return a generic 500. The
 frontend sends only the newest user message; history stays on the server.
+If the client disconnects, the backend closes the run stream and releases the
+thread's run slot.
 
 ## Tests
 
 ```powershell
 uv run --frozen pytest
 cd frontend
+npm test
 npm run prompt:check
 npm run build
 ```
@@ -159,6 +166,9 @@ the AG-UI layer:
 - server-owned history, and action context arriving in `forwardedProps`;
 - a failed run that ends with `RUN_ERROR` and is not stored;
 - request validation and unknown threads.
+
+The frontend test checks that the pinned AG-UI client displays each draft
+delta before rendering the final OpenUI program.
 
 `uv run --frozen pytest -m live` runs a question against the configured model
 and checks that the AG-UI stream finishes with an OpenUI program.

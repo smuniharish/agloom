@@ -5,12 +5,12 @@ from __future__ import annotations
 import asyncio
 import json
 import threading
-import time
-from collections.abc import Callable, Iterator
+from collections.abc import AsyncGenerator, Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from backend.app import create_app
 from backend.explorer import (
@@ -22,10 +22,13 @@ from backend.explorer import (
 )
 from backend.orders import OrderBook
 from fastapi.testclient import TestClient
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
+from pydantic import PrivateAttr
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Receive, Scope, Send
 from tests.conftest import ScriptedModel, call
 
-from agloom import TopologyName
+from agloom import Agent, TopologyName
 
 
 def make_client(tmp_path: Path, model: ScriptedModel) -> TestClient:
@@ -192,34 +195,134 @@ def test_busy_explorer_refuses_new_runs(scripted: Callable[..., ScriptedModel]) 
     assert raised.value.status == 429
 
 
+@pytest.mark.anyio
+@pytest.mark.parametrize("disconnect_at", ["http.response.start", "http.response.body"])
+async def test_explorer_admission_is_released_when_the_transport_disconnects(
+    tmp_path: Path,
+    scripted: Callable[..., ScriptedModel],
+    monkeypatch: pytest.MonkeyPatch,
+    disconnect_at: str,
+) -> None:
+    model = scripted(AIMessage(content="An answer"))
+    explorer = TopologyExplorer(lambda: model, OrderBook(), max_concurrent=1)
+    monkeypatch.setattr("backend.app.TopologyExplorer", lambda *_: explorer)
+    app = create_app(lambda: model, state=tmp_path)
+
+    async def disconnect(scope: Scope, receive: Receive, send: Send) -> None:
+        scope["asgi"]["spec_version"] = "2.4"
+
+        async def interrupted(message: Message) -> None:
+            if message["type"] == disconnect_at:
+                raise OSError("connection closed")
+            await send(message)
+
+        await app(scope, receive, interrupted)
+
+    body = {"task": "Anything", "mode": "explicit", "topology": "react"}
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=disconnect), base_url="http://testserver"
+        ) as client,
+    ):
+        with pytest.raises(ClientDisconnect):
+            await client.post("/api/explorer/runs", json=body)
+        assert explorer.active == 0
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as retry:
+            assert (
+                await retry.post("/api/explorer/runs", json=body)
+            ).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_write_failure_closes_the_agent_stream_before_releasing_the_slot(
+    tmp_path: Path,
+    scripted: Callable[..., ScriptedModel],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    explorer = TopologyExplorer(scripted, OrderBook(), max_concurrent=1)
+    monkeypatch.setattr("backend.app.TopologyExplorer", lambda *_: explorer)
+    app = create_app(scripted, state=tmp_path)
+    active_on_cleanup: list[int] = []
+
+    async def stream() -> AsyncGenerator[tuple[str, tuple[ToolMessage, object]], None]:
+        try:
+            tool = ToolMessage(
+                content="An order", name="lookup_order", tool_call_id="c1"
+            )
+            yield "messages", (tool, {})
+        finally:
+            active_on_cleanup.append(explorer.active)
+
+    inner = stream()
+    monkeypatch.setattr(Agent, "astream", lambda *a, **kw: inner)
+
+    async def disconnect(scope: Scope, receive: Receive, send: Send) -> None:
+        scope["asgi"]["spec_version"] = "2.4"
+
+        async def interrupted(message: Message) -> None:
+            if message["type"] == "http.response.body" and message["body"]:
+                record = json.loads(message["body"])
+                if record["label"] == "Tool lookup_order returned":
+                    raise OSError("connection closed")
+            await send(message)
+
+        await app(scope, receive, interrupted)
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=disconnect), base_url="http://testserver"
+        ) as client,
+    ):
+        try:
+            with pytest.raises(ClientDisconnect):
+                await client.post(
+                    "/api/explorer/runs",
+                    json={"task": "x", "mode": "explicit", "topology": "react"},
+                )
+            assert active_on_cleanup == [1]
+            assert explorer.active == 0
+        finally:
+            await inner.aclose()
+
+
 class HangingModel(ScriptedModel):
+    _started: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
+    _cleaned: asyncio.Event = PrivateAttr(default_factory=asyncio.Event)
+
     async def _agenerate(self, *args: Any, **kwargs: Any) -> Any:
-        await asyncio.sleep(60)
-        raise AssertionError("the run should have been cancelled")
+        try:
+            self._started.set()
+            await asyncio.Future()
+        finally:
+            self._cleaned.set()
 
 
 @pytest.mark.anyio
 async def test_cancelled_run_releases_its_slot() -> None:
-    explorer = TopologyExplorer(HangingModel, OrderBook(), max_concurrent=1)
+    model = HangingModel()
+    explorer = TopologyExplorer(lambda: model, OrderBook(), max_concurrent=1)
     request = ExplorerRequest(task="x", mode="explicit", topology="react")
     agent = explorer.prepare(request)
-    records: list[dict[str, Any]] = []
 
     async def consume() -> None:
-        async for record in explorer.run(request, agent):
-            records.append(record)  # noqa: PERF401 - observed while running
+        async for _ in explorer.run(request, agent):
+            pass
 
     task = asyncio.create_task(consume())
-    async with asyncio.timeout(5):
-        while not records:  # noqa: ASYNC110
-            await asyncio.sleep(0.01)
-    await asyncio.sleep(0.2)
-    assert explorer.active == 1
-    with pytest.raises(ExplorerError):
-        explorer.prepare(request)
-    task.cancel()
-    with pytest.raises(asyncio.CancelledError):
-        await task
+    try:
+        await asyncio.wait_for(model._started.wait(), timeout=5)
+        assert explorer.active == 1
+        with pytest.raises(ExplorerError):
+            explorer.prepare(request)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    assert model._cleaned.is_set()
     assert explorer.active == 0
     explorer.prepare(request).close()
 
@@ -227,11 +330,7 @@ async def test_cancelled_run_releases_its_slot() -> None:
 def test_concurrent_admission_never_exceeds_the_limit(
     scripted: Callable[..., ScriptedModel],
 ) -> None:
-    def slow_model() -> ScriptedModel:
-        time.sleep(0.05)
-        return scripted()
-
-    explorer = TopologyExplorer(slow_model, OrderBook(), max_concurrent=2)
+    explorer = TopologyExplorer(scripted, OrderBook(), max_concurrent=2)
     request = ExplorerRequest(task="x", mode="explicit", topology="react")
     barrier = threading.Barrier(8)
 

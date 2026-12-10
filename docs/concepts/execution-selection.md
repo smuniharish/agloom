@@ -5,8 +5,7 @@ without tools) or one of eight [topologies](topologies.md). This page explains
 how that choice is made and how to pin or constrain it with
 `TopologyConfig(pattern=...)`.
 
-![Execution selection](../assets/diagrams/execution-selection-light.png#only-light)
-![Execution selection](../assets/diagrams/execution-selection-dark.png#only-dark)
+See [execution patterns](topologies.md) for a comparison of the options.
 
 ## Three modes
 

@@ -1,37 +1,16 @@
-%% Policy enforcement: consequential tools are mediated by agentbarrier; other tools get a stateless check.
-sequenceDiagram
-  participant M as Model
-  participant P as PolicyManager
-  participant B as agentbarrier
-  participant T as Tool
-  participant R as Application
-  M->>P: tool call
-  alt consequential tool
-    P->>B: mediate<br/>(idempotency key)
-    alt allowed
-      B->>T: claim, then run<br/>at most once
-      T-->>B: result
-    else approval required
-      B-->>P: approval pending
-      P-->>R: ExecutionPaused<br/>(ApprovalRequired without a checkpointer)
-      R->>B: reviewer decides<br/>(store.decide, CLI, or API)
-      R->>P: agent.resume(config)
-      P->>B: mediate again
-      B->>T: run at most once
-      T-->>B: result
-    else completed earlier
-      Note over B: replay the stored result
-    end
-    B-->>P: result + receipt
-  else any other tool
-    Note over P: stateless policy check<br/>approval rule: PolicyConfigurationError
-    P->>T: allowed: run
-    T-->>P: result
-  end
-  alt executed or replayed
-    P-->>M: ToolMessage
-  else denied, on_denied="inform_model"
-    P-->>M: error ToolMessage
-  else denied, on_denied="raise"
-    P-->>R: raises PolicyViolationError<br/>or the agentbarrier error
-  end
+flowchart TD
+  proposal(["Proposed tool call"]) --> check{"Policy checks the arguments"}
+  check -- "Denied" --> denied("Don't run the tool")
+  check -- "Approval needed" --> review("Wait for authorized review")
+  review -- "Approved" --> claimed("Claim consequential action")
+  review -- "Rejected" --> denied
+  check -- "Allowed, consequential" --> claimed
+  check -- "Allowed, other" --> run("Run the tool")
+  claimed -- "Already completed" --> replay("Replay recorded result")
+  claimed -- "New claim" --> run
+  run -- "Uncertain consequential outcome" --> reconcile("Require reconciliation")
+
+  class proposal api
+  class review,reconcile human
+  class run,replay ok
+  class denied bad

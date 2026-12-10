@@ -6,25 +6,21 @@ config:
 %% Architecture overview: the Agloom agent, its execution layers, and the systems around a run.
 flowchart TD
   app("Your application")
-  agent(["Agloom agent<br/><small>create_agent(AgentConfig(...))<br/>a LangChain Runnable</small>"])
-  loop("Loop Engineering<br/><small>objective · budgets · decisions</small>")
-  select("Execution selection<br/><small>DIRECT or one topology</small>")
-  direct("DIRECT<br/><small>one model call</small>")
-  topo("Topology<br/><small>ReAct · Supervisor · Pipeline · Planner<br/>Reflection · Swarm · Blackboard · Hybrid</small>")
-  mw("Your LangChain middleware")
-  policy("Policy<br/><small>allow · deny · approval · idempotency</small>")
-  caps[["Capabilities<br/><small>LangChain tools · application services · MCP</small>"]]
-  observers("Observers<br/><small>logs · OpenTelemetry · Langfuse</small>")
-  ckpt[("Checkpointer<br/><small>conversation · pause and resume</small>")]
-  store[("Policy store<br/><small>approvals · receipts</small>")]
+  agent(["Agloom agent"])
+  loop("Objective and budgets")
+  select("Execution<br/><small>One model call or a topology</small>")
+  policy("Tool policy")
+  caps[["Tools and remote capabilities"]]
+  observers("Runtime events")
+  ckpt[("Checkpoints")]
+  store[("Approvals and action receipts")]
 
   app --> agent --> loop --> select
-  select --> direct
-  select --> topo --> mw --> policy --> caps
+  select -- "Tool request" --> policy --> caps
   agent -.- observers
   loop -.- ckpt
   policy -.- store
 
   class agent api
-  class direct,topo model
+  class select model
   class app,caps,observers,ckpt,store ext

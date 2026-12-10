@@ -8,6 +8,7 @@ import {
 } from '@a2ui/web_core/catalogs/basic/v1'
 import { renderSafeMarkdown } from './markdown'
 import { createSession, eventsUrl, postAction, sessionExists, type ActionPayload } from './api'
+import { parseSurfaceEvent } from './surfaceEvent'
 import Explorer from './Explorer'
 
 type Connection = 'connecting' | 'live' | 'reconnecting' | 'offline'
@@ -109,7 +110,7 @@ export default function App() {
     }
     source.onmessage = (event) => {
       try {
-        processor?.processMessages(JSON.parse(event.data))
+        processor?.processMessages(parseSurfaceEvent(event.data))
       } catch (reason) {
         console.error('Invalid A2UI message', reason)
         setError('The interface received an update it could not render.')

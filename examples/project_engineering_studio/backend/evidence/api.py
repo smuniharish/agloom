@@ -11,6 +11,7 @@ import logging
 import os
 import socket
 from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urlparse
@@ -171,8 +172,11 @@ def create_router(area: Callable[[], EvidenceArea]) -> APIRouter:
 
         async def events() -> AsyncGenerator[str, None]:
             with principal_scope(principal):
-                async for chunk in broker().stream(run_id, after=max(last_event_id, 0)):
-                    yield chunk
+                async with aclosing(
+                    broker().stream(run_id, after=max(last_event_id, 0))
+                ) as chunks:
+                    async for chunk in chunks:
+                        yield chunk
 
         return event_stream_response(events())
 

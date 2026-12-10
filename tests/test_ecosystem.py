@@ -25,7 +25,17 @@ from resourcera import (
     ResourceManager,
     WorkloadRequirements,
 )
-from retrievalloom import EngineSetup, RetrievalEngine, StatusRequest
+from retrievalloom import (
+    EngineConfig,
+    EngineSetup,
+    FailurePolicy,
+    IngestionConfig,
+    IngestionLimits,
+    IngestionRequest,
+    RetrievalEngine,
+    StatusRequest,
+)
+from retrievalloom.domain.reports import IngestReport
 from skill_manager.api import SkillManager
 from skill_manager.models import Skill, SkillMetadata
 from skill_manager.requests import RegisterSkillRequest
@@ -36,8 +46,10 @@ from agloom import (
     AgentConfig,
     CapabilityConfig,
     CapabilityDescriptor,
+    CapabilityError,
     CapabilityFilter,
     CapabilityKind,
+    CapabilitySelection,
     ConfigurationError,
     ExecutionError,
     LoopTerminationReason,
@@ -481,11 +493,30 @@ async def test_retrievalloom_router_bounds_and_purges_catalog_collections() -> N
         assert [await _active(engine, scope) for scope in scopes] == [0, 0, 2, 2]
         again = await router.aroute("customer orders", _catalog(0))
         assert again.names[0] == "search_orders"
-        assert router.collections[-1] != scopes[0]
-        assert await _active(engine, router.collections[-1]) == 2
+        reindexed = router.collections[-1]
+        assert reindexed != scopes[0]
+        assert await _active(engine, reindexed) == 2
         await router.aclose()
         assert router.collections == ()
-        assert [await _active(engine, scope) for scope in scopes] == [0, 0, 0, 0]
+        assert [await _active(engine, scope) for scope in [*scopes, reindexed]] == [
+            0,
+            0,
+            0,
+            0,
+            0,
+        ]
+
+
+async def _start_close(router: RetrievalLoomCapabilityRouter) -> asyncio.Task[None]:
+    entered = asyncio.Event()
+
+    async def close() -> None:
+        entered.set()
+        await router.aclose()
+
+    task = asyncio.create_task(close())
+    await entered.wait()
+    return task
 
 
 async def test_retrievalloom_router_never_purges_a_collection_in_use() -> None:
@@ -515,12 +546,132 @@ async def test_retrievalloom_router_never_purges_a_collection_in_use() -> None:
             assert router.collections == (in_use,)
         assert await _active(engine, in_use) == 2
         assert [await _active(engine, scope) for scope in indexed[1:]] == [0, 0]
-        await router.aclose()
+        closing = await _start_close(router)
+        assert not closing.done()
         assert router.collections == (in_use,)
         assert await _active(engine, in_use) == 2
         release.set()
         assert (await first).names[0] == "search_orders"
-        assert router.collections == (in_use,)
+        await closing
+        assert router.collections == ()
+        assert await _active(engine, in_use) == 0
+
+
+async def test_retrievalloom_shutdown_drains_concurrent_leases_and_closers() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        retrieve, purge = engine.retrieve, engine.purge
+        entered: asyncio.Queue[Any] = asyncio.Queue()
+        release = asyncio.Event()
+        purged: list[Any] = []
+
+        async def held(request: Any) -> Any:
+            entered.put_nowait(request.scope)
+            await release.wait()
+            return await retrieve(request)
+
+        async def counted(request: Any) -> Any:
+            purged.append(request.scope)
+            return await purge(request)
+
+        engine.retrieve = held  # type: ignore[method-assign]
+        engine.purge = counted  # type: ignore[method-assign]
+        requests = [
+            asyncio.create_task(router.aroute("customer orders", _catalog(i % 2)))
+            for i in range(3)
+        ]
+        scopes = [await entered.get() for _ in requests]
+        assert len(set(scopes)) == 2
+        owner = await _start_close(router)
+        cancelled = await _start_close(router)
+        follower = await _start_close(router)
+        assert not owner.done()
+        assert not follower.done()
+        with pytest.raises(ConfigurationError, match="closed"):
+            await router.aroute("customer orders", _catalog(3))
+        with pytest.raises(ConfigurationError, match="closed"):
+            await router.aroute("", ())
+        cancelled.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await cancelled
+        assert not purged
+        release.set()
+        selections = await asyncio.gather(*requests)
+        assert {selection.names[0] for selection in selections} == {"search_orders"}
+        await asyncio.gather(owner, follower)
+        await router.aclose()
+        assert len(purged) == 2
+        assert set(purged) == set(scopes)
+        assert [await _active(engine, scope) for scope in purged] == [0, 0]
+
+
+async def test_retrievalloom_shutdown_waits_for_in_progress_eviction() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        await router.aroute("customer orders", _catalog(0))
+        evicted = router.collections[0]
+        entered, release = asyncio.Event(), asyncio.Event()
+        purge = engine.purge
+        purged: list[Any] = []
+
+        async def held(request: Any) -> Any:
+            if request.scope == evicted:
+                entered.set()
+                await release.wait()
+            result = await purge(request)
+            purged.append(request.scope)
+            return result
+
+        engine.purge = held  # type: ignore[method-assign]
+        route = asyncio.create_task(router.aroute("customer orders", _catalog(1)))
+        await entered.wait()
+        kept = router.collections[0]
+        closing = await _start_close(router)
+        assert not closing.done()
+        assert not purged
+        release.set()
+        await route
+        await closing
+        assert purged == [evicted, kept]
+
+
+async def test_retrievalloom_shutdown_leaves_other_routers_collections_intact() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        first = RetrievalLoomCapabilityRouter(engine)
+        second = RetrievalLoomCapabilityRouter(engine)
+        for router in (first, second):
+            await router.aroute("customer orders", CATALOG)
+        kept = second.collections[0]
+        await first.aclose()
+        assert await _active(engine, kept) == len(CATALOG)
+        await second.aclose()
+
+
+async def test_retrievalloom_cancelled_shutdown_can_be_taken_over() -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine)
+        await router.aroute("customer orders", CATALOG)
+        kept = router.collections[0]
+        purge = engine.purge
+        entered, hold = asyncio.Event(), asyncio.Event()
+
+        async def interrupted(request: Any) -> Any:
+            if not entered.is_set():
+                entered.set()
+                await hold.wait()
+            return await purge(request)
+
+        engine.purge = interrupted  # type: ignore[method-assign]
+        owner = await _start_close(router)
+        await entered.wait()
+        follower = await _start_close(router)
+        assert await _active(engine, kept) == len(CATALOG)
+        owner.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await owner
+        await follower
+        assert router.collections == ()
+        assert await _active(engine, kept) == 0
 
 
 async def test_retrievalloom_router_indexes_concurrent_requests_once_per_catalog() -> (
@@ -528,15 +679,132 @@ async def test_retrievalloom_router_indexes_concurrent_requests_once_per_catalog
 ):
     async with RetrievalEngine(EngineSetup()) as engine:
         router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
-        selections = await asyncio.gather(
-            *(router.aroute("customer orders", _catalog(0)) for _ in range(8))
-        )
-        assert {selection.names[0] for selection in selections} == {"search_orders"}
-        assert len(router.collections) == 1
+        ingest = engine.ingest
+        entered, finish = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def held_ingest(request: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            entered.set()
+            await finish.wait()
+            return await ingest(request)
+
+        engine.ingest = held_ingest  # type: ignore[method-assign]
+        async with asyncio.TaskGroup() as group:
+            first = group.create_task(router.aroute("customer orders", _catalog(0)))
+            await entered.wait()
+            follower = await _start_catalog_route(group, router)
+            cancelled = await _start_catalog_route(group, router)
+            shared_calls = calls
+            cancelled.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await cancelled
+            finish.set()
+        assert shared_calls == calls == 1
+        assert first.result().names[0] == follower.result().names[0] == "search_orders"
         assert await _active(engine, router.collections[0]) == 2
+        await router.aclose()
 
 
-async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures() -> None:
+async def _start_catalog_route(
+    group: asyncio.TaskGroup, router: RetrievalLoomCapabilityRouter
+) -> asyncio.Task[CapabilitySelection]:
+    entered = asyncio.Event()
+
+    async def route() -> CapabilitySelection:
+        entered.set()
+        return await router.aroute("customer orders", _catalog(0))
+
+    task = group.create_task(route())
+    await entered.wait()
+    return task
+
+
+async def test_retrievalloom_router_does_not_cache_partial_ingestion(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    setup = EngineSetup(
+        config=EngineConfig(
+            ingestion=IngestionConfig(
+                failure_policy=FailurePolicy.PER_DOCUMENT,
+                limits=IngestionLimits(max_text_chars=200),
+            )
+        )
+    )
+    catalog = (
+        _capability("search_orders", "Find customer orders"),
+        _capability("weather.get", "City forecast. " * 40),
+    )
+    async with RetrievalEngine(setup) as engine:
+        router = RetrievalLoomCapabilityRouter(engine)
+        ingest = engine.ingest
+        rejected: list[tuple[str, ...]] = []
+
+        async def record(request: IngestionRequest) -> IngestReport:
+            report = await ingest(request)
+            rejected.append(tuple(item.document_id for item in report.failed))
+            return report
+
+        monkeypatch.setattr(engine, "ingest", record)
+        try:
+            for _ in range(2):
+                with pytest.raises(
+                    CapabilityError, match="capability catalog ingestion rejected"
+                ):
+                    await router.aroute("Find customer orders", catalog)
+            scope = router.collections[0]
+            assert rejected == [("1",), ("1",)]
+            assert await _active(engine, scope) == 1
+        finally:
+            await router.aclose()
+        assert await _active(engine, scope) == 0
+
+
+@pytest.mark.parametrize("cancel_owner", [False, True])
+async def test_retrievalloom_waiter_can_retry_if_the_catalog_ingest_stops(
+    cancel_owner: bool,
+) -> None:
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine)
+        ingest = engine.ingest
+        entered, finish = asyncio.Event(), asyncio.Event()
+        calls = 0
+
+        async def interrupted_ingest(request: Any) -> Any:
+            nonlocal calls
+            calls += 1
+            if calls == 1:
+                entered.set()
+                await finish.wait()
+                raise RuntimeError("ingest failed")
+            return await ingest(request)
+
+        async def first_route() -> None:
+            error = asyncio.CancelledError if cancel_owner else RuntimeError
+            with pytest.raises(error):
+                await router.aroute("customer orders", _catalog(0))
+
+        engine.ingest = interrupted_ingest  # type: ignore[method-assign]
+        async with asyncio.TaskGroup() as group:
+            first = group.create_task(first_route())
+            await entered.wait()
+            follower = await _start_catalog_route(group, router)
+            calls_before_stop = calls
+            if cancel_owner:
+                first.cancel()
+            else:
+                finish.set()
+        assert calls_before_stop == 1
+        assert calls == 2
+        assert follower.result().names[0] == "search_orders"
+        assert await _active(engine, router.collections[0]) == 2
+        await router.aclose()
+
+
+async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
         router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
         ingest, purge = engine.ingest, engine.purge
@@ -564,12 +832,17 @@ async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures() ->
         first = router.collections[0]
         await router.aroute("customer orders", _catalog(1))
         assert await _active(engine, first) == 2
+        assert "Capability catalog eviction failed" in caplog.text
+        assert "purge failed" in caplog.text
         with pytest.raises(ExceptionGroup, match="not purged"):
             await router.aclose()
         await router.aclose()
         assert router.collections == ()
         assert await _active(engine, first) == 0
 
+    async with RetrievalEngine(EngineSetup()) as engine:
+        router = RetrievalLoomCapabilityRouter(engine)
+        purge = engine.purge
         cancelled = {"purge": True}
 
         async def cancelled_purge(request: Any) -> Any:

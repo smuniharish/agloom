@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from typing import Any
 
+import httpx
 import pytest
 from backend.analytics import PRODUCTS, REGIONS, kpis, make_tools, revenue_by
 from backend.app import create_app
@@ -16,6 +17,8 @@ from backend.studio import (
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 from pydantic import ValidationError
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Receive, Scope, Send
 
 from tests.conftest import ScriptedModel, call
 
@@ -163,6 +166,41 @@ def test_unknown_threads_are_not_found(
     )
 
 
+@pytest.mark.anyio
+async def test_thread_can_be_reused_after_the_transport_disconnects(
+    scripted: Callable[..., ScriptedModel],
+) -> None:
+    app = create_app(lambda: scripted(AIMessage(content=ANSWER)))
+
+    async def disconnect(scope: Scope, receive: Receive, send: Send) -> None:
+        scope["asgi"]["spec_version"] = "2.4"
+
+        async def interrupted(message: Message) -> None:
+            if message["type"] == "http.response.body":
+                raise OSError("connection closed")
+            await send(message)
+
+        await app(scope, receive, interrupted)
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=disconnect), base_url="http://testserver"
+        ) as interrupted,
+    ):
+        thread_id = (await client.post("/api/threads")).json()["threadId"]
+        path = f"/api/threads/{thread_id}/turns"
+        body = {"content": "Compare sales"}
+        with pytest.raises(ClientDisconnect):
+            await interrupted.post(path, json=body)
+        retry = await client.post(path, json=body)
+        assert retry.status_code == 200
+        assert '"run_finished"' in retry.text
+
+
 def test_rejected_context_does_not_leave_the_thread_busy(
     scripted: Callable[..., ScriptedModel],
     client_for: Callable[[ScriptedModel], TestClient],
@@ -175,10 +213,25 @@ def test_rejected_context_does_not_leave_the_thread_busy(
     assert turn(client, thread_id, "Revenue by region")[-1]["type"] == "run_finished"
 
 
-def test_abandoned_stream_releases_its_thread(
+@pytest.mark.anyio
+@pytest.mark.parametrize("graph_started", [False, True])
+async def test_abandoned_stream_releases_its_thread(
     scripted: Callable[..., ScriptedModel],
+    monkeypatch: pytest.MonkeyPatch,
+    graph_started: bool,
 ) -> None:
     studio = AnalyticsStudio(scripted)
+    closed = False
+
+    async def stream() -> AsyncGenerator[tuple[str, dict[str, str]], None]:
+        nonlocal closed
+        try:
+            yield "custom", {"agloom_event": "TopologySelected", "topology": "react"}
+        finally:
+            closed = True
+
+    inner = stream()
+    monkeypatch.setattr(studio.agent(), "astream", lambda *a, **kw: inner)
     thread_id = studio.create_thread()
     first = studio.start(thread_id, "Revenue by region")
     with pytest.raises(StudioError):
@@ -189,7 +242,16 @@ def test_abandoned_stream_releases_its_thread(
     first.release()
     with pytest.raises(StudioError):
         studio.start(thread_id, "Revenue by region")
-    second.release()
+    assert (await anext(second.events))["type"] == "run_started"
+    try:
+        if graph_started:
+            assert (await anext(second.events))["type"] == "topology"
+        await second.events.aclose()
+        assert closed == graph_started
+        studio.start(thread_id, "Revenue by region").release()
+    finally:
+        await inner.aclose()
+        await studio.close()
 
 
 def test_stored_history_is_bounded(

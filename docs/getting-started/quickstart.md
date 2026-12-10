@@ -18,7 +18,10 @@ Agloom chose to run each request, and pin a topology.
     uv add agloom langchain-openai
     ```
 
-See [Installation](installation.md) for supported Python versions and extras.
+The commands above install the published package. To follow this guide with
+the unreleased 3.0.0 code, use the [development checkout](installation.md#install-the-package)
+instead. See [Installation](installation.md) for supported Python versions
+and extras.
 
 ## 2. Configure the model
 

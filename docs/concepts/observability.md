@@ -9,8 +9,6 @@ observers, the event catalog, and explainability. Exporting to OpenTelemetry
 backends and Langfuse is covered in
 [OpenTelemetry and Langfuse](../integrations/observability.md).
 
-![Observability flow](../assets/diagrams/observability-flow-light.png#only-light)
-![Observability flow](../assets/diagrams/observability-flow-dark.png#only-dark)
 
 ## Observers
 

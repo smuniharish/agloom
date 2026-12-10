@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
@@ -37,17 +37,13 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(_: FastAPI) -> AsyncGenerator[None, None]:
-        telemetry = start_telemetry()
-        started: list[Area] = []
-        try:
+        async with AsyncExitStack() as stack:
+            telemetry = start_telemetry()
+            stack.callback(telemetry.shutdown)
             for area in areas:
+                stack.push_async_callback(area.close)
                 area.start(telemetry)
-                started.append(area)
             yield
-        finally:
-            for area in reversed(started):
-                await area.close()
-            telemetry.shutdown()
 
     app = FastAPI(
         title="Enterprise Agent Workbench", version="1.0.0", lifespan=lifespan

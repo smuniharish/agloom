@@ -6,10 +6,17 @@ examples use.
 
 ## Requirements
 
-- CPython 3.12, 3.13, or 3.14 on Linux, macOS, or Windows; CI tests all three.
+- CPython 3.12, 3.13, or 3.14 on Linux, macOS, or Windows. CI tests all three
+  Python versions on Linux.
 - A LangChain chat model integration for your provider.
 
 ## Install the package
+
+These instructions install the published package. This documentation also
+covers unreleased 3.0.0 behavior. To try that version, clone
+[the Agloom repository](https://github.com/smuniharish/agloom) and run
+`uv sync --locked --all-extras --all-groups` from the checkout. Use
+`uv run python` to run the examples in that environment.
 
 === "pip"
 

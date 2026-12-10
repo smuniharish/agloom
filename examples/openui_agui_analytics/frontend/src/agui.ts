@@ -39,7 +39,8 @@ export function subscriber(on: Handlers): AgentSubscriber {
   return {
     onEvent: ({ event }) => on.event(String(event.type)),
     onTextMessageStartEvent: () => on.draft(''),
-    onTextMessageContentEvent: ({ textMessageBuffer }) => on.draft(textMessageBuffer),
+    onTextMessageContentEvent: ({ event, textMessageBuffer }) =>
+      on.draft(textMessageBuffer + event.delta),
     onToolCallStartEvent: ({ event }) => on.toolStarted(event.toolCallId, event.toolCallName),
     onToolCallResultEvent: ({ event }) => on.toolFinished(event.toolCallId),
     onCustomEvent: ({ event }) => {

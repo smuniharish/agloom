@@ -63,7 +63,7 @@ def test_uninstalled_mcp_servers_use_pinned_packages(monkeypatch):
     assert servers["evidence-filesystem"]["command"] == "npx"
     assert servers["evidence-filesystem"]["args"][:3] == [
         "-y",
-        "@modelcontextprotocol/server-filesystem@2026.8.31",
+        "@modelcontextprotocol/server-filesystem@2.4.2",
         str(Path(__file__).parents[2] / "workspace" / "evidence"),
     ]
     assert servers["evidence-everything"]["args"] == [

@@ -130,6 +130,9 @@ npm ci
 npm run dev
 ```
 
+The frontend pins patched KaTeX and `@ag-ui/core` for OpenUI's transitive
+dependencies. Recheck the overrides when upgrading OpenUI.
+
 Open the URL printed by Vite. The frontend proxies `/api` to
 `http://localhost:8000`; set `ANALYTICS_STUDIO_API` to use another backend.
 
@@ -149,6 +152,8 @@ changed in 1.46, which fails every request.
 Requests are validated before streaming. The API returns 404 for an unknown
 thread, 409 while a reply is streaming for the thread, 422 for an empty or
 oversized message or context, and 503 when the model is not configured.
+If the client disconnects, the backend closes the turn stream and releases the
+thread's run slot.
 
 ## Tests
 

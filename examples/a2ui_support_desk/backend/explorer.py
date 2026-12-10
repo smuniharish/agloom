@@ -6,7 +6,8 @@ import asyncio
 import logging
 import threading
 import time
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from typing import Any, Literal
 
 from langchain_core.language_models import BaseChatModel
@@ -372,18 +373,23 @@ class TopologyExplorer:
 
     async def run(
         self, request: ExplorerRequest, admitted: ExplorerRun
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         """Stream progress events, then one `result` (or `error`) record."""
         started = time.monotonic()
         trace = _Trace(request, started)
         final: dict[str, Any] | None = None
         try:
             yield trace.progress("Execution submitted")
-            async with asyncio.timeout(RUN_TIMEOUT):
-                async for mode, data in admitted.agent.astream(
-                    request.task,
-                    stream_mode=["custom", "messages", "values"],
-                ):
+            async with (
+                asyncio.timeout(RUN_TIMEOUT),
+                aclosing(
+                    admitted.agent.astream(
+                        request.task,
+                        stream_mode=["custom", "messages", "values"],
+                    )
+                ) as items,
+            ):
+                async for mode, data in items:
                     if mode == "custom":
                         record = trace.on_event(data)
                     elif mode == "messages":

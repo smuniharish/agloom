@@ -6,8 +6,6 @@ bounds the shape of one execution: recursion, fan-out, plans, and handoffs.
 duration, tool calls, retries, and replans. Both are immutable and validated
 when created.
 
-![Recursion bounds](../assets/diagrams/recursion-bounds-light.png#only-light)
-![Recursion bounds](../assets/diagrams/recursion-bounds-dark.png#only-dark)
 
 ## ExecutionLimits
 

@@ -594,13 +594,15 @@ class MemoryStore:
         self.events.append((tenant, run_id, event))
         return event
 
-    async def read_events(self, run_id: UUID, after: int = 0) -> list[dict[str, Any]]:
+    async def read_events(
+        self, run_id: UUID, after: int = 0, *, limit: int | None = None
+    ) -> list[dict[str, Any]]:
         tenant = self._tenant()
         return [
             event
             for owner, event_run, event in self.events
             if owner == tenant and event_run == run_id and event["id"] > after
-        ]
+        ][:limit]
 
     def event_types(self, run_id: UUID) -> list[str]:
         return [

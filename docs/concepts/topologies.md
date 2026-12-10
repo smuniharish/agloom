@@ -1,5 +1,8 @@
 # Topologies
 
+![Agloom execution patterns](../assets/diagrams/execution-patterns-light.png#only-light)
+![Agloom execution patterns](../assets/diagrams/execution-patterns-dark.png#only-dark)
+
 Agloom runs each request either DIRECT or in one of eight topologies. DIRECT
 is an execution mode, not a topology. This page describes what each topology
 does, when to use it, and which `TopologyConfig` and `ExecutionLimits` settings
@@ -42,8 +45,6 @@ orchestration; you cannot pin DIRECT with `pattern`.
 
 ## ReAct
 
-![ReAct topology](../assets/diagrams/topology-react-light.png#only-light)
-![ReAct topology](../assets/diagrams/topology-react-dark.png#only-dark)
 
 The standard LangChain agent loop: the model reasons, calls tools, observes
 the results, and repeats until it answers. Use it for requests that need tools
@@ -67,8 +68,6 @@ agent = create_agent(
 
 ## Supervisor
 
-![Supervisor topology](../assets/diagrams/topology-supervisor-light.png#only-light)
-![Supervisor topology](../assets/diagrams/topology-supervisor-dark.png#only-dark)
 
 A coordinator delegates to specialist workers in a bounded loop. On each turn
 it chooses the next worker and writes a precise assignment, or finishes with
@@ -106,8 +105,6 @@ of work depends on intermediate results.
 
 ## Pipeline
 
-![Pipeline topology](../assets/diagrams/topology-pipeline-light.png#only-light)
-![Pipeline topology](../assets/diagrams/topology-pipeline-dark.png#only-dark)
 
 Ordered, tool-capable stages; each stage receives the previous stage's output.
 A [`PipelineStage`](../api/models.md#agloom.PipelineStage) has a unique `name`,
@@ -149,8 +146,6 @@ Use it when work must always pass through the same ordered stages.
 
 ## Planner
 
-![Planner topology](../assets/diagrams/topology-planner-light.png#only-light)
-![Planner topology](../assets/diagrams/topology-planner-dark.png#only-dark)
 
 The model writes a plan of self-contained steps with ids and dependencies.
 Agloom validates it: at most `max_plan_steps` steps, unique ids, known
@@ -189,8 +184,6 @@ runs as a recursive child execution that can choose its own topology; see
 
 ## Reflection
 
-![Reflection topology](../assets/diagrams/topology-reflection-light.png#only-light)
-![Reflection topology](../assets/diagrams/topology-reflection-dark.png#only-dark)
 
 The model drafts a complete answer, a structured review approves it or lists
 concrete issues, and a revision resolves them. The run ends as soon as a
@@ -217,8 +210,6 @@ execution met its objective, and to retry or change approach, use
 
 ## Swarm
 
-![Swarm topology](../assets/diagrams/topology-swarm-light.png#only-light)
-![Swarm topology](../assets/diagrams/topology-swarm-dark.png#only-dark)
 
 Peers work in turn and hand control to each other. The first configured worker
 starts; each turn adds a contribution and names the next peer, or stops with
@@ -255,8 +246,6 @@ a central plan.
 
 ## Blackboard
 
-![Blackboard topology](../assets/diagrams/topology-blackboard-light.png#only-light)
-![Blackboard topology](../assets/diagrams/topology-blackboard-dark.png#only-dark)
 
 Every worker contributes to a shared board in parallel, at most
 `ExecutionLimits.max_workers` at a time; a synthesis then combines the
@@ -290,8 +279,6 @@ agent = create_agent(
 
 ## Hybrid
 
-![Hybrid topology](../assets/diagrams/topology-hybrid-light.png#only-light)
-![Hybrid topology](../assets/diagrams/topology-hybrid-dark.png#only-dark)
 
 Runs two to four distinct topologies in sequence; each receives the previous
 one's result as context. A composition cannot contain Hybrid. The children

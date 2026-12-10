@@ -8,18 +8,18 @@ import logging
 import os
 import tempfile
 from collections.abc import AsyncGenerator
-from contextlib import ExitStack, asynccontextmanager
+from contextlib import ExitStack, aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Any, Literal
 
-from fastapi import FastAPI, HTTPException, Request
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field
-from starlette.background import BackgroundTask
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from backend.a2ui import CATALOG_ID, A2uiProtocolError
+from backend.a2ui import CATALOG_ID, A2uiProtocolError, StreamCapacityError, Subscriber
 from backend.desk import DeskError, ModelFactory, SupportDesk, state_dir
 from backend.explorer import (
     ExplorerError,
@@ -30,6 +30,30 @@ from backend.explorer import (
 
 log = logging.getLogger(__name__)
 HEARTBEAT_SECONDS = 15.0
+MAX_BODY_KIB = 64
+
+
+class _LimitPostBody:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http" or scope["method"] != "POST":
+            await self.app(scope, receive, send)
+            return
+
+        size = 0
+
+        async def bounded_receive() -> Message:
+            nonlocal size
+            message = await receive()
+            if message["type"] == "http.request":
+                size += len(message.get("body", b""))
+                if size > MAX_BODY_KIB * 1024:
+                    raise HTTPException(413, f"Request body exceeds {MAX_BODY_KIB} KiB")
+            return message
+
+        await self.app(scope, bounded_receive, send)
 
 
 def chat_model() -> BaseChatModel:
@@ -96,6 +120,7 @@ def create_app(
                 await desk.close()
 
     app = FastAPI(title="A2UI Support Desk", version="1.0.0", lifespan=lifespan)
+    app.add_middleware(_LimitPostBody)
 
     def desk() -> SupportDesk:
         return holder["desk"]
@@ -122,37 +147,46 @@ def create_app(
         }
 
     @app.post("/api/sessions", status_code=201)
-    def create_session() -> dict[str, str]:
+    async def create_session() -> dict[str, str]:
         return {"session_id": desk().create_session().id}
 
     @app.get("/api/sessions/{session_id}")
-    def session_status(session_id: str) -> dict[str, object]:
+    async def session_status(session_id: str) -> dict[str, object]:
         session = desk().session(session_id)
         active = session.active_run()
         return {"session_id": session.id, "active_run": active and active.surface_id}
 
-    @app.get("/api/sessions/{session_id}/events")
-    async def events(session_id: str, request: Request) -> StreamingResponse:
-        session = desk().session(session_id)
-        subscriber = session.hub.subscribe()
+    async def event_subscription(session_id: str) -> AsyncGenerator[Subscriber, None]:
+        hub = desk().session(session_id).hub
+        try:
+            subscriber = hub.subscribe()
+        except StreamCapacityError as error:
+            raise HTTPException(429, str(error)) from error
+        try:
+            yield subscriber
+        finally:
+            hub.unsubscribe(subscriber)
 
+    subscription = Depends(event_subscription, scope="request")
+
+    @app.get("/api/sessions/{session_id}/events")
+    async def events(
+        request: Request, subscriber: Subscriber = subscription
+    ) -> StreamingResponse:
         async def stream() -> AsyncGenerator[str, None]:
-            try:
-                while not subscriber.closed:
-                    try:
-                        message = await asyncio.wait_for(
-                            subscriber.queue.get(), HEARTBEAT_SECONDS
-                        )
-                    except TimeoutError:
-                        if await request.is_disconnected():
-                            break
-                        yield ": ping\n\n"
-                        continue
-                    if message is None:
+            while not subscriber.closed:
+                try:
+                    message = await asyncio.wait_for(
+                        subscriber.queue.get(), HEARTBEAT_SECONDS
+                    )
+                except TimeoutError:
+                    if await request.is_disconnected():
                         break
-                    yield _sse(message)
-            finally:
-                session.hub.unsubscribe(subscriber)
+                    yield ": ping\n\n"
+                    continue
+                if message is None:
+                    break
+                yield _sse(message)
 
         return StreamingResponse(
             stream(),
@@ -167,7 +201,9 @@ def create_app(
         if action.surface_id not in session.hub:
             raise HTTPException(404, "Unknown surface")
         context = dict(action.context)
-        context.setdefault("surface", action.surface_id)
+        if "surface" in context and context["surface"] != action.surface_id:
+            raise HTTPException(422, "Action context does not match its surface")
+        context["surface"] = action.surface_id
         try:
             await desk().handle(session, action.name, context)
         except A2uiProtocolError as error:
@@ -181,23 +217,30 @@ def create_app(
     def topologies() -> dict[str, Any]:
         return catalogue()
 
-    @app.post("/api/explorer/runs")
-    async def explore(request: ExplorerRequest) -> StreamingResponse:
-        # Validation and agent creation happen before the stream starts, so an
-        # unsupported combination is a 4xx response rather than a stream error.
+    async def explorer_records(
+        request: ExplorerRequest,
+    ) -> AsyncGenerator[AsyncGenerator[dict[str, Any], None], None]:
         admitted = explorer().prepare(request)
+        try:
+            async with aclosing(explorer().run(request, admitted)) as records:
+                yield records
+        finally:
+            admitted.close()
 
+    records_dependency = Depends(explorer_records, scope="request")
+
+    @app.post("/api/explorer/runs")
+    async def explore(
+        records: AsyncGenerator[dict[str, Any], None] = records_dependency,
+    ) -> StreamingResponse:
         async def stream() -> AsyncGenerator[str, None]:
-            async for record in explorer().run(request, admitted):
+            async for record in records:
                 yield json.dumps(record, separators=(",", ":")) + "\n"
 
-        # The background task also releases the run when the client disconnects
-        # before the stream starts, so the generator's cleanup never runs.
         return StreamingResponse(
             stream(),
             media_type="application/x-ndjson",
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            background=BackgroundTask(admitted.close),
         )
 
     return app

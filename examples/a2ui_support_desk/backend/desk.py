@@ -10,6 +10,7 @@ import secrets
 import time
 from collections import OrderedDict
 from collections.abc import Callable
+from contextlib import ExitStack, aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -42,6 +43,7 @@ from backend.orders import REFUND_POLICY, OrderBook, make_tools
 log = logging.getLogger(__name__)
 SERVICE_ID = "a2ui-support-desk"
 MAX_REQUEST_CHARS = 2_000
+MAX_ANSWER_CHARS = 16_000
 MAX_TIMELINE = 60
 MAX_RUNS_SHOWN = 6
 DRAFT_INTERVAL = 0.15
@@ -92,6 +94,7 @@ def agent_config(
     policy: PolicyManager,
     authorizer: Callable[[str], bool],
     *,
+    checkpointer: InMemorySaver,
     adaptive: bool = True,
 ) -> AgentConfig:
     """The support agent: adaptive topology, governed tools, and a bounded loop."""
@@ -102,9 +105,7 @@ def agent_config(
         # Agloom chooses between answering directly, ReAct, and Planner per request.
         topology=TopologyConfig(pattern=("react", "planner") if adaptive else "react"),
         policy=policy,
-        checkpoint=CheckpointConfig(
-            checkpointer=InMemorySaver(), authorizer=authorizer
-        ),
+        checkpoint=CheckpointConfig(checkpointer=checkpointer, authorizer=authorizer),
         loop=LoopConfig(
             policy=LoopPolicy(max_iterations=2, max_duration=240, max_tool_calls=12)
             if adaptive
@@ -172,6 +173,7 @@ class SupportDesk:
         self._adaptive = adaptive
         self._max_sessions = max_sessions
         self._sessions: OrderedDict[str, Session] = OrderedDict()
+        self._checkpointer = InMemorySaver()
         self._store = SQLiteRuntimeStore(state_dir / "agentbarrier.db")
         self.policy = PolicyManager(
             policy=REFUND_POLICY,
@@ -196,6 +198,7 @@ class SupportDesk:
                     self.book,
                     self.policy,
                     self._owns_thread,
+                    checkpointer=self._checkpointer,
                     adaptive=self._adaptive,
                 )
             )
@@ -235,23 +238,29 @@ class SupportDesk:
     def _close_session(self, session: Session) -> None:
         self._sessions.pop(session.id, None)
         for run in session.runs.values():
-            if run.task is not None:
-                run.task.cancel()
+            task = run.task
+            if task is not None and not task.done() and not task.cancelling():
+                task.cancel()
         session.hub.close()
 
     async def close(self) -> None:
-        tasks = [
-            run.task
-            for session in self._sessions.values()
-            for run in session.runs.values()
-            if run.task is not None and not run.task.done()
-        ]
-        for session in tuple(self._sessions.values()):
-            self._close_session(session)
-        await asyncio.gather(*tasks, return_exceptions=True)
-        if self._agent is not None:
-            self._agent.close()
-        self._store.close()
+        with ExitStack() as stack:
+            stack.callback(self._store.close)
+            if self._agent is not None:
+                stack.callback(self._agent.close)
+            sessions = tuple(self._sessions.values())
+            tasks = [
+                run.task
+                for session in sessions
+                for run in session.runs.values()
+                if run.task is not None and not run.task.done()
+            ]
+            for session in sessions:
+                self._close_session(session)
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for session in sessions:
+                for run in session.runs.values():
+                    self._checkpointer.delete_thread(run.thread_id)
 
     async def handle(
         self, session: Session, name: str, context: dict[str, Any]
@@ -298,7 +307,7 @@ class SupportDesk:
         session.hub.create(run.surface_id, *views.run_surface(run.number, request))
         session.hub.update_data(views.DESK, "/request", "")
         self._notice(session, "")
-        run.task = asyncio.create_task(self._drive(session, run, agent, request))
+        self._start(session, run, agent, request)
 
     async def _approve(self, session: Session, context: dict[str, Any]) -> None:
         await self._decide(session, context, Decision.APPROVE)
@@ -336,14 +345,15 @@ class SupportDesk:
         self._set_status(session, run, "resuming")
         self._layout(session, run, approval=False, running=True)
         resume = Command(resume={approval.interrupt_id: True})
-        run.task = asyncio.create_task(self._drive(session, run, self.agent(), resume))
+        self._start(session, run, self.agent(), resume)
 
     async def _cancel(self, session: Session, context: dict[str, Any]) -> None:
         run = session.active_run()
         if run is None:
             raise DeskError("No run is in progress")
         if run.task is not None and not run.task.done():
-            run.task.cancel()
+            if not run.task.cancelling():
+                run.task.cancel()
         else:
             self._finish(session, run, "cancelled", "The run was cancelled.")
 
@@ -364,6 +374,17 @@ class SupportDesk:
             del session.runs[old.surface_id]
             session.hub.delete(old.surface_id)
 
+    def _start(
+        self, session: Session, run: Run, agent: Agent, graph_input: Any
+    ) -> None:
+        def finish_cancelled(task: asyncio.Task[None]) -> None:
+            if task.cancelled():
+                self._finish(session, run, "cancelled", "The run was cancelled.")
+
+        run.task = asyncio.create_task(self._drive(session, run, agent, graph_input))
+        # The task can be cancelled before its coroutine starts.
+        run.task.add_done_callback(finish_cancelled)
+
     async def _drive(
         self, session: Session, run: Run, agent: Agent, graph_input: Any
     ) -> None:
@@ -372,22 +393,24 @@ class SupportDesk:
         interrupts: tuple[Any, ...] = ()
         final: dict[str, Any] | None = None
         try:
-            async for mode, data in agent.astream(
-                graph_input,
-                config,
-                stream_mode=["custom", "messages", "updates", "values"],
-            ):
-                if mode == "custom":
-                    self._on_event(session, run, data)
-                elif mode == "messages":
-                    self._on_message(session, run, data[0])
-                elif mode == "updates" and isinstance(data, dict):
-                    interrupts = tuple(data.get("__interrupt__", ())) or interrupts
-                elif mode == "values" and isinstance(data, dict) and "state" in data:
-                    final = data
-        except asyncio.CancelledError:
-            self._finish(session, run, "cancelled", "The run was cancelled.")
-            raise
+            async with aclosing(
+                agent.astream(
+                    graph_input,
+                    config,
+                    stream_mode=["custom", "messages", "updates", "values"],
+                )
+            ) as stream:
+                async for mode, data in stream:
+                    if mode == "custom":
+                        self._on_event(session, run, data)
+                    elif mode == "messages":
+                        self._on_message(session, run, data[0])
+                    elif mode == "updates" and isinstance(data, dict):
+                        interrupts = tuple(data.get("__interrupt__", ())) or interrupts
+                    elif (
+                        mode == "values" and isinstance(data, dict) and "state" in data
+                    ):
+                        final = data
         except (AgloomError, ValueError, OSError) as error:
             log.exception("Support run %s failed", run.thread_id)
             self._finish(session, run, "failed", _failure(error))
@@ -431,8 +454,10 @@ class SupportDesk:
     def _finish(self, session: Session, run: Run, status: str, answer: str) -> None:
         if session.id not in self._sessions or run.surface_id not in session.hub:
             return
+        self._checkpointer.delete_thread(run.thread_id)
         run.approval = None
-        session.hub.update_data(run.surface_id, "/answer", answer)
+        run.drafts.clear()
+        session.hub.update_data(run.surface_id, "/answer", _display_answer(answer))
         self._set_status(session, run, status)
         self._layout(session, run, approval=False, running=False)
         self._refresh_orders(session)
@@ -530,11 +555,17 @@ class SupportDesk:
         text = message.text
         if not text or message.id in run.tool_messages:
             return
-        run.drafts[message.id] = run.drafts.get(message.id, "") + text
+        draft = run.drafts.get(message.id, "")
+        # Keep one extra character to distinguish an exact fit from a shortened draft.
+        remaining = MAX_ANSWER_CHARS + 1 - len(draft)
+        if remaining <= 0:
+            return
+        draft += text[:remaining]
+        run.drafts[message.id] = draft
         now = time.monotonic()
         if now - run.last_draft >= DRAFT_INTERVAL:
             run.last_draft = now
-            session.hub.update_data(run.surface_id, "/answer", run.drafts[message.id])
+            session.hub.update_data(run.surface_id, "/answer", _display_answer(draft))
 
 
 def _text(context: dict[str, Any], key: str, limit: int) -> str:
@@ -551,6 +582,12 @@ def _content(message: Any) -> str:
     if isinstance(message, BaseMessage):
         return message.text or "(empty answer)"
     return json.dumps(message) if not isinstance(message, str) else message
+
+
+def _display_answer(answer: str) -> str:
+    if len(answer) > MAX_ANSWER_CHARS:
+        return f"{answer[:MAX_ANSWER_CHARS]}\n\n[Answer shortened for display.]"
+    return answer
 
 
 def _failure(error: BaseException) -> str:

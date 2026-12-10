@@ -70,29 +70,53 @@ def test_each_area_publishes_its_own_governance() -> None:
     }
 
 
+@pytest.mark.parametrize("failing_observer", [False, True])
 def test_shutdown_releases_every_area_observer(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, failing_observer: bool
 ) -> None:
     created: list[RecordingObserver] = []
+    telemetry_shutdown: list[bool] = []
+
+    class FailingObserver(RecordingObserver):
+        def shutdown(self) -> None:
+            super().shutdown()
+            raise RuntimeError("observer shutdown failed")
 
     class RecordingTelemetry(AppTelemetry):
         def observers(self, metadata: Mapping[str, str]) -> tuple[Observer, ...]:
-            observer = RecordingObserver(metadata["application_id"])
+            application = metadata["application_id"]
+            observer = (
+                FailingObserver(application)
+                if failing_observer and application == "rca-generator"
+                else RecordingObserver(application)
+            )
             created.append(observer)
             return (observer,)
+
+        def shutdown(self) -> None:
+            telemetry_shutdown.append(True)
 
     monkeypatch.setattr(
         "backend.app.start_telemetry", lambda *_, **__: RecordingTelemetry()
     )
-    with TestClient(create_app()) as http:
-        assert http.get("/api/health").is_success
-        assert not any(observer.shut_down for observer in created)
+
+    def exercise() -> None:
+        with TestClient(create_app()) as http:
+            assert http.get("/api/health").is_success
+            assert not any(observer.shut_down for observer in created)
+
+    if failing_observer:
+        with pytest.raises(RuntimeError, match="observer shutdown failed"):
+            exercise()
+    else:
+        exercise()
     assert [observer.application_id for observer in created] == [
         "enterprise-knowledge-assistant",
         "qa-customer-chatbot",
         "rca-generator",
     ]
     assert all(observer.shut_down for observer in created)
+    assert telemetry_shutdown == [True]
 
 
 def test_cors_is_opt_in(monkeypatch: pytest.MonkeyPatch) -> None:

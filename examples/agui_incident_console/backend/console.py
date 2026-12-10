@@ -6,7 +6,8 @@ import asyncio
 import logging
 import secrets
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -80,6 +81,7 @@ def agent_config(
     policy: PolicyManager,
     authorizer: Callable[[str], bool],
     *,
+    checkpointer: InMemorySaver,
     adaptive: bool = True,
 ) -> AgentConfig:
     return AgentConfig(
@@ -89,9 +91,7 @@ def agent_config(
         # Agloom answers directly, uses ReAct, or plans first, per request.
         topology=TopologyConfig(pattern=("react", "planner") if adaptive else "react"),
         policy=policy,
-        checkpoint=CheckpointConfig(
-            checkpointer=InMemorySaver(), authorizer=authorizer
-        ),
+        checkpoint=CheckpointConfig(checkpointer=checkpointer, authorizer=authorizer),
         loop=LoopConfig(policy=LoopPolicy(max_tool_calls=20, max_duration=240)),
         observability=ObservabilityConfig(observers=[LoggingObserver()]),
     )
@@ -104,6 +104,13 @@ class Approval:
     tool: str
     arguments: dict[str, Any]
     rule: str
+
+
+@dataclass(frozen=True)
+class _Review:
+    approval: Approval
+    decision: Decision
+    reason: str | None
 
 
 @dataclass
@@ -141,7 +148,7 @@ class ConsoleRun:
     transport can call it even when the stream never starts or is abandoned.
     """
 
-    events: AsyncIterator[BaseEvent]
+    events: AsyncGenerator[BaseEvent, None]
     release: Callable[[], None]
 
 
@@ -160,6 +167,7 @@ class IncidentConsole:
         self._adaptive = adaptive
         self._max_threads = max_threads
         self._threads: OrderedDict[str, Thread] = OrderedDict()
+        self._checkpointer = InMemorySaver()
         self._store = SQLiteRuntimeStore(state_dir / "agentbarrier.db")
         self.policy = PolicyManager(
             policy=change_policy(
@@ -192,6 +200,7 @@ class IncidentConsole:
                     self.fleet,
                     self.policy,
                     self._owns,
+                    checkpointer=self._checkpointer,
                     adaptive=self._adaptive,
                 )
             )
@@ -207,6 +216,7 @@ class IncidentConsole:
             idle = next((t for t in self._threads.values() if not t.busy), None)
             if idle is None:
                 raise ConsoleError("The console is at capacity; try again shortly", 503)
+            self._checkpointer.delete_thread(idle.agloom_thread)
             del self._threads[idle.id]
         thread = Thread(secrets.token_urlsafe(18))
         self._threads[thread.id] = thread
@@ -227,23 +237,18 @@ class IncidentConsole:
             )
         agent = self.agent()
         if run.resume:
-            release = thread.acquire()
-            try:
-                graph_input: Any = await self._resume_input(thread, run)
-            except BaseException:
-                release()
-                raise
+            graph_input: str | _Review = self._review(thread, run)
         else:
             if thread.pending is not None:
                 raise ConsoleError("Resolve the pending approval before a new task")
             graph_input = _task(run)
-            release = thread.acquire()
+        release = thread.acquire()
         self._threads.move_to_end(thread.id)
         return ConsoleRun(
             self._stream(thread, run, agent, graph_input, release), release
         )
 
-    async def _resume_input(self, thread: Thread, run: RunAgentInput) -> Command:
+    def _review(self, thread: Thread, run: RunAgentInput) -> _Review:
         pending = thread.pending
         entry = next(
             (
@@ -258,39 +263,51 @@ class IncidentConsole:
         payload = entry.payload if isinstance(entry.payload, dict) else {}
         approved = entry.status == "resolved" and payload.get("approved") is True
         reason = str(payload.get("reason") or "").strip()[:500] or None
+        decision = Decision.APPROVE if approved else Decision.REJECT
+        return _Review(pending, decision, reason)
+
+    async def _resume_input(self, thread: Thread, review: _Review) -> Command:
         await asyncio.to_thread(
             self._store.decide,
-            pending.action_id,
-            Decision.APPROVE if approved else Decision.REJECT,
+            review.approval.action_id,
+            review.decision,
             decided_by="incident-console-reviewer",
-            reason=reason,
+            reason=review.reason,
         )
-        thread.rejected = thread.rejected or not approved
+        thread.rejected = thread.rejected or review.decision is Decision.REJECT
         thread.pending = None
-        return Command(resume={pending.interrupt_id: True})
+        return Command(resume={review.approval.interrupt_id: True})
 
     async def _stream(
         self,
         thread: Thread,
         run: RunAgentInput,
         agent: Agent,
-        graph_input: Any,
+        graph_input: str | _Review,
         release: Callable[[], None],
-    ) -> AsyncIterator[BaseEvent]:
-        if not isinstance(graph_input, Command):
-            thread.turns += 1
-            thread.rejected = False
-        config = {"configurable": {"thread_id": thread.agloom_thread}}
-        translator = RunTranslator(self._tools)
-        yield RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id)
+    ) -> AsyncGenerator[BaseEvent, None]:
         try:
-            async for mode, data in agent.astream(
-                graph_input,
+            translator = RunTranslator(self._tools)
+            yield RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id)
+            invocation: str | Command
+            if isinstance(graph_input, _Review):
+                invocation = await self._resume_input(thread, graph_input)
+            else:
+                if thread.turns:
+                    self._checkpointer.delete_thread(thread.agloom_thread)
+                thread.turns += 1
+                thread.rejected = False
+                invocation = graph_input
+            config = {"configurable": {"thread_id": thread.agloom_thread}}
+            source = agent.astream(
+                invocation,
                 config,
                 stream_mode=["custom", "messages", "updates", "values"],
-            ):
-                for event in translator.feed(mode, data):
-                    yield event
+            )
+            async with aclosing(source):
+                async for mode, data in source:
+                    for event in translator.feed(mode, data):
+                        yield event
             for event in translator.close():
                 yield event
             answer = content_text((translator.final or {}).get("result") or "")
@@ -375,9 +392,13 @@ class IncidentConsole:
         )
 
     async def close(self) -> None:
-        if self._agent is not None:
-            self._agent.close()
-        self._store.close()
+        try:
+            for thread in self._threads.values():
+                self._checkpointer.delete_thread(thread.agloom_thread)
+            if self._agent is not None:
+                self._agent.close()
+        finally:
+            self._store.close()
 
 
 APPROVAL_SCHEMA = {

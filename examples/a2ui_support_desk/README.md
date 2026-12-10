@@ -91,6 +91,9 @@ sequenceDiagram
 
 An approval is bound to the exact action that agentbarrier recorded. A stale
 or repeated approval is rejected.
+An in-memory checkpoint lets a paused run resume while the backend is
+running. Ending a run releases its checkpoint without removing its visible
+history or its separate SQLite policy records.
 
 ## Topology explorer
 
@@ -172,6 +175,10 @@ populated `.env`.
 
 Approvals and governed actions are recorded in a temporary directory that is
 removed on shutdown. Set `SUPPORT_DESK_STATE_DIR` to keep them.
+This is a local demo with synthetic orders, not an authenticated refund
+service. Session IDs identify browser sessions, not users or tenants, and
+approval buttons do not authenticate a reviewer. Do not expose the demo
+with real orders or payment credentials.
 
 ## API
 
@@ -181,15 +188,19 @@ removed on shutdown. Set `SUPPORT_DESK_STATE_DIR` to keep them.
 | `POST /api/sessions` | Creates a desk session and returns its ID. |
 | `GET /api/sessions/{id}` | The session's active surface, if any. |
 | `GET /api/sessions/{id}/events` | A2UI messages as server-sent events. |
-| `POST /api/sessions/{id}/actions` | An A2UI `action` message from the client. |
+| `POST /api/sessions/{id}/actions` | An A2UI `action` message from the client. If the action context includes a surface, it must match `surfaceId`. |
 | `GET /api/topologies` | The topology catalogue, Direct and the demo workers. |
 | `POST /api/explorer/runs` | Runs a task and streams NDJSON progress, then a result. |
+
+JSON POST bodies are limited to 64 KiB. Larger requests receive HTTP 413
+before JSON parsing, including when sent in chunks.
 
 ## Tests
 
 ```powershell
 uv run --frozen pytest
 cd frontend
+npm test
 npm run build
 ```
 
@@ -201,6 +212,11 @@ covers:
 - the explorer catalogue against `TopologyName`;
 - each worker topology's requirement checked against Agloom's own validation;
 - invalid combinations (422), the concurrency limit (429) and cancellation.
+
+Each session supports up to six concurrent event streams. Additional
+connections receive HTTP 429 until an existing stream closes or disconnects.
+If an explorer client disconnects, the backend closes the execution stream
+before making its run slot available again.
 
 `uv run --frozen pytest -m live` runs against the configured model. It runs
 every topology explicitly and checks that the executed topology matches the
@@ -222,6 +238,28 @@ the non-root `nginxinc/nginx-unprivileged:1.30-alpine`, with security headers an
 SSE and NDJSON streams arrive as they are produced, and re-resolves the
 `backend` service name so a recreated backend container is picked up without
 restarting nginx. The UI is served at `http://localhost:3108`.
+
+Keep this demo local. It renders only surfaces built by its own backend,
+not A2UI documents submitted by clients. The browser checks event length,
+collection size, and nesting before handing an update to the renderer.
+Support answers longer than 16,000 characters are explicitly shortened in the
+live view and in reconnect snapshots; this is a display limit, not a model
+output limit.
+
+The A2UI 0.17 renderer is written against the Zod 3 API. Patched releases of
+Zod, from 4.6.6 onward, fix
+[GHSA-mrhx-c7xc-m3w5](https://github.com/advisories/GHSA-mrhx-c7xc-m3w5)
+only in their Zod 4 core. Mitigations in this app:
+
+- An npm `overrides` entry pins every copy of Zod to a patched release.
+- Vite, TypeScript, and the Node test hook resolve A2UI's bare `zod` import to
+  that release's `zod/v3` entry point.
+- [`src/zodSizeGate.ts`](frontend/src/zodSizeGate.ts) backports the upstream
+  fix to that API: an array or set beyond its upper size bound fails before any
+  element is validated.
+
+`npm test` checks the gate against oversized and in-bounds collections. Remove the alias and
+the gate once A2UI supports a patched Zod directly.
 
 `EXPLABS_BASE_URL` is resolved inside the backend container. To use a model
 proxy that runs on the host, point it at an address the container can reach,

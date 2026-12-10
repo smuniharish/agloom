@@ -3,18 +3,17 @@
 from __future__ import annotations
 
 import os
-from collections.abc import AsyncGenerator, AsyncIterator
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator
+from contextlib import aclosing, asynccontextmanager
 from typing import Any
 
-from ag_ui.core import BaseEvent, RunAgentInput
+from ag_ui.core import RunAgentInput
 from ag_ui.encoder import EventEncoder
-from backend.desk import AnalyticsDesk, DeskError, ModelFactory
-from fastapi import FastAPI, Request
+from backend.desk import AnalyticsDesk, DeskError, DeskRun, ModelFactory
+from fastapi import Depends, FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from langchain_core.language_models import BaseChatModel
 from langchain_openai import ChatOpenAI
-from starlette.background import BackgroundTask
 
 
 def chat_model() -> BaseChatModel:
@@ -66,20 +65,30 @@ def create_app(model_factory: ModelFactory = chat_model) -> FastAPI:
     async def get_thread(thread_id: str) -> dict[str, Any]:
         return {"threadId": thread_id, "messages": desk().history(thread_id)}
 
-    @app.post("/api/agent")
-    async def run_agent(run: RunAgentInput, request: Request) -> StreamingResponse:
-        encoder = EventEncoder(accept=request.headers.get("accept"))
+    async def admit_run(run: RunAgentInput) -> AsyncGenerator[DeskRun, None]:
         admitted = desk().start(run)
+        try:
+            async with aclosing(admitted.events):
+                yield admitted
+        finally:
+            admitted.release()
 
-        async def body(stream: AsyncIterator[BaseEvent]) -> AsyncIterator[str]:
-            async for event in stream:
+    admitted_run = Depends(admit_run, scope="request")
+
+    @app.post("/api/agent")
+    async def run_agent(
+        request: Request, admitted: DeskRun = admitted_run
+    ) -> StreamingResponse:
+        encoder = EventEncoder(accept=request.headers.get("accept"))
+
+        async def body() -> AsyncGenerator[str, None]:
+            async for event in admitted.events:
                 yield encoder.encode(event)
 
         return StreamingResponse(
-            body(admitted.events),
+            body(),
             media_type=encoder.get_content_type(),
             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
-            background=BackgroundTask(admitted.release),
         )
 
     return app

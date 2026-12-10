@@ -1,10 +1,10 @@
-"""Policy store on PostgreSQL: shared approvals, idempotent effects, reconciliation.
+"""PostgreSQL policy state: approvals, receipts, and uncertain outcomes.
 
-In production, keep agentbarrier's runtime state in PostgreSQL with
-`agentbarrier.runtime.PostgresRuntimeStore` (install `agloom[postgres]`, which
-includes psycopg's bundled libpq).
-Every service instance, reviewer, and operator then share approvals,
-execution claims, and the tamper-evident receipt chain:
+`PostgresRuntimeStore` persists policy actions, decisions, execution claims,
+and receipts. The agent uses `InMemorySaver` for graph checkpoints; those do
+not survive restart. A scripted model and a simulated bank keep the example
+local. Use a disposable PostgreSQL database: this run creates and deletes its
+own schema.
 
 * A wire over $10,000 waits for approval (`APPROVAL_INTERRUPT`). A reviewer
   approves it through their own connection, and the resumed run sends the
@@ -25,9 +25,12 @@ Run (with a PostgreSQL URL in `AGLOOM_POSTGRES_URL`):
 """
 
 import os
+import re
 import uuid
 
-from _support import real_model, verified_text
+import psycopg
+from _offline import DemoModel, ModelCall, call_tool
+from _support import verified_text
 from agentbarrier import Decision
 from agentbarrier.runtime import (
     ArgumentCondition,
@@ -37,9 +40,11 @@ from agentbarrier.runtime import (
     PostgresRuntimeStore,
     RuntimePolicy,
     RuntimeReconciliation,
+    RuntimeStatus,
 )
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.memory import InMemorySaver
+from psycopg import sql
 
 from agloom import (
     APPROVAL_INTERRUPT,
@@ -53,7 +58,6 @@ from agloom import (
     create_agent,
 )
 
-SCHEMA = "agloom_examples"
 STATEMENT = "BS-4471"
 TREASURY_POLICY = RuntimePolicy(
     version="treasury-2026-10",
@@ -74,7 +78,7 @@ faults: dict[str, str] = {}
 
 
 def send_wire(transfer_id: str, beneficiary: str, amount: float) -> str:
-    """Send a bank wire. The transfer_id makes the wire idempotent."""
+    """Simulate a bank wire; the policy store tracks each transfer ID."""
     fault = faults.pop(transfer_id, None)
     if fault == "lost request":
         raise ConnectionError("the request did not reach the bank")
@@ -89,7 +93,9 @@ def new_transfer() -> tuple[str, RunnableConfig]:
     return transfer_id, {"configurable": {"thread_id": f"treasury-{transfer_id}"}}
 
 
-def approve_a_large_wire(agent: Agent, store: PostgresRuntimeStore, url: str) -> None:
+def approve_a_large_wire(
+    agent: Agent, store: PostgresRuntimeStore, url: str, schema: str
+) -> None:
     transfer_id, config = new_transfer()
     try:
         agent.invoke(
@@ -102,18 +108,25 @@ def approve_a_large_wire(agent: Agent, store: PostgresRuntimeStore, url: str) ->
     assert approval["type"] == APPROVAL_INTERRUPT, approval
     print(f"Awaiting approval: {approval['tool']} {approval['arguments']}")
 
-    reviewer = PostgresRuntimeStore(url, schema=SCHEMA)
-    reviewer.decide(approval["action_id"], Decision.APPROVE, decided_by="treasury")
-    reviewer.close()
+    action_id = approval["action_id"]
+    with PostgresRuntimeStore(url, schema=schema) as reviewer:
+        reviewer.decide(action_id, Decision.APPROVE, decided_by="treasury")
+    with PostgresRuntimeStore(url, schema=schema) as reader:
+        approved = reader.get_action(action_id)
+        assert approved.status == RuntimeStatus.APPROVED
+        assert approved.decided_by == "treasury"
 
     answer = agent.resume(config)
     print(verified_text(answer, transfer_id))
     assert wires.count(transfer_id) == 1, wires
-    receipts = store.receipts(action_id=approval["action_id"])
+    receipts = store.receipts(action_id=action_id)
+    assert receipts
     print(f"Executed once with {len(receipts)} audit receipts.")
 
 
-def reconcile_an_unknown_outcome(agent: Agent, url: str, *, booked: bool) -> None:
+def reconcile_an_unknown_outcome(
+    agent: Agent, url: str, schema: str, *, booked: bool
+) -> None:
     transfer_id, config = new_transfer()
     faults[transfer_id] = "lost confirmation" if booked else "lost request"
     try:
@@ -130,40 +143,49 @@ def reconcile_an_unknown_outcome(agent: Agent, url: str, *, booked: bool) -> Non
     print(f"Outcome unknown after {unknown['error']}: {unknown['arguments']}")
 
     # The operator checks with the bank, then records what it found.
-    operator = PostgresRuntimeStore(url, schema=SCHEMA)
-    if booked:
-        operator.reconcile(
-            unknown["action_id"],
-            RuntimeReconciliation.COMMITTED,
-            resolved_by="treasury-ops",
-            reason=f"Bank statement {STATEMENT} lists the wire.",
-            result=f"Wire {transfer_id} confirmed on bank statement {STATEMENT}.",
-        )
-    else:
-        operator.reconcile(
-            unknown["action_id"],
-            RuntimeReconciliation.NOT_COMMITTED,
-            resolved_by="treasury-ops",
-            reason="The bank has no record of the wire.",
-        )
-    operator.close()
+    with PostgresRuntimeStore(url, schema=schema) as operator:
+        if booked:
+            operator.reconcile(
+                unknown["action_id"],
+                RuntimeReconciliation.COMMITTED,
+                resolved_by="treasury-ops",
+                reason=f"Bank statement {STATEMENT} lists the wire.",
+                result=f"Wire {transfer_id} confirmed on bank statement {STATEMENT}.",
+            )
+        else:
+            operator.reconcile(
+                unknown["action_id"],
+                RuntimeReconciliation.NOT_COMMITTED,
+                resolved_by="treasury-ops",
+                reason="The bank has no record of the wire.",
+            )
 
     answer = agent.resume(config)
     print(verified_text(answer, STATEMENT if booked else transfer_id))
     assert wires.count(transfer_id) == 1, wires
 
 
-def main() -> None:
-    url = os.environ.get("AGLOOM_POSTGRES_URL")
-    if not url:
-        raise SystemExit(
-            "Set AGLOOM_POSTGRES_URL to a PostgreSQL URL, for example "
-            "postgresql://agloom@localhost:5432/agloom"
-        )
-    store = PostgresRuntimeStore(url, schema=SCHEMA, create_schema=True, migrate=True)
+def reply(call: ModelCall):
+    latest = call.messages[-1]
+    if latest.type == "tool":
+        return latest.text
+    request = re.search(
+        r"Wire \$([\d,]+) to (.+?) with transfer id (TX-[A-Z0-9]{8})", latest.text
+    )
+    assert request, latest.text
+    amount, beneficiary, transfer_id = request.groups()
+    return call_tool(
+        "send_wire",
+        transfer_id=transfer_id,
+        beneficiary=beneficiary,
+        amount=float(amount.replace(",", "")),
+    )
+
+
+def demonstrate_policy(url: str, schema: str, store: PostgresRuntimeStore) -> None:
     agent = create_agent(
         AgentConfig(
-            model=real_model(),
+            model=DemoModel(reply=reply),
             tools=[send_wire],
             topology=TopologyConfig(pattern="react"),
             policy=PolicyManager(
@@ -180,12 +202,30 @@ def main() -> None:
         )
     )
 
-    approve_a_large_wire(agent, store, url)
-    reconcile_an_unknown_outcome(agent, url, booked=True)
-    reconcile_an_unknown_outcome(agent, url, booked=False)
+    approve_a_large_wire(agent, store, url, schema)
+    reconcile_an_unknown_outcome(agent, url, schema, booked=True)
+    reconcile_an_unknown_outcome(agent, url, schema, booked=False)
     assert store.verify_receipt_chain()
     print("Receipt chain verified.")
-    store.close()
+
+
+def main() -> None:
+    url = os.environ.get("AGLOOM_POSTGRES_URL")
+    if not url:
+        raise SystemExit("Set AGLOOM_POSTGRES_URL to a disposable PostgreSQL database.")
+    schema = f"agloom_demo_{uuid.uuid4().hex}"
+    try:
+        with PostgresRuntimeStore(
+            url, schema=schema, create_schema=True, migrate=True
+        ) as store:
+            demonstrate_policy(url, schema, store)
+    finally:
+        with psycopg.connect(url) as connection:
+            connection.execute(
+                sql.SQL("DROP SCHEMA IF EXISTS {} CASCADE").format(
+                    sql.Identifier(schema)
+                )
+            )
 
 
 if __name__ == "__main__":

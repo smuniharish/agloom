@@ -766,13 +766,18 @@ class RunWorkspace:
             replaced = active.exists()
             if replaced:
                 _rename(active, backup)
+            installed = False
             try:
                 _rename(staging, active)
+                installed = True
+                _fsync_directory(active.parent)
             except BaseException:
+                if installed:
+                    _rename(active, staging)
                 if replaced:
                     _rename(backup, active)
+                _fsync_directory(active.parent)
                 raise
-            _fsync_directory(active.parent)
         finally:
             if staging.exists():
                 _remove_tree(staging)

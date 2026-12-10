@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 from ag_ui.core import RunAgentInput
 from backend.agui import RunTranslator
@@ -14,6 +15,9 @@ from backend.console import MAX_MESSAGES, ConsoleError, IncidentConsole
 from backend.ops import Fleet
 from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, AIMessageChunk, ToolMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from starlette.requests import ClientDisconnect
+from starlette.types import Message, Receive, Scope, Send
 
 from tests.conftest import ScriptedModel, call
 
@@ -133,6 +137,79 @@ def test_investigation_streams_tool_calls_text_and_state(
         e["type"] == "CUSTOM" and e["value"]["agloom_event"] == "TopologySelected"
         for e in events
     )
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("resume", [False, True])
+@pytest.mark.parametrize("send_type", ["http.response.start", "http.response.body"])
+async def test_thread_can_be_reused_when_sending_first_events_fails(
+    tmp_path: Path, resume: bool, send_type: str
+) -> None:
+    reply = AIMessage(content="An answer")
+    app = create_app(
+        lambda: ScriptedModel(replies=[rollback(), reply] if resume else [reply]),
+        adaptive=False,
+        state=tmp_path,
+    )
+
+    async def disconnect(scope: Scope, receive: Receive, send: Send) -> None:
+        scope["asgi"]["spec_version"] = "2.4"
+
+        async def interrupted(message: Message) -> None:
+            if message["type"] == "http.response.start":
+                assert message["status"] == 200
+            if message["type"] == send_type:
+                raise OSError("connection closed")
+            await send(message)
+
+        await app(scope, receive, interrupted)
+
+    async with (
+        app.router.lifespan_context(app),
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+        ) as client,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=disconnect), base_url="http://testserver"
+        ) as interrupted,
+    ):
+        thread_id = (await client.post("/api/threads")).json()["threadId"]
+        run: dict[str, Any] = {
+            "threadId": thread_id,
+            "runId": "incident-run",
+            "messages": [{"id": "u1", "role": "user", "content": "Investigate"}],
+            "state": {},
+            "tools": [],
+            "context": [],
+            "forwardedProps": {},
+        }
+        if resume:
+            initial = await client.post("/api/agent", json=run)
+            assert initial.status_code == 200
+            events = [
+                json.loads(line.removeprefix("data: "))
+                for line in initial.text.splitlines()
+                if line.startswith("data: ")
+            ]
+            (pending,) = finished(events)["outcome"]["interrupts"]
+            run["runId"] = "resumed-incident-run"
+            run["messages"] = []
+            run["resume"] = [
+                {
+                    "interruptId": pending["id"],
+                    "status": "resolved",
+                    "payload": {"approved": True},
+                }
+            ]
+        with pytest.raises(ClientDisconnect):
+            await interrupted.post("/api/agent", json=run)
+        retry = await client.post("/api/agent", json=run)
+        assert retry.status_code == 200
+        assert "RUN_FINISHED" in retry.text
+        if resume:
+            fleet = (await client.get("/api/state")).json()
+            checkout = next(s for s in fleet["services"] if s["name"] == "checkout-api")
+            assert checkout["version"] == "4.18.1"
 
 
 def approval_run(client: TestClient) -> tuple[str, dict[str, Any]]:
@@ -359,9 +436,23 @@ def test_translator_streams_chunks_and_hides_unknown_tools() -> None:
     assert translator.texts == {"m1": "Checking logs"}
 
 
-def test_abandoned_stream_releases_its_thread(tmp_path: Path) -> None:
+@pytest.mark.parametrize("graph_started", [False, True])
+def test_abandoned_stream_releases_its_thread(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, graph_started: bool
+) -> None:
     async def scenario() -> None:
         console = IncidentConsole(lambda: ScriptedModel(), state_dir=tmp_path)
+        closed = False
+
+        async def stream() -> AsyncGenerator[tuple[str, dict[str, str]], None]:
+            nonlocal closed
+            try:
+                yield "custom", {"agloom_event": "ExecutionStarted"}
+            finally:
+                closed = True
+
+        inner = stream()
+        monkeypatch.setattr(console.agent(), "astream", lambda *a, **kw: inner)
         thread_id = console.create_thread()
         body = RunAgentInput.model_validate(
             {
@@ -384,11 +475,60 @@ def test_abandoned_stream_releases_its_thread(tmp_path: Path) -> None:
             first.release()
             with pytest.raises(ConsoleError):
                 await console.start(body)
-            second.release()
+            assert (await anext(second.events)).type == "RUN_STARTED"
+            if graph_started:
+                assert (await anext(second.events)).type == "CUSTOM"
+            await second.events.aclose()
+            assert closed == graph_started
+            (await console.start(body)).release()
         finally:
+            await inner.aclose()
             await console.close()
 
     asyncio.run(scenario())
+
+
+@pytest.mark.anyio
+async def test_superseded_and_evicted_turns_release_their_checkpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    saver = InMemorySaver()
+    monkeypatch.setattr("backend.console.InMemorySaver", lambda: saver)
+    model = ScriptedModel(replies=[AIMessage(content="One"), AIMessage(content="Two")])
+    console = IncidentConsole(
+        lambda: model, state_dir=tmp_path, adaptive=False, max_threads=1
+    )
+    thread_id = console.create_thread()
+
+    def saved(turn: int) -> bool:
+        config = {"configurable": {"thread_id": f"{thread_id}:{turn}"}}
+        return saver.get_tuple(config) is not None
+
+    try:
+        for turn in (1, 2):
+            request = RunAgentInput.model_validate(
+                {
+                    "threadId": thread_id,
+                    "runId": f"r{turn}",
+                    "messages": [
+                        {"id": "u1", "role": "user", "content": "Investigate"}
+                    ],
+                    "state": {},
+                    "tools": [],
+                    "context": [],
+                    "forwardedProps": {},
+                }
+            )
+            admitted = await console.start(request)
+            events = [event async for event in admitted.events]
+            assert events[-1].type == "RUN_FINISHED"
+            assert saved(turn)
+
+        assert not saved(1)
+        assert console.create_thread() != thread_id
+        assert not saved(2)
+    finally:
+        await console.close()
 
 
 def test_oversized_message_history_is_rejected(
