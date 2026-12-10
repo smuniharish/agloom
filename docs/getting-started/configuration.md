@@ -174,7 +174,9 @@ creation: for example, a Supervisor without workers raises
 `ConfigurationError`, and an unknown breakpoint node raises
 [`CompilationError`](../api/errors.md#agloom.CompilationError).
 
-## Every field in one place
+## Combine configuration options
 
 [`examples/24_complete_configuration.py`](https://github.com/smuniharish/agloom/blob/master/examples/24_complete_configuration.py)
-builds agents that together use every `AgentConfig` field.
+combines tool approvals, checkpoints, feedback, and metrics in a local
+support-agent demo with a scripted model. Its temporary and in-memory
+backends do not provide restart recovery.

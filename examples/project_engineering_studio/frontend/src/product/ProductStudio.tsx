@@ -175,10 +175,21 @@ export function ProductStudio() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    authenticatedFetch(`${API}/projects`).then((response) => response.json()).then((items: Project[]) => {
-      setProjects(items);
-      setSelected(items[0] ?? null);
-    }).catch(() => setError("The studio API is unavailable."));
+    const controller = new AbortController();
+    authenticatedFetch(`${API}/projects`, { signal: controller.signal }).then(async (response) => {
+      if (!response.ok) throw new Error(`The studio API is unavailable (HTTP ${response.status}).`);
+      const items: Project[] = await response.json();
+      if (!Array.isArray(items)) throw new Error("The studio API returned an invalid project list.");
+      if (!controller.signal.aborted) {
+        setProjects(items);
+        setSelected(items[0] ?? null);
+      }
+    }).catch((cause) => {
+      if (!controller.signal.aborted) {
+        setError(cause instanceof Error ? cause.message : "The studio API is unavailable.");
+      }
+    });
+    return () => controller.abort();
   }, []);
 
   useEffect(() => {
@@ -292,7 +303,7 @@ export function ProductStudio() {
         </aside>
         <section className="workspace panel">
           <span className="section-label">BOUNDED BUILD</span>
-          <h2>{selected?.name ?? "Loading specification…"}</h2>
+          <h2>{selected?.name ?? (error ? "No project selected" : "Loading specification…")}</h2>
           <p className="objective">{selected?.objective}</p>
           <div className="criteria">
             {selected?.acceptance_criteria.map((criterion) => (
@@ -304,7 +315,7 @@ export function ProductStudio() {
             <textarea id="objective" value={objective} onChange={(event) => setObjective(event.target.value)} />
             <button type="submit" disabled={running || !selected}>{running ? "Loop running…" : "Start bounded build →"}</button>
           </form>
-          {error && <p className="error">{error}</p>}
+          {error && <p className="error" role="alert">{error}</p>}
         </section>
       </section>
       {run && (

@@ -1,0 +1,11 @@
+flowchart LR
+  request(["Request"]) --> mode{"How much coordination is needed?"}
+  mode --> direct("DIRECT<br/><small>One model call</small>")
+  mode --> tools("ReAct<br/><small>Reason and call tools</small>")
+  mode --> stages("Pipeline / Planner<br/><small>Fixed stages or dependency waves</small>")
+  mode --> team("Supervisor / Swarm / Blackboard<br/><small>Delegate, hand off, or share findings</small>")
+  mode --> review("Reflection<br/><small>Draft, review, and revise</small>")
+  mode --> hybrid("Hybrid<br/><small>Compose multiple patterns</small>")
+
+  class request api
+  class direct,tools,stages,team,review,hybrid model

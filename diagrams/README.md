@@ -3,19 +3,18 @@
 Mermaid sources for the diagrams in the documentation and the README. Each
 `<name>.mmd` file is rendered twice into `docs/assets/diagrams/`:
 
-- `<name>-light.png` on a white background, for Material's light scheme.
-- `<name>-dark.png` on a transparent background, for Material's dark (slate) scheme.
+- `<name>-light.png` on a white background, for the documentation site's light scheme.
+- `<name>-dark.png` on a transparent background, for its dark (slate) scheme.
 
-Docs pages show both variants and let Material pick one:
+Zensical picks the variant that matches the active color scheme:
 
 ```markdown
 ![Alt text](../assets/diagrams/<name>-light.png#only-light)
 ![Alt text](../assets/diagrams/<name>-dark.png#only-dark)
 ```
 
-The README is rendered on PyPI and GitHub, so it links the light PNG with an
-absolute URL:
-`https://raw.githubusercontent.com/smuniharish/agloom/master/docs/assets/diagrams/<name>-light.png`.
+The five public diagrams cover the architecture, request lifecycle,
+execution patterns, tool governance, and objective-driven execution.
 
 ## Render and check
 
@@ -24,7 +23,7 @@ uses only the standard library.
 
 ```bash
 python scripts/render_diagrams.py                     # render every diagram
-python scripts/render_diagrams.py --only topology-react architecture
+python scripts/render_diagrams.py --only execution-patterns architecture
 python scripts/render_diagrams.py --check             # verify without rendering
 ```
 
@@ -44,7 +43,7 @@ the download fails behind a corporate TLS proxy, set `NODE_USE_SYSTEM_CA=1`.
 ## Style
 
 `mermaid-light.json` and `mermaid-dark.json` hold the whole visual design: fonts,
-spacing, the palette (Material's indigo, matching `zensical.toml`), and the CSS for
+spacing, the indigo palette from `zensical.toml`, and the CSS for
 the semantic classes below. Sources assign classes only and never set colors, so
 one source renders correctly in both themes.
 
@@ -70,8 +69,7 @@ Guidelines:
 
 - Show public API names and concepts only: never private modules, internal
   helpers, or private configuration keys.
-- Use the real graph node names in topology diagrams, such as
-  `worker_<i>_<name>`, so they match `interrupt_before` and `interrupt_after`.
+- Show decisions callers need to understand, not graph node names.
 - Keep labels short and use `<small>` for secondary text. Keep diagrams at most
   about 900 px wide (the script prints each size and flags wider ones), so text
   stays legible in the docs column.

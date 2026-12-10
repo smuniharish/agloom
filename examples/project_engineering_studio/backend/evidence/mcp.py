@@ -18,7 +18,7 @@ WORKSPACE = APP_ROOT / "workspace" / "evidence"
 FILESYSTEM_SERVER = "evidence-filesystem"
 EVERYTHING_SERVER = "evidence-everything"
 BROWSER_SERVER = "evidence-browser"
-FILESYSTEM_PACKAGE = "@modelcontextprotocol/server-filesystem@2026.8.31"
+FILESYSTEM_PACKAGE = "@modelcontextprotocol/server-filesystem@2.4.2"
 EVERYTHING_PACKAGE = "@modelcontextprotocol/server-everything@2026.8.31"
 BRIDGE_CLIENT = Path(__file__).resolve().with_name("browser_bridge_client.py")
 

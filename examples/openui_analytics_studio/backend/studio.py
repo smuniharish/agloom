@@ -7,7 +7,8 @@ import logging
 import secrets
 import uuid
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -100,7 +101,7 @@ class StudioRun:
     transport can call it even when the stream never starts or is abandoned.
     """
 
-    events: AsyncIterator[dict[str, Any]]
+    events: AsyncGenerator[dict[str, Any], None]
     release: Callable[[], None]
 
 
@@ -166,19 +167,21 @@ class AnalyticsStudio:
         text: str,
         context: str,
         release: Callable[[], None],
-    ) -> AsyncIterator[dict[str, Any]]:
+    ) -> AsyncGenerator[dict[str, Any], None]:
         run_id = uuid.uuid4().hex
         translator = StreamTranslator(self._tools)
-        yield {"type": "run_started", "threadId": thread.id, "runId": run_id}
         try:
+            yield {"type": "run_started", "threadId": thread.id, "runId": run_id}
             task = _task(thread.messages, text, context)
-            async for mode, data in agent.astream(
+            source = agent.astream(
                 task,
                 {"configurable": {"thread_id": f"{thread.id}:{run_id}"}},
                 stream_mode=["custom", "messages", "values"],
-            ):
-                for event in translator.feed(mode, data):
-                    yield event
+            )
+            async with aclosing(source):
+                async for mode, data in source:
+                    for event in translator.feed(mode, data):
+                        yield event
             answer = translator.answer()
             if not answer:
                 reason = translator.termination or "no final answer"

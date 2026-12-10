@@ -6,7 +6,8 @@ import json
 import logging
 import secrets
 from collections import OrderedDict
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncGenerator, Callable
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -112,7 +113,7 @@ class DeskRun:
     transport can call it even when the stream never starts or is abandoned.
     """
 
-    events: AsyncIterator[BaseEvent]
+    events: AsyncGenerator[BaseEvent, None]
     release: Callable[[], None]
 
 
@@ -187,17 +188,19 @@ class AnalyticsDesk:
         text: str,
         context: str,
         release: Callable[[], None],
-    ) -> AsyncIterator[BaseEvent]:
+    ) -> AsyncGenerator[BaseEvent, None]:
         translator = RunTranslator(self._tools)
-        yield RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id)
         try:
-            async for mode, data in agent.astream(
+            yield RunStartedEvent(thread_id=run.thread_id, run_id=run.run_id)
+            source = agent.astream(
                 _task(thread.messages, text, context),
                 {"configurable": {"thread_id": f"{thread.id}:{run.run_id}"}},
                 stream_mode=["custom", "messages", "updates", "values"],
-            ):
-                for event in translator.feed(mode, data):
-                    yield event
+            )
+            async with aclosing(source):
+                async for mode, data in source:
+                    for event in translator.feed(mode, data):
+                        yield event
             for event in translator.close():
                 yield event
             result = (translator.final or {}).get("result")

@@ -122,9 +122,11 @@ export function subscriber(on: Handlers): AgentSubscriber {
       ])
     },
     onTextMessageContentEvent: ({ event, textMessageBuffer }) => {
+      // The SDK calls subscribers before updating its buffers.
+      const text = textMessageBuffer + event.delta
       on.update((items) =>
         patch(items, event.messageId, (item) =>
-          item.kind === 'assistant' ? { ...item, text: textMessageBuffer } : item,
+          item.kind === 'assistant' ? { ...item, text } : item,
         ),
       )
     },
@@ -142,9 +144,10 @@ export function subscriber(on: Handlers): AgentSubscriber {
       ])
     },
     onToolCallArgsEvent: ({ event, toolCallBuffer }) => {
+      const args = toolCallBuffer + event.delta
       on.update((items) =>
         patch(items, event.toolCallId, (item) =>
-          item.kind === 'tool' ? { ...item, args: toolCallBuffer } : item,
+          item.kind === 'tool' ? { ...item, args } : item,
         ),
       )
     },

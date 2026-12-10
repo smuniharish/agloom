@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import asyncio
+from collections.abc import AsyncGenerator
+from contextlib import aclosing
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,9 +15,12 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
+from starlette.requests import ClientDisconnect
+from starlette.types import Message
 
 from backend.auth import OIDCAuthenticator, Principal, StaticAuthenticator
 from backend.product.store import MemoryStudioStore
+from backend.streaming import event_stream_response
 from tests.product.conftest import AUTHORIZATION, TEST_PRINCIPAL
 from tests.product.support import create_product_app, memory_services, scripted
 
@@ -41,6 +47,48 @@ class TokenMapAuthenticator:
         if token not in {"tenant-a", "tenant-b"}:
             raise HTTPException(401, "invalid bearer token")
         return Principal("user-1", token)
+
+
+@pytest.mark.parametrize("spec_version", ["2.3", "2.4"])
+async def test_event_stream_disconnect_closes_frames_in_the_streaming_task(
+    spec_version: str,
+) -> None:
+    body_sent = asyncio.Event()
+    cleaned_in_streaming_task = False
+
+    async def frames() -> AsyncGenerator[str, None]:
+        nonlocal cleaned_in_streaming_task
+        owner = asyncio.current_task()
+        try:
+            yield "data: {}\n\n"
+        finally:
+            resumed = asyncio.Event()
+            asyncio.get_running_loop().call_soon(resumed.set)
+            await resumed.wait()
+            cleaned_in_streaming_task = asyncio.current_task() is owner
+
+    async def send(message: Message) -> None:
+        if message["type"] == "http.response.body":
+            assert message["body"] == b"data: {}\n\n"
+            if spec_version == "2.4":
+                raise OSError("connection closed")
+            body_sent.set()
+            await asyncio.Future()
+
+    async def receive() -> Message:
+        await body_sent.wait()
+        return {"type": "http.disconnect"}
+
+    async with aclosing(frames()) as body:
+        response = event_stream_response(body)
+        scope = {"type": "http", "asgi": {"spec_version": spec_version}}
+        async with asyncio.timeout(5):
+            if spec_version == "2.4":
+                with pytest.raises(ClientDisconnect):
+                    await response(scope, receive, send)
+            else:
+                await response(scope, receive, send)
+        assert cleaned_in_streaming_task
 
 
 def test_health_ready_and_missing_resources(tmp_path: Path) -> None:

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from typing import Protocol
 
 from fastapi import APIRouter, HTTPException
@@ -71,11 +72,13 @@ class LazyRunner[R: Closeable]:
 
     def close(self) -> None:
         """Close the runner, which stops its observers, or stop them directly."""
-        if self._runner is not None:
-            self._runner.close()
-        else:
-            for observer in reversed(self.observers):
-                observer.shutdown()
-        if self.policy is not None:
-            self.policy.store.close()
+        runner, policy, observers = self._runner, self.policy, self.observers
         self._runner, self.policy, self.observers = None, None, ()
+        with ExitStack() as stack:
+            if policy is not None:
+                stack.callback(policy.store.close)
+            if runner is not None:
+                stack.callback(runner.close)
+            else:
+                for observer in observers:
+                    stack.callback(observer.shutdown)

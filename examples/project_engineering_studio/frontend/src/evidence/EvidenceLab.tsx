@@ -1,5 +1,6 @@
 import {FormEvent, useEffect, useRef, useState} from "react";
 import keycloak, {authenticatedFetch, streamSse} from "../auth";
+import {reconcileRunEvent} from "./runStream";
 import "./evidence.css";
 
 const API="/api/evidence";
@@ -26,7 +27,6 @@ type RunEvent = {
   progress?:number; quality?:number; action?:string; run?:Run;
 };
 
-const STREAM_END=new Set(["awaiting_approval","completed","failed","cancelled"]);
 const ACTIVE=new Set(["queued","running"]);
 function pct(value:number){return `${Math.round(value*100)}%`}
 const delay=(ms:number)=>new Promise(resolve=>setTimeout(resolve,ms));
@@ -48,7 +48,7 @@ export function EvidenceLab(){
     const controller=new AbortController();
     let mounted=true;
     setBusy(true);
-    authenticatedFetch(`${API}/runs/${runId}`).then(async response=>{
+    authenticatedFetch(`${API}/runs/${runId}`,{signal:controller.signal}).then(async response=>{
       if(response.status===403||response.status===404){
         sessionStorage.removeItem(savedRunKey);
         throw new Error("Saved run is no longer available for this account.");
@@ -60,31 +60,38 @@ export function EvidenceLab(){
       .finally(()=>{if(mounted)setBusy(false)});
     return ()=>{mounted=false;controller.abort()};
   },[savedRunKey]);
-  async function pollRun(runId:string){
+  async function readRun(runId:string,signal?:AbortSignal):Promise<Run>{
+    const response=await authenticatedFetch(`${API}/runs/${runId}`,{signal});
+    if(!response.ok) throw new Error(await response.text());
+    return response.json();
+  }
+  async function pollRun(runId:string,signal?:AbortSignal){
     for(;;){
-      const response=await authenticatedFetch(`${API}/runs/${runId}`);
-      if(!response.ok) throw new Error(await response.text());
-      const current:Run=await response.json();
+      const current=await readRun(runId,signal);
+      signal?.throwIfAborted();
       setRun(current);
       if(!ACTIVE.has(current.execution_status)) return current;
       await delay(1500);
     }
   }
   function streamRun(runId:string,controller=new AbortController()){
+    const {signal}=controller;
     return new Promise<Run>((resolve,reject)=>{
-      streamSse(`${API}/runs/${runId}/events`,(event:RunEvent)=>{
+      streamSse(`${API}/runs/${runId}/events`,async(event:RunEvent)=>{
         if(event.id!==undefined)lastEventId.current=String(event.id);
         setEvents(current=>[...current.slice(-49),event]);
-        if(event.run)setRun(event.run);
-        if(STREAM_END.has(event.type)){
+        const update=await reconcileRunEvent(event,()=>readRun(runId,signal));
+        if(!update||signal.aborted)return;
+        setRun(update.current);
+        if(update.finished){
+          resolve(update.current);
           controller.abort();
-          if(event.run)resolve(event.run);else pollRun(runId).then(resolve,reject);
         }
-      },controller.signal,lastEventId.current).then(()=>{
-        if(controller.signal.aborted)reject(new DOMException("Run stream closed","AbortError"));
+      },signal,lastEventId.current).then(()=>{
+        if(signal.aborted)reject(signal.reason);
       }).catch(cause=>{
-        if(controller.signal.aborted)reject(cause);
-        else pollRun(runId).then(resolve,reject);
+        if(signal.aborted)reject(cause);
+        else pollRun(runId,signal).then(resolve,reject);
       });
     });
   }

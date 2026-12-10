@@ -166,5 +166,7 @@ jobs:
         run: uv run --no-sync pytest -m postgres
       - run: npm ci --no-audit --no-fund
         working-directory: examples/${{ matrix.app }}/frontend
+      - run: npm test --if-present
+        working-directory: examples/${{ matrix.app }}/frontend
       - run: npm run build
         working-directory: examples/${{ matrix.app }}/frontend

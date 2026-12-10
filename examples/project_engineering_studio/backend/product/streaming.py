@@ -6,7 +6,7 @@ import asyncio
 import json
 import threading
 from collections import defaultdict
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator
 from typing import Any, Protocol
 from uuid import UUID
 
@@ -65,7 +65,7 @@ class RunEventBroker:
 
     async def stream(
         self, run_id: UUID, *, principal: Principal, after: int = 0
-    ) -> AsyncIterator[str]:
+    ) -> AsyncGenerator[str, None]:
         """Yield SSE frames after `after` until a terminal event is sent."""
         loop = asyncio.get_running_loop()
         wake = asyncio.Event()

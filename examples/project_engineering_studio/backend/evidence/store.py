@@ -216,7 +216,7 @@ class Repository(Protocol):
         self, run_id: UUID, event_type: str, payload: Mapping[str, Any]
     ) -> dict[str, Any]: ...
     async def read_events(
-        self, run_id: UUID, after: int = 0
+        self, run_id: UUID, after: int = 0, *, limit: int | None = None
     ) -> list[dict[str, Any]]: ...
 
 
@@ -928,14 +928,16 @@ class EvidenceStore:
             raise RuntimeError("the run event was not stored")
         return _event(row[0], event_type, payload, row[1])
 
-    async def read_events(self, run_id: UUID, after: int = 0) -> list[dict[str, Any]]:
+    async def read_events(
+        self, run_id: UUID, after: int = 0, *, limit: int | None = None
+    ) -> list[dict[str, Any]]:
         async with self.connection() as db:
             rows = await (
                 await db.execute(
                     """SELECT sequence, event_type, payload, created_at FROM run_events
                        WHERE tenant_id=%s AND run_id=%s AND sequence > %s
-                       ORDER BY sequence""",
-                    (current_principal().tenant_id, run_id, after),
+                       ORDER BY sequence LIMIT %s""",
+                    (current_principal().tenant_id, run_id, after, limit),
                 )
             ).fetchall()
         return [_event(row[0], row[1], row[2], row[3]) for row in rows]

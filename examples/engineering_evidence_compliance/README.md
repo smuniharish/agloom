@@ -14,6 +14,8 @@ is idempotent.
 
 This is a demo, not legal or release advice. The policies in
 `data/policies.json` and the documents in `workspace/changes/` are fictional.
+A published verdict records a decision against those configured policies;
+it does not establish regulatory compliance.
 
 ## Architecture
 

@@ -6,7 +6,7 @@ import asyncio
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable, Generator
 from typing import Any, TypedDict
 
 import pytest
@@ -17,6 +17,7 @@ from agentbarrier.runtime import (
     RuntimePolicy,
     SQLiteRuntimeStore,
 )
+from agxai import XAIRuntime
 from langchain.agents.middleware import AgentMiddleware, TodoListMiddleware
 from langchain_core.callbacks import BaseCallbackHandler, CallbackManager
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -766,16 +767,25 @@ class TestCapabilities:
     async def test_async_execution(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
+        event_loop_thread = threading.get_ident()
+
         class AsyncService:
             async def ainvoke(self, value: Any) -> str:
+                assert threading.get_ident() == event_loop_thread
                 return f"async {value}"
 
         class SyncService:
             def invoke(self, value: Any) -> str:
+                assert threading.get_ident() != event_loop_thread
                 return f"sync {value}"
 
         async def coroutine(value: Any) -> str:
+            assert threading.get_ident() == event_loop_thread
             return f"coroutine {value}"
+
+        def sync_function(value: Any) -> str:
+            assert threading.get_ident() != event_loop_thread
+            return f"function {value}"
 
         agent = create_agent(
             AgentConfig(
@@ -786,6 +796,7 @@ class TestCapabilities:
                         "async_service": AsyncService(),
                         "sync_service": SyncService(),
                         "coroutine": coroutine,
+                        "sync_function": sync_function,
                         "inert": object(),
                     }
                 ),
@@ -798,6 +809,7 @@ class TestCapabilities:
         assert await agent.aexecute_capability("async_service", 1) == "async 1"
         assert await agent.aexecute_capability("sync_service", 2) == "sync 2"
         assert await agent.aexecute_capability("coroutine", 3) == "coroutine 3"
+        assert await agent.aexecute_capability("sync_function", 4) == "function 4"
         with pytest.raises(CapabilityResolutionError, match="not executable"):
             await agent.aexecute_capability("inert")
         with pytest.raises(CapabilityResolutionError, match="not registered"):
@@ -1240,6 +1252,32 @@ class TestCallbacksAndNesting:
         assert observer.flushed == 2
         assert observer.closed == 1
 
+    def test_close_releases_observers_when_explainability_flush_fails(
+        self, model: Callable[..., ScriptedChatModel], monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        observer = CallbackObserver()
+        runtime = XAIRuntime(application_id="agloom-tests")
+
+        async def fail_flush() -> None:
+            raise RuntimeError("explainability flush failed")
+
+        monkeypatch.setattr(runtime, "flush", fail_flush)
+        try:
+            agent = create_agent(
+                AgentConfig(
+                    model=model(echo),
+                    observability=ObservabilityConfig(
+                        observers=[observer], explainability=runtime
+                    ),
+                )
+            )
+            with pytest.raises(RuntimeError, match="explainability flush failed"):
+                agent.close()
+            assert observer.flushed == 1
+            assert observer.closed == 1
+        finally:
+            runtime.run_sync(runtime.close())
+
     def test_agent_inside_a_parent_graph_keeps_its_own_thread(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
@@ -1331,6 +1369,66 @@ class TestEdgeCases:
             list(agent.stream("hi"))
         assert events.names[-1] == EventName.EXECUTION_FAILED
         assert list(agent.transform(iter([]))) == []
+
+    def test_closing_stream_closes_graph_iterator(
+        self,
+        model: Callable[..., ScriptedChatModel],
+        events: EventLog,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        agent = create_agent(
+            AgentConfig(
+                model=model(echo), observability=ObservabilityConfig(observers=[events])
+            )
+        )
+        closed = threading.Event()
+
+        def graph_stream() -> Generator[tuple[tuple[()], str], None, None]:
+            try:
+                yield (), "first update"
+            finally:
+                closed.set()
+
+        inner = graph_stream()
+        monkeypatch.setattr(agent._runner.graph, "stream", lambda *a, **kw: inner)
+        outer = agent.stream("hi")
+        try:
+            assert next(outer) == "first update"
+            outer.close()
+            assert closed.is_set()
+            assert events.names[-1] == EventName.EXECUTION_CANCELLED
+        finally:
+            inner.close()
+
+    async def test_closing_async_stream_waits_for_graph_iterator_cleanup(
+        self,
+        model: Callable[..., ScriptedChatModel],
+        events: EventLog,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        agent = create_agent(
+            AgentConfig(
+                model=model(echo), observability=ObservabilityConfig(observers=[events])
+            )
+        )
+        closed = asyncio.Event()
+
+        async def graph_stream() -> AsyncGenerator[tuple[tuple[()], str], None]:
+            try:
+                yield (), "first update"
+            finally:
+                closed.set()
+
+        inner = graph_stream()
+        monkeypatch.setattr(agent._runner.agraph, "astream", lambda *a, **kw: inner)
+        outer = agent.astream("hi")
+        try:
+            assert await anext(outer) == "first update"
+            await outer.aclose()
+            assert closed.is_set()
+            assert events.names[-1] == EventName.EXECUTION_CANCELLED
+        finally:
+            await inner.aclose()
 
     async def test_async_stream_failures_and_empty_transform(
         self, model: Callable[..., ScriptedChatModel]

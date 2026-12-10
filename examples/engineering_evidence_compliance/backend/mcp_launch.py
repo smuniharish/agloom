@@ -28,7 +28,7 @@ class ServerKind(StrEnum):
 PACKAGES: dict[ServerKind, tuple[str, str, str]] = {
     ServerKind.FILESYSTEM: (
         "@modelcontextprotocol/server-filesystem",
-        "2026.8.31",
+        "2.4.2",
         "mcp-server-filesystem",
     ),
     ServerKind.EVERYTHING: (

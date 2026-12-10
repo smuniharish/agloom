@@ -206,14 +206,25 @@ maintainer publishes it.
   Enterprise Agent Workbench (Enterprise Knowledge Assistant, QA Customer
   Chatbot, RCA Generator), Engineering Evidence and Compliance (Web
   Compliance Auditor, Engineering Change Investigator), and the Project
-  Engineering Studio (Autonomous Product Studio, Continuous Evidence Lab). No
-  workflow, endpoint, screen, or test was dropped;
-  `examples/CONSOLIDATION_MATRIX.md` maps every original item to its new
-  location. CI now runs every reference application's tests and frontend
-  build.
+  Engineering Studio (Autonomous Product Studio, Continuous Evidence Lab).
+  Together with four protocol demos, there are seven reference applications.
+  CI runs each application's backend tests and frontend build.
 
 ### Fixed
 
+- RetrievalLoom capability routers wait for in-flight routes and eviction
+  cleanup before closing their collections. Shutdown rejects new routes and
+  can be retried after interruption or a collection cleanup failure.
+- `Agent.close()` shuts down observers even if the explainability flush fails;
+  it still reports the original error to the caller.
+- Closing an Agloom stream early closes its underlying graph stream immediately
+  rather than relying on generator finalization.
+- The A2UI Support Desk rejects actions whose context identifies a different
+  surface and only subscribes to events when streaming starts.
+- Project Engineering Studio restores the previous release if syncing the
+  publication swap reports an error.
+- The AG-UI console and OpenUI/AG-UI studio display the current streamed
+  delta; single-chunk answers no longer disappear from the incident console.
 - Calling a consequential tool or capability synchronously when it only runs
   asynchronously (an `async def` tool, the A2A remote tool, or the sandbox
   tool) raises `CapabilityResolutionError` before the action is recorded,

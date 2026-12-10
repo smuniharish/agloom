@@ -6,24 +6,10 @@
     "mermaid-light.json": "e77f7be6ba50f6169e1a32f41131ebb087bc8fc9ed1f3798d9a1e14690c8ea33"
   },
   "diagrams": {
-    "action-lifecycle": "a8f2b1fe6c976c4e133e2bea39147275e4611e450b33326acb1ae9131e28752c",
-    "architecture": "a3ec1b3df6b70a6b9a6f496866cf7e4824dcff5b72719ee373a595dd1788f533",
-    "capability-routing": "ed1b2896e94ff1def4d4d9fb5c81aa2eb74c83bb25761624dbcacf8001fc0372",
-    "execution-selection": "46c4742d7a8f194b16cc182859f2ce3b16821d992d7eaaa81d1ad6791d39b93a",
-    "inner-outer-loop": "8d055bc2a439a6c8c579b26212d59bdbf05cf9815dd289d30d01ec2fb8b9686c",
-    "loop-state-machine": "ee19ee519e8d1c8a9cbb95b888f4713f8d73ee34d7efb556b408f9f267df3729",
-    "middleware-pipeline": "28a82c54e5f7fd9034e3ce1d9d72de734901fa063548d1f21381d2b5ed4479f0",
-    "observability-flow": "01cfc72ada9ae4c1938d2f626a70761ee4cf961eff458bd4f490d2f5db2a1896",
-    "policy-enforcement": "fa8a1c70531f251250e621e0a1842ab111a9da1b02089ec5784e7c1eecb5db4e",
-    "recursion-bounds": "a006bdfa7fb2713cc27f508119a5cfdcbf0a9f7a06332e27774b04acd374fc72",
-    "request-lifecycle": "5cb371a51b8b1ad4460036a422cd9e24adf610889f56ca5e4e98914e60322a96",
-    "topology-blackboard": "22f549a179ff08a5e1eafa03a798747c0a2a115f8bff46aebff7ba7ef729dc10",
-    "topology-hybrid": "c286c4003471c0cfb1df716af19cc6fcf740ced2542d110e4c657fb9eaae6f66",
-    "topology-pipeline": "1914a91f4d25efb2d03e42f08430679ca4d51ea1b92ca19bb1c1c558c22ed0d8",
-    "topology-planner": "c743ea7cc0a0e3eeaab3fb3ada6a4db937476a671d6a99c98b015cc95636bed9",
-    "topology-react": "14e2a50ea6be866f7cb8504b14a9e155ecec98c426b0fdc556d47e0581f0db9f",
-    "topology-reflection": "de6800dbe0ae12baf2a8d302a6def87cf17e2df0dc44e478d0dccd38ee67a4f0",
-    "topology-supervisor": "56f89887628af5ef4f000aa4f40d64cde75603252fe6d355557f89213a2175cd",
-    "topology-swarm": "7bcc1f83d833e16efe867dea2dbe9e273d7bfd955cb1e6e731fc5b0731e038c6"
+    "architecture": "e51c38d9e665a734c649cbf89361749e60de61227b09d889c3e9e3470c796806",
+    "execution-patterns": "7465533b9c2953b9ca26b6a8f284b06e7b8d72d4316736afe1c4cb887f9abf29",
+    "inner-outer-loop": "214a1248b87a02fd04ae8b2575edbf9eb5b702a48d4fa45fa66811f2ed759111",
+    "policy-enforcement": "915ffc1fddacd4f3fe7715de35c1c69467e3e1c69a650e7dcf0a6afaf418ef8e",
+    "request-lifecycle": "27e845bddbd3a29c600b35fe463f58e84fad3471079cc7c40f8822c1391c3d90"
   }
 }

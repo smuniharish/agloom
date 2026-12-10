@@ -12,6 +12,7 @@ from ..streaming import KEEP_ALIVE, encode_event
 # The stream ends on these events; after a reviewer decides, the client
 # reconnects with `Last-Event-ID` to follow the resumed run.
 STREAM_END = frozenset({"awaiting_approval", "completed", "failed", "cancelled"})
+EVENT_PAGE_SIZE = 500
 
 
 class EventLog(Protocol):
@@ -20,7 +21,7 @@ class EventLog(Protocol):
     ) -> dict[str, Any]: ...
 
     async def read_events(
-        self, run_id: UUID, after: int = 0
+        self, run_id: UUID, after: int = 0, *, limit: int | None = None
     ) -> list[dict[str, Any]]: ...
 
 
@@ -50,7 +51,9 @@ class RunEventBroker:
     async def stream(self, run_id: UUID, after: int = 0) -> AsyncGenerator[str, None]:
         idle = 0.0
         while True:
-            events = await self.log.read_events(run_id, after=after)
+            events = await self.log.read_events(
+                run_id, after=after, limit=EVENT_PAGE_SIZE
+            )
             for event in events:
                 yield self.encode(event)
                 after = int(event["id"])
@@ -58,6 +61,8 @@ class RunEventBroker:
                     return
             if events:
                 idle = 0.0
+                if len(events) == EVENT_PAGE_SIZE:
+                    continue
             else:
                 idle += self.poll_interval
                 if idle >= self.keepalive_interval:

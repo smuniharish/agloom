@@ -6,8 +6,6 @@ learn. This page covers what middleware wraps, tools that middleware
 contributes, the BehaviorWeave and ContextSage integrations, and how to
 compose middleware.
 
-![Middleware pipeline](../assets/diagrams/middleware-pipeline-light.png#only-light)
-![Middleware pipeline](../assets/diagrams/middleware-pipeline-dark.png#only-dark)
 
 ## What middleware wraps
 

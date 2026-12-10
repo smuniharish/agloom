@@ -30,12 +30,17 @@ log = logging.getLogger(__name__)
 VERSION = "1.0"
 VALIDATION = STRICT_VALIDATION.model_copy(update={"allow_orphan_components": True})
 CATALOG_ID = BasicCatalog().catalog_id
+MAX_EVENT_STREAMS = 6
 Message = dict[str, Any]
 Component = dict[str, Any]
 
 
 class A2uiProtocolError(RuntimeError):
     """A message the backend produced is not valid A2UI."""
+
+
+class StreamCapacityError(RuntimeError):
+    """The session already has its maximum number of open event streams."""
 
 
 @dataclass
@@ -89,6 +94,7 @@ class SurfaceHub:
         self._surfaces: dict[str, Surface] = {}
         self._subscribers: set[Subscriber] = set()
         self._subscriber_limit = subscriber_limit
+        self._closed = False
         self._validator = MessageProcessor(
             [BasicCatalog()],
             options=MessageProcessorOptions(validation_config=VALIDATION),
@@ -166,9 +172,17 @@ class SurfaceHub:
             }
 
     def subscribe(self) -> Subscriber:
+        if self._closed:
+            subscriber = Subscriber(self._subscriber_limit)
+            subscriber.closed = True
+            return subscriber
+        if len(self._subscribers) >= MAX_EVENT_STREAMS:
+            raise StreamCapacityError("Too many event streams for this session")
         subscriber = Subscriber(self._subscriber_limit)
         for message in self.snapshot():
-            subscriber.offer(message)
+            if not subscriber.offer(message):
+                log.error("A2UI snapshot exceeded the subscriber queue capacity")
+                break
         self._subscribers.add(subscriber)
         return subscriber
 
@@ -176,6 +190,9 @@ class SurfaceHub:
         self._subscribers.discard(subscriber)
 
     def close(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
         for subscriber in tuple(self._subscribers):
             subscriber.offer(None)
         self._subscribers.clear()
@@ -185,6 +202,6 @@ class SurfaceHub:
         if errors := self._validator.process_messages_with_errors(message):
             raise A2uiProtocolError(str(errors[0]["error"]))
         for subscriber in tuple(self._subscribers):
-            if not subscriber.offer(message):
+            if not subscriber.closed and not subscriber.offer(message):
+                # Keep its slot until the response closes, even if writes are blocked.
                 log.warning("Dropping an A2UI subscriber that fell behind")
-                self._subscribers.discard(subscriber)

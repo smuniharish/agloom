@@ -1,10 +1,8 @@
 # Architecture
 
-This page describes Agloom at the level you need to adopt and operate it: the
-main components, what happens during a request, where trust boundaries lie, and
-how the runtime behaves in production. Everything Agloom builds is a standard
-LangChain or LangGraph construct, so what you know about those libraries still
-applies.
+Agloom composes LangChain agents and LangGraph workflows inside your
+application. The application owns the model, policies, storage, and
+external service connections.
 
 ![Agloom architecture](../assets/diagrams/architecture-light.png#only-light)
 ![Agloom architecture](../assets/diagrams/architecture-dark.png#only-dark)
@@ -19,8 +17,8 @@ applies.
 | **Execution selection** | Chooses DIRECT or one topology for the request | [`TopologyConfig`](../api/agent.md#agloom.TopologyConfig) |
 | **Topologies** | Eight bounded multi-step structures in which tool-capable workers run | `TopologyConfig` and [`ExecutionLimits`](../api/models.md#agloom.ExecutionLimits) |
 | **Middleware** | Your LangChain `AgentMiddleware`, applied to every tool-capable worker | `AgentConfig(middleware=[...])` |
-| **Policy** | Allows, denies, or requires approval for every tool call; runs consequential tools at most once per business key and replays their results | [`PolicyManager`](../api/policy.md#agloom.PolicyManager) |
-| **Checkpointer** | Persists conversations, pauses, and loop iterations | [`CheckpointConfig`](../api/agent.md#agloom.CheckpointConfig) |
+| **Policy** | Allows, denies, or requires approval for governed tool calls; records and reconciles consequential actions | [`PolicyManager`](../api/policy.md#agloom.PolicyManager) |
+| **Checkpointer** | Keeps conversations and paused runs; restart recovery needs a durable backend | [`CheckpointConfig`](../api/agent.md#agloom.CheckpointConfig) |
 | **Observers** | Receive runtime events for logs, traces, and metrics | [`ObservabilityConfig`](../api/agent.md#agloom.ObservabilityConfig) |
 
 ## Request lifecycle
@@ -33,11 +31,12 @@ applies.
    anything runs.
 2. **Routing.** The capabilities relevant to the request are selected from the
    catalog. Tools the policy always denies are never offered.
-3. **Selection.** A pinned topology runs directly. Otherwise a structured task
+3. **Selection.** A pinned topology runs without task analysis. Otherwise a structured task
    analysis chooses DIRECT or the lightest suitable topology, within your
    allow-list. See [Execution selection](../concepts/execution-selection.md).
-4. **Execution.** DIRECT makes one model call. A topology runs its workers;
-   each tool call passes through your middleware and then the policy.
+4. **Execution.** DIRECT makes one model call. A topology coordinates model
+   calls and tools; application middleware and a configured policy govern
+   tool execution.
 5. **Assessment.** Loop Engineering evaluates the result against the objective
    and decides to complete, run another iteration, pause, or stop. The default
    policy is one-shot.
@@ -46,8 +45,8 @@ applies.
    waits for a person, or raises the failure. `invoke_loop` returns a
    [`LoopResult`](../api/loop.md#agloom.LoopResult) with the full loop state.
 
-Every step emits a [runtime event](../concepts/observability.md) that observers
-and the LangGraph custom stream receive.
+Observers and the custom stream can receive
+[runtime events](../concepts/observability.md) as requests progress.
 
 ## Trust boundaries
 
@@ -68,17 +67,17 @@ and the LangGraph custom stream receive.
 
 ## Operational characteristics
 
-- **Sync and async parity.** Every operation has an async variant. Agents that
-  use MCP servers, refresh, or feedback integrations require the async API,
-  because those components are bound to an event loop.
+- **Async integrations.** Use the async API for agents with async-only
+  components, including MCP, refresh, feedback, and retrieval routing.
 - **Conversation memory.** With a checkpointer, each `thread_id` keeps its
   conversation: send only the new user message on every turn. See
   [Memory and checkpoints](../concepts/memory.md).
 - **Strict serialization.** Agloom checkpoints only JSON-compatible values and
   LangChain messages, so it runs with LangGraph strict serialization
   (`LANGGRAPH_STRICT_MSGPACK=true`).
-- **Cooperative cancellation.** `agent.stop()` cancels every active invocation
-  at the next model call, tool call, or step.
+- **Cooperative cancellation.** `agent.stop()` asks active invocations to
+  stop at a runtime boundary. It does not preempt blocking code or remote
+  work; those operations need their own deadlines and cleanup.
 - **Bounded execution.** Depth, child executions, parallelism, plan length,
   handoffs, iterations, tool calls, and time are limited. See
   [Limits and recursion](../concepts/limits.md).

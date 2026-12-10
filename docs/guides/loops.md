@@ -244,7 +244,7 @@ observers and the `custom` stream mode; see
 | `examples/36_loop_topology_adaptation.py` | Changing topology between iterations |
 | `examples/37_loop_feedback.py` | Human and evaluator feedback |
 | `examples/38_loop_context.py` | The context carried between iterations |
-| `examples/39_loop_long_running.py` | A long-running objective |
+| `examples/39_loop_long_running.py` | In-process progress and cooperative cancellation |
 
 See [Examples](../examples/index.md) for how to run them.
 

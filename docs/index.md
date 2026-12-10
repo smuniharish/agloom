@@ -8,9 +8,9 @@ hide:
 # Agloom
 
 <p class="agloom-tagline">Build and operate autonomous agent systems with adaptive
-execution and orchestration. Agloom chooses the right execution structure for
-every request, checks every tool call against an explicit policy, and keeps
-working until the <em>objective</em> is met, within budgets you set.</p>
+execution and orchestration. Agloom can choose an execution structure for
+each request, apply policy to governed tool calls, and make progress toward
+an <em>objective</em> within budgets you set.</p>
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Why Agloom](why-agloom.md){ .md-button }
@@ -36,10 +36,9 @@ answer = agent.invoke("Order A-1042 arrived damaged. Refund it if it qualifies."
 print(answer.content)
 ```
 
-For each request, Agloom decides how much structure the work needs. A request
-that needs no tools runs DIRECT, as one model call. A request that needs tools,
-decomposition, specialists, or review runs in one of eight bounded topologies.
-Policies, budgets, checkpoints, and telemetry apply the same way in every case.
+With automatic selection, Agloom analyzes the request and chooses DIRECT (one
+model call) or a topology. You can pin a topology when the workflow is known.
+Policies govern configured tools; checkpointing and telemetry are opt-in.
 
 ![Agloom architecture](assets/diagrams/architecture-light.png#only-light)
 ![Agloom architecture](assets/diagrams/architecture-dark.png#only-dark)
@@ -62,9 +61,9 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
 
     ---
 
-    Allow, deny, or require approval for every tool call. Consequential tools
-    run at most once per business key, replay their results, and leave audit
-    receipts.
+    Allow, deny, or require approval for configured tool calls. Consequential
+    tools can replay recorded results by business key. Unknown outcomes need
+    reconciliation.
 
     [:octicons-arrow-right-24: Policies and approvals](concepts/policies.md)
 
@@ -73,7 +72,7 @@ Policies, budgets, checkpoints, and telemetry apply the same way in every case.
     ---
 
     Loop Engineering evaluates the objective, adapts within budgets, and stops
-    with a typed reason. One-shot by default, at no extra cost.
+    with a typed reason. The default is one-shot.
 
     [:octicons-arrow-right-24: Loop Engineering](concepts/loop-engineering.md)
 

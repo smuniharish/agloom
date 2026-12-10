@@ -5,7 +5,9 @@ makes governed changes to a fleet. Every run is streamed to the browser over
 the [AG-UI](https://docs.ag-ui.com) protocol. Production changes pause the run
 for human approval and resume it once approved or rejected. The app has a
 FastAPI backend and a React + TypeScript frontend that uses `@ag-ui/client`.
-Fleet data is synthetic and kept in memory.
+Fleet data is synthetic and kept in memory. Approvals demonstrate an
+interrupt and resume flow, not reviewer authentication. Do not connect this
+demo to a real fleet without application-owned identity and authorization.
 
 ## What it demonstrates
 
@@ -48,6 +50,11 @@ flowchart LR
 The frontend contains no incident logic. It sends only the latest user message
 (each task is a fresh agent run; the backend reads nothing else) and resume
 decisions as AG-UI run input, and renders the events it receives.
+The backend keeps checkpoints in memory for the latest task in each thread,
+so it can resume an approval while still running. Starting a new task or
+evicting a thread removes the old checkpoints. SQLite policy records are separate.
+If a resume request disconnects before its first event is sent, the pending
+approval remains available for retry.
 
 ## How a run maps to AG-UI
 
@@ -150,12 +157,15 @@ an unknown thread, 409 while a run is active or an approval is pending (unless
 the request resumes it), 422 for an empty task, one longer than 2,000
 characters or more than 50 input messages, and 503 when the model is not
 configured. Other server errors return a generic 500 without details.
+A disconnect closes the active run stream and releases the thread's run slot.
+Pending approvals and changes already applied are not cleared by a disconnect.
 
 ## Tests
 
 ```powershell
 uv run --frozen pytest
 cd frontend
+npm test
 npm run build
 ```
 
@@ -169,6 +179,9 @@ and tool-call events, a final `RUN_FINISHED` or `RUN_ERROR`) and covers:
 - an allowed staging change and a denied oversized scale-up;
 - a production change under a non-canonical service name, which is denied;
 - request validation, model failures and an exhausted tool budget.
+
+The frontend test uses the pinned AG-UI client to verify that the conversation
+shows all assistant text and tool argument deltas.
 
 `uv run --frozen pytest -m live` runs the rollback scenario against the
 configured model, approves it and checks that the fleet changed.

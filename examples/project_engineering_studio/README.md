@@ -75,7 +75,8 @@ governance policy, store, MCP setup, and router.
   unless it still matches the approved fingerprint, copies exactly those files
   to a staging directory, re-checks each file's hash, fsyncs, then swaps it in
   with renames while the previous version is kept as a backup until the swap
-  succeeds; an interrupted publication is rolled back or completed on the next
+  is synced where supported. If the swap or sync reports a failure, the
+  previous release is restored; an interrupted publication is recovered on the next
   open/publish. A per-project lock (Postgres advisory lock, shared by every
   worker) serializes publications.
 - Stale releases: each run records the fingerprint of the active release it
@@ -177,8 +178,16 @@ scoped to the tenant, and IDs from another tenant return 404.
 | POST | `/api/evidence/runs/{id}/cancel` | cancel |
 | POST | `/api/evidence/runs/{id}/decision` | approve or reject the publication |
 
+Disconnecting from either event stream does not cancel the run. Reconnect
+with `Last-Event-ID` to continue reading from the persisted event log. Replays
+load events in bounded pages rather than loading the entire backlog at once.
+When Evidence Lab reloads, it checks the current run before stopping at a
+replayed approval. A previous approval remains visible in the event history
+without reopening a review or replacing a published result.
+
 The `validation-executor` service exposes `GET /health` and `POST /execute`
-on the internal sandbox network only.
+on the internal sandbox network only. Each frontend check runs a build or
+test after preparing the dependencies; setup alone is not a validation result.
 
 ## Run with containers
 
@@ -199,14 +208,17 @@ containers the model gateway defaults to
 `http://host.containers.internal:4000/v1`. Scale workers with
 `podman compose up --scale worker=3`.
 
-Every service runs as a non-root user with all capabilities dropped (the
-browser keeps only `SYS_CHROOT` for Chromium's sandbox) and
-`no-new-privileges`; the API, worker, executor, and browser have read-only
-root filesystems. The browser container holds only its bridge token and sits
-on internal networks shared with the worker plus an egress network shared only
-with `target-site`.
+The API, worker, validation executor, and browser run as non-root users with
+read-only root filesystems and `no-new-privileges`. These services drop all
+Linux capabilities except `SYS_CHROOT` for the browser's Chromium sandbox.
+The browser receives its bridge token, not model or database credentials.
+It shares a control network with the worker and an egress network with
+`target-site`. These restrictions do not apply to every supporting service;
+for example, the Compose stack uses Keycloak's development mode.
 
 ## Run locally
+
+Use Node.js 24 for the frontend and the local MCP servers.
 
 ```powershell
 uv sync --python 3.14

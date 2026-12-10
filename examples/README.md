@@ -1,14 +1,8 @@
 # Examples
 
-Runnable examples for every Agloom feature, and seven complete reference
-applications. Every script runs against a real OpenAI-compatible chat model and
-checks the facts in its answer, so a passing run shows the feature working end
-to end.
-
-[`FEATURE_COVERAGE.md`](FEATURE_COVERAGE.md) maps every feature to its
-implementation, example, tests and verification evidence.
-[`DEPENDENCY_AUDIT.md`](DEPENDENCY_AUDIT.md) lists the reference applications'
-dependencies and why each one is used.
+Start with a standalone script or a reference app. The
+[capability map](FEATURE_COVERAGE.md) distinguishes runnable demonstrations,
+reference applications, documentation, and test-only cases.
 
 ## Run the scripts
 
@@ -16,26 +10,27 @@ dependencies and why each one is used.
    dependency groups include everything the examples need:
 
    ```bash
-   uv sync
+   uv sync --locked
    ```
 
-2. Copy `.env.example` to `.env` and set `EXPLABS_API_KEY`, `EXPLABS_BASE_URL`,
-   and `EXPLABS_MODEL` for any OpenAI-compatible endpoint that supports tool
-   calling and structured output. The examples read `.env`; variables already
-   set in the environment take precedence.
-
-3. Run any example:
+2. Try a credential-free example:
 
    ```bash
-   uv run python examples/01_direct.py
+   uv run python examples/03_planner.py
    ```
 
-`44_policy_postgres.py` and `47_postgres_checkpointer.py` also need a
-PostgreSQL URL in `AGLOOM_POSTGRES_URL`. `23_observability.py` sends traces to
-Langfuse when `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY`, and
-`LANGFUSE_BASE_URL` are set.
+3. Check the prerequisites before trying the others:
 
-To run every script as a test, use `uv run pytest tests/test_examples.py -m network`.
+   | Examples | Prerequisites |
+   | --- | --- |
+   | 03, 05, 07–10, 15, 18, 21, 24, 32, 34, 39, 48, 49, 51, 52 | Scripted models; no external service |
+   | 44 and 47 | Disposable PostgreSQL database in `AGLOOM_POSTGRES_URL`; no model credentials |
+   | 50 | Rootless Podman connection in `AGLOOM_PODMAN_CONNECTION` with the image named in the script |
+   | Other numbered examples | Copy `.env.example` to `.env` and set `EXPLABS_API_KEY`, `EXPLABS_BASE_URL`, and `EXPLABS_MODEL` for an OpenAI-compatible endpoint supporting tools and structured output |
+
+Run `uv run pytest tests/test_examples.py` to check example structure and run
+the offline scripts. After configuring a service or backend, add `-m network`
+to run the corresponding service-dependent examples.
 
 ## Execution modes and topologies
 
@@ -60,23 +55,28 @@ To run every script as a test, use `uv run pytest tests/test_examples.py -m netw
 |---|---|
 | [`13_mcp.py`](13_mcp.py) | MCP: tools, resources, and prompts from MCP servers through an app-owned runtime. |
 | [`14_context.py`](14_context.py) | Context management: ContextSage summarizes long histories without losing facts. |
-| [`15_feedback.py`](15_feedback.py) | Human feedback: corrections on a thread reach the agent's next run. |
+| [`15_feedback.py`](15_feedback.py) | Human feedback: submit a correction, apply it on the next run, and resolve it. Uses in-memory storage. |
 | [`16_behavior.py`](16_behavior.py) | Behavior guardrails: BehaviorWeave stops runaway tool use and the loop obeys. |
 | [`17_refresh.py`](17_refresh.py) | Fresh sources: refresh-engine re-indexes changed data when the loop needs it. |
 | [`18_explainability.py`](18_explainability.py) | Explainability: opt-in capture of what the agent did, for audit and explanation. |
 | [`19_structured_output.py`](19_structured_output.py) | Structured output: validated Pydantic objects from any Agloom agent. |
 | [`45_capability_routing.py`](45_capability_routing.py) | Capability routing: show each request only the capabilities it needs. |
+| [`48_triage_middleware.py`](48_triage_middleware.py) | Match registered skills, clarify the request, admit or refuse a tool call, and parse its output. |
+| [`49_retrieval_routing.py`](49_retrieval_routing.py) | Ground answers in local documents and rank the available tools. |
+| [`50_sandbox.py`](50_sandbox.py) | Use a fixed command inside a network-disabled sandbox. |
+| [`51_a2a_round_trip.py`](51_a2a_round_trip.py) | Serve an authenticated A2A endpoint and call it as another agent's tool. |
+| [`52_evidence_extensions.py`](52_evidence_extensions.py) | Customize registry, router, strategy, topology, loop evaluation, and observation. |
 
 ## Persistence, people, and operations
 
 | Example | Shows |
 |---|---|
 | [`20_hitl.py`](20_hitl.py) | Human in the loop: review tool calls before they run; breakpoints for debugging. |
-| [`21_checkpoint_resume.py`](21_checkpoint_resume.py) | Checkpoints: conversation memory that survives restarts. |
+| [`21_checkpoint_resume.py`](21_checkpoint_resume.py) | Restore conversation history in a new agent from a reopened SQLite database. |
 | [`22_streaming.py`](22_streaming.py) | Streaming: model tokens and Agloom events as they happen. |
 | [`23_observability.py`](23_observability.py) | Observability: events to logs, metrics, plain callables, and Langfuse. |
-| [`24_complete_configuration.py`](24_complete_configuration.py) | A complete, production-style configuration in one place. |
-| [`47_postgres_checkpointer.py`](47_postgres_checkpointer.py) | PostgreSQL checkpointer: durable threads that any worker can resume. |
+| [`24_complete_configuration.py`](24_complete_configuration.py) | Integrated support agent with temporary policy state and in-memory checkpoints, feedback, and metrics. |
+| [`47_postgres_checkpointer.py`](47_postgres_checkpointer.py) | Verify checkpoint identity and resume a thread in a separate process. |
 
 ## Loop Engineering
 
@@ -89,14 +89,14 @@ To run every script as a test, use `uv run pytest tests/test_examples.py -m netw
 | [`29_loop_replan.py`](29_loop_replan.py) | Change the approach when a validator rejects the result. |
 | [`30_loop_refresh.py`](30_loop_refresh.py) | When progress stalls, refresh sources before giving up. |
 | [`31_loop_stagnation.py`](31_loop_stagnation.py) | Stop early when repeated attempts make no progress. |
-| [`32_loop_budget.py`](32_loop_budget.py) | Limits on tool calls, iterations, and active time. |
+| [`32_loop_budget.py`](32_loop_budget.py) | Deterministic tool-call and iteration limits. |
 | [`33_loop_human_intervention.py`](33_loop_human_intervention.py) | Pause the loop for a person, resume with their decision. |
-| [`34_loop_checkpoint_resume.py`](34_loop_checkpoint_resume.py) | A stopped loop continues in a new process where it left off. |
+| [`34_loop_checkpoint_resume.py`](34_loop_checkpoint_resume.py) | A new agent resumes a stopped loop from SQLite in the same process. |
 | [`35_loop_recursive.py`](35_loop_recursive.py) | Each iteration may fan out into bounded child executions. |
 | [`36_loop_topology_adaptation.py`](36_loop_topology_adaptation.py) | Switch the execution structure when results fall short. |
 | [`37_loop_feedback.py`](37_loop_feedback.py) | Evaluator feedback steers iterations and is recorded for review. |
 | [`38_loop_context.py`](38_loop_context.py) | Each iteration sees the previous result, within bounds. |
-| [`39_loop_long_running.py`](39_loop_long_running.py) | Stream progress while a multi-iteration job runs. |
+| [`39_loop_long_running.py`](39_loop_long_running.py) | Stream multi-iteration progress and stop cooperatively; no restart recovery. |
 
 ## Policy Manager
 
@@ -106,7 +106,7 @@ To run every script as a test, use `uv run pytest tests/test_examples.py -m netw
 | [`41_policy_approval.py`](41_policy_approval.py) | Pause for a human, then run at most once, or never. |
 | [`42_policy_custom_rules.py`](42_policy_custom_rules.py) | Bring your own rules as Python objects or versioned JSON files ([`policies/`](policies/)). |
 | [`43_policy_mcp.py`](43_policy_mcp.py) | Govern MCP tools, resources, and prompts like local tools. |
-| [`44_policy_postgres.py`](44_policy_postgres.py) | Shared approvals, idempotent effects, and reconciliation on PostgreSQL. |
+| [`44_policy_postgres.py`](44_policy_postgres.py) | Persistent policy decisions and receipts with process-local graph checkpoints. |
 
 ## Reference applications
 
