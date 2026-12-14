@@ -1,8 +1,7 @@
 # Quickstart
 
-This page builds your first agent: install Agloom, point it at an
-OpenAI-compatible model, create an agent with one tool, invoke it, see how
-Agloom chose to run each request, and pin a topology.
+Build a shipping-status agent with one tool. You'll see how it handles a
+greeting and a request that needs a lookup, then pin a topology.
 
 ## 1. Install
 
@@ -18,10 +17,10 @@ Agloom chose to run each request, and pin a topology.
     uv add agloom langchain-openai
     ```
 
-The commands above install the published package. To follow this guide with
-the unreleased 3.0.0 code, use the [development checkout](installation.md#install-the-package)
-instead. See [Installation](installation.md) for supported Python versions
-and extras.
+The commands above install the published package. The examples on this page
+use the unreleased 3.0.0 API. Run them from the
+[development checkout](installation.md#install-the-package) and use
+[Installation](installation.md) to check supported Python versions and extras.
 
 ## 2. Configure the model
 
@@ -90,9 +89,9 @@ Order A-1002 is in transit and is arriving on 8 October.
 ```
 
 For each request, Agloom first analyzes the task against the available tools.
-The greeting needs no tools, so it runs **DIRECT**: one plain model call. The
-order question needs `order_status`, so it runs the **ReAct** topology, which
-calls the tool and answers.
+After analysis, the greeting runs **DIRECT**: one model call with no tools.
+The order question needs `order_status`, so it runs the **ReAct** topology,
+which calls the tool and answers.
 
 `invoke` accepts text, LangChain messages, or a mapping with `messages`, and
 returns an `AIMessage` (or a mapping with `messages` for mapping input). Every

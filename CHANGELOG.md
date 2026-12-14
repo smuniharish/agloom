@@ -415,6 +415,9 @@ maintainer publishes it.
 
 ### Security
 
+- The default A2A task store now isolates tasks by tenant and user name, so
+  matching user names in different tenants no longer share tasks. Checkpoint
+  IDs are unchanged.
 - Provider-native tools, such as tool definitions passed as dictionaries that
   the model provider executes itself, are governed. They are never offered to
   a run whose tools are withheld (`tools_withheld()` and direct execution).

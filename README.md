@@ -10,11 +10,13 @@ iterate toward an objective within limits you set.
 
 ## What you can do
 
-- Run simple requests in one model call or use a planner, supervisor,
-  pipeline, or another [execution pattern](https://agloom.readthedocs.io/en/latest/concepts/topologies/).
+- After an analysis call, answer a simple request with one model call or
+  choose a planner, supervisor, pipeline, or another
+  [execution pattern](https://agloom.readthedocs.io/en/latest/concepts/topologies/).
+  Pin a pattern to skip analysis when you know how the request should run.
 - [Allow, deny, or require approval](https://agloom.readthedocs.io/en/latest/concepts/policies/)
   for governed tool calls. Record consequential actions and reconcile unknown
-  outcomes without blindly replaying them.
+  outcomes without repeating the action.
 - [Evaluate progress](https://agloom.readthedocs.io/en/latest/concepts/loop-engineering/),
   pause for a person, and continue a checkpointed run. Restart recovery
   requires a durable checkpointer.
@@ -29,8 +31,8 @@ Use Python 3.12, 3.13, or 3.14. The published package is available from PyPI:
 pip install agloom
 ```
 
-The `master` branch documents **3.0.0 development**, which is not published.
-To run its examples, clone this repository, then run:
+The Quickstart and examples below use **3.0.0**, which is not yet on PyPI.
+To try them, clone this repository and run the following from the checkout:
 
 ```bash
 uv sync --locked --all-extras --all-groups
@@ -38,9 +40,10 @@ uv sync --locked --all-extras --all-groups
 
 ## Quickstart
 
-Set `OPENAI_API_KEY` and `OPENAI_MODEL` for this example. The development
-environment includes `langchain-openai`; install that provider package
-separately in a standalone application.
+Set `OPENAI_API_KEY` and `OPENAI_MODEL`. Save the snippet as `quickstart.py`
+in the checkout and run `uv run python quickstart.py`. The development
+environment includes `langchain-openai`; install that package separately
+in a standalone application.
 
 ```python
 import os

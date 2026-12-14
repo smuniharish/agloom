@@ -23,8 +23,10 @@ from a2a.types import (
     AgentSkill,
     Artifact,
     ContentTypeNotSupportedError,
+    GetTaskRequest,
     InvalidAgentResponseError,
     InvalidRequestError,
+    ListTasksRequest,
     Message,
     Part,
     Role,
@@ -32,6 +34,7 @@ from a2a.types import (
     StreamResponse,
     Task,
     TaskArtifactUpdateEvent,
+    TaskNotFoundError,
     TaskState,
     TaskStatus,
     TaskStatusUpdateEvent,
@@ -493,6 +496,33 @@ async def test_official_handler_and_in_process_path_use_sdk_request_semantics(
     assert agent.calls[0][0] == "request through SDK handler"
 
 
+async def test_default_handler_isolates_tasks_for_same_user_in_different_tenants(
+    policy: PolicyManager,
+) -> None:
+    handler = create_a2a_handler(_Agent(policy), policy, _card())  # type: ignore[arg-type]
+    owner = _caller(tenant="engineering")
+    other_tenant = _caller(tenant="support")
+    try:
+        result = await invoke_in_process(
+            handler,
+            SendMessageRequest(message=_user_message(Part(text="Review this report"))),
+            owner,
+        )
+        assert isinstance(result, Task)
+        query = GetTaskRequest(id=result.id)
+        list_query = ListTasksRequest()
+        assert await handler.on_get_task(query, owner) == result
+        own_page = await handler.on_list_tasks(list_query, owner)
+        assert [task.id for task in own_page.tasks] == [result.id]
+
+        with pytest.raises(TaskNotFoundError):
+            await handler.on_get_task(query, other_tenant)
+        other_page = await handler.on_list_tasks(list_query, other_tenant)
+        assert not other_page.tasks
+    finally:
+        await handler.aclose()
+
+
 async def test_handler_accepts_an_application_owned_task_store(
     policy: PolicyManager,
 ) -> None:
@@ -505,6 +535,7 @@ async def test_handler_accepts_an_application_owned_task_store(
     )
     try:
         assert isinstance(handler, DefaultRequestHandler)
+        assert handler.task_store is task_store
     finally:
         await handler.aclose()
 
@@ -1264,8 +1295,6 @@ async def test_remote_agent_rejects_unauthenticated_http_callers(
 async def test_remote_tasks_are_isolated_between_authenticated_users(
     policy: PolicyManager,
 ) -> None:
-    from a2a.types import GetTaskRequest
-
     card = _remote_card()
     handler = create_a2a_handler(_Agent(policy), policy, card)  # type: ignore[arg-type]
     app = _app(handler, card)

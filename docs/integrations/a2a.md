@@ -70,9 +70,17 @@ is exactly `True` allows the call. `allow_anonymous=True` disables the
 authentication check for trusted, private deployments.
 
 Each A2A conversation runs on its own Agloom thread derived from the tenant,
-the caller's user name, and the A2A `context_id`, so two callers that reuse the
-same `context_id` never share checkpoints. The SDK task store is also scoped
-to the caller: another user's task is reported as not found.
+the caller's user name, and the A2A `context_id`. The default task store also
+uses both tenant and user name: lists include only that caller's tasks, and
+other tasks are reported as not found. If you supply a task store, enforce
+the same isolation there.
+
+The SDK's default Starlette context builder uses `request.user.display_name`
+as the user name and leaves the tenant empty. Use a stable identifier for
+each authenticated user. For a multi-tenant deployment, set `tenant` from
+the verified identity in a custom `context_builder` when mounting the SDK
+routes. Apply any per-route access rules before dispatch: `authorize=` checks
+agent execution and cancellation, while the task store scopes task lookups.
 
 Conversation history needs a checkpointer on the agent
 (`CheckpointConfig(checkpointer=..., authorizer=...)`); with a durable one,

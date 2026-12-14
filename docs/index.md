@@ -7,10 +7,9 @@ hide:
 
 # Agloom
 
-<p class="agloom-tagline">Build and operate autonomous agent systems with adaptive
-execution and orchestration. Agloom can choose an execution structure for
-each request, apply policy to governed tool calls, and make progress toward
-an <em>objective</em> within budgets you set.</p>
+<p class="agloom-tagline">Run LangChain agents with a workflow that fits each
+request. Set rules for tool calls and use budgets to limit how long agents
+work toward an <em>objective</em>.</p>
 
 [Get started](getting-started/quickstart.md){ .md-button .md-button--primary }
 [Why Agloom](why-agloom.md){ .md-button }
@@ -20,11 +19,9 @@ an <em>objective</em> within budgets you set.</p>
 
 ## What is Agloom?
 
-Agloom is a package for the intelligent execution and orchestration of
-autonomous AI agents. It provides adaptive execution, orchestration, tool
-governance, and operational capabilities for complex agent systems. You
-describe an agent in one [`AgentConfig`](api/agent.md#agloom.AgentConfig): a
-chat model, your tools, and optional policies, budgets, and integrations.
+Agloom is a Python library that runs inside your application. Describe an
+agent in one [`AgentConfig`](api/agent.md#agloom.AgentConfig): your chat
+model and tools, plus any policies, budgets, or integrations you need.
 [`create_agent`](api/agent.md#agloom.create_agent) returns the agent, which is
 a standard LangChain `Runnable` and composes with the code you already have.
 
@@ -36,9 +33,11 @@ answer = agent.invoke("Order A-1042 arrived damaged. Refund it if it qualifies."
 print(answer.content)
 ```
 
-With automatic selection, Agloom analyzes the request and chooses DIRECT (one
-model call) or a topology. You can pin a topology when the workflow is known.
-Policies govern configured tools; checkpointing and telemetry are opt-in.
+With automatic selection, Agloom makes a model call to analyze the request,
+then answers it with one model call (DIRECT) or runs a multi-step workflow
+(a topology). Pin a topology to skip analysis when you know which workflow
+you need. Policies govern configured tools; checkpointing and telemetry are
+opt-in.
 
 ![Agloom architecture](assets/diagrams/architecture-light.png#only-light)
 ![Agloom architecture](assets/diagrams/architecture-dark.png#only-dark)

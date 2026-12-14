@@ -51,7 +51,8 @@ Observers and the custom stream can receive
 ## Trust boundaries
 
 - **Trusted instructions** come only from `system_prompt` and your topology
-  configuration, such as worker and stage instructions.
+  configuration, such as worker and stage instructions, and from reviewed
+  skills registered for `SkillsMiddleware`.
 - **Input messages** may contain only user and assistant turns. System and tool
   messages are rejected, so callers cannot inject instructions or forge tool
   results.

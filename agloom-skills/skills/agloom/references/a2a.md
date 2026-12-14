@@ -31,8 +31,10 @@ app = Starlette(
   async) runs for authenticated callers; only `True` allows the call.
   `allow_anonymous=True` disables the check for trusted private deployments.
 - Each conversation runs on a thread derived from tenant, user name, and the
-  A2A `context_id`; callers never share checkpoints, and the SDK task store
-  hides other users' tasks.
+  A2A `context_id`. The default task store scopes tasks to tenant and user
+  name. On multi-tenant hosts, set the verified tenant and a stable user
+  identifier in the SDK call context. Application-owned task stores must
+  enforce the same isolation.
 - `push_notifications=True` on the card needs both `push_config_store=` and
   `push_sender=`; otherwise `ConfigurationError`.
 - The executor accepts and returns text parts only.

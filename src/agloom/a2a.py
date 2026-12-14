@@ -353,7 +353,8 @@ def create_a2a_handler(
 
     ``create_jsonrpc_routes(handler, "/a2a")``
 
-    The default in-memory task store scopes tasks to the authenticated user.
+    The default in-memory task store scopes tasks to the tenant and user name
+    in the call context. A supplied task store owns its isolation policy.
     Push notifications, plugins (for example the SDK's
     ``a2a.plugins.otel.OpenTelemetryPlugin`` for W3C trace propagation), and
     task persistence are delegated to the SDK unchanged.
@@ -377,7 +378,11 @@ def create_a2a_handler(
     )
     return DefaultRequestHandler(
         agent_executor=executor,
-        task_store=task_store if task_store is not None else InMemoryTaskStore(),
+        task_store=(
+            task_store
+            if task_store is not None
+            else InMemoryTaskStore(owner_resolver=_scope_id)
+        ),
         agent_card=agent_card,
         push_config_store=push_config_store,
         push_sender=push_sender,
@@ -635,8 +640,12 @@ def _response_text(response: object) -> str:
 
 
 def _thread_id(call_context: ServerCallContext, context_id: str) -> str:
+    return _scope_id(call_context, context_id)
+
+
+def _scope_id(call_context: ServerCallContext, *parts: str) -> str:
     scope = json.dumps(
-        [call_context.tenant, call_context.user.user_name, context_id],
+        [call_context.tenant, call_context.user.user_name, *parts],
         separators=(",", ":"),
     )
     return "a2a:" + hashlib.sha256(scope.encode()).hexdigest()
