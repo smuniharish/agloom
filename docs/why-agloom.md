@@ -68,11 +68,12 @@ observability stack.
 
 ## When Agloom fits
 
-Choose Agloom when an application serves varied requests, some of which need
-real orchestration; when tool calls have business consequences that must be
-allowed, approved, run at most once, and reconciled when their outcome is unknown; when long-running work must stop
-for auditable reasons; or when you need one consistent runtime across local
-tools, services, and MCP servers.
+Choose Agloom if some requests need several steps and others need only a
+model response. It also fits applications that need approval for certain
+tool calls, explicit reasons for stopping long-running work, or a shared
+runtime for local tools, services, and MCP servers. Agloom runs consequential
+actions at most once automatically per business key. It can replay a recorded
+result and holds unknown outcomes for reconciliation.
 
 ## Next steps
 

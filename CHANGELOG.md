@@ -220,6 +220,9 @@ maintainer publishes it.
 
 ### Fixed
 
+- The observability stack's `apps` profile no longer supplies a default
+  Workbench review token. Feedback resolution stays disabled until a token
+  is explicitly configured.
 - RetrievalLoom capability routers wait for in-flight routes and eviction
   cleanup before closing their collections. Shutdown rejects new routes and
   can be retried after interruption or a collection cleanup failure.

@@ -40,7 +40,9 @@ flowchart LR
    `LANGFUSE_SECRET_KEY` are provisioned on first start.
 
 The `apps` profile also builds and runs the Enterprise Agent Workbench backend
-with OTLP export and Langfuse tracing enabled:
+with OTLP export and Langfuse tracing enabled. Feedback resolution is disabled
+unless you add a unique `REVIEW_TOKEN` to the untracked `.env` file. Keep the
+token on the server; don't put it in frontend configuration.
 
 ```bash
 podman compose --env-file .env -f examples/observability/compose.yaml --profile apps up -d --build

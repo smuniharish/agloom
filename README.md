@@ -1,8 +1,9 @@
 # Agloom
 
-Agloom is a Python library for orchestrating LangChain agents. It can select
-an execution pattern for each request, apply policy to tool calls, and
-iterate toward an objective within limits you set.
+Agloom is a Python library for orchestrating LangChain agents. Simple requests
+can use one model call after analysis; more complex work can use a multi-step
+LangGraph workflow. You set which tools can run, which calls need approval,
+and when the agent should stop.
 
 [Documentation](https://agloom.readthedocs.io/en/latest/) |
 [Examples](https://github.com/smuniharish/agloom/tree/master/examples) |
@@ -31,14 +32,18 @@ Use Python 3.12, 3.13, or 3.14. The published package is available from PyPI:
 pip install agloom
 ```
 
-The Quickstart and examples below use **3.0.0**, which is not yet on PyPI.
-To try them, clone this repository and run the following from the checkout:
+The Quickstart and examples below require the unreleased **3.0.0** code from
+this repository. To try them, clone the repository and run this command from
+the checkout:
 
 ```bash
 uv sync --locked --all-extras --all-groups
 ```
 
 ## Quickstart
+
+To try Agloom without model credentials, skip to the
+[calculation example](#practical-example-review-a-calculated-result).
 
 Set `OPENAI_API_KEY` and `OPENAI_MODEL`. Save the snippet as `quickstart.py`
 in the checkout and run `uv run python quickstart.py`. The development

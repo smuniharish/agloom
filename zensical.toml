@@ -84,6 +84,15 @@ nav = [
     { "Benchmarks" = "project/benchmarks.md" },
     { "Contributing" = "project/contributing.md" },
     { "Agent skills" = "project/agent-skills.md" },
+    { "Codebase map" = [
+      { "Structure" = "codebase/STRUCTURE.md" },
+      { "Stack" = "codebase/STACK.md" },
+      { "Architecture" = "codebase/ARCHITECTURE.md" },
+      { "Conventions" = "codebase/CONVENTIONS.md" },
+      { "Integrations" = "codebase/INTEGRATIONS.md" },
+      { "Testing" = "codebase/TESTING.md" },
+      { "Concerns" = "codebase/CONCERNS.md" },
+    ] },
   ] },
 ]
 

@@ -111,8 +111,9 @@ Agloom fits applications that:
 
 - serve varied requests, some of which need real orchestration and many of
   which do not;
-- call tools with business consequences that must be allowed, approved, and
-  run at most once, with unknown outcomes held for reconciliation;
+- call tools with business consequences that need policy checks and, when
+  required, approval; Agloom runs consequential actions at most once
+  automatically per business key and holds unknown outcomes for reconciliation;
 - run long or multi-step work that must stop for explicit, auditable reasons;
 - combine local tools, internal services, MCP servers, and other agents behind
   one consistent runtime.
