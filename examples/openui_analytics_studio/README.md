@@ -136,10 +136,6 @@ dependencies. Recheck the overrides when upgrading OpenUI.
 Open the URL printed by Vite. The frontend proxies `/api` to
 `http://localhost:8000`; set `ANALYTICS_STUDIO_API` to use another backend.
 
-The example pins `opentelemetry-api<1.46` through a uv constraint. FastAPI
-0.165's built-in telemetry calls an OpenTelemetry logs API whose signature
-changed in 1.46, which fails every request.
-
 ## API
 
 | Method and path | Purpose |

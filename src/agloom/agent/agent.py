@@ -730,16 +730,42 @@ class Agent(Runnable[Any, Any]):
         Args:
             schema: A Pydantic model, a `TypeAdapter`, a type annotation, or
                 named schemas.
-            **options: Keyword arguments for `xstructured.with_xstructured_output`.
+            **options: XStructured parser and runnable options, such as
+                `parser_config`, `envelope`, and `repair`.
                 With `inject_instructions=False` the input is passed unchanged,
                 so you can place the runnable's `instructions` in your own prompt.
         """
-        from xstructured import with_xstructured_output
+        from xstructured import (
+            ParserConfig,
+            ParserRequest,
+            RunnableRequest,
+            with_xstructured_output,
+        )
 
         inject = options.pop("inject_instructions", True)
+        config = options.pop("parser_config", None)
+        parser_options = {
+            key: options.pop(key)
+            for key in (
+                "envelope",
+                "multiple",
+                "multiple_envelopes",
+                "schema_options",
+                "recovery",
+                "decoder",
+            )
+            if key in options
+        }
+        parser = ParserRequest(
+            target=schema,
+            config=ParserConfig() if config is None else config,
+            **parser_options,
+        )
         answering = _Answering(self)
         structured = with_xstructured_output(
-            answering, schema, inject_instructions=False, **options
+            RunnableRequest(
+                runnable=answering, parser=parser, inject_instructions=False, **options
+            )
         )
         if inject:
             answering.instructions = structured.instructions

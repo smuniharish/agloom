@@ -9,7 +9,7 @@ the event loop.
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -20,6 +20,7 @@ from agxai import (
     ExecutionContext,
     ProvenanceLink,
     ProvenanceStore,
+    RecordLookup,
     StoreFilter,
 )
 from agxai.core.contracts import StoreQuery
@@ -27,13 +28,17 @@ from agxai.core.models import XAIEvent
 from behaviorweave import BehaviorState, BehaviorStateStore, StateStoreError
 from mcp_capability_router import (
     Capability,
+    CapabilityBatchRequest,
+    CapabilityIdsRequest,
     CapabilityRegistry,
+    CapabilityRequest,
     CapabilityType,
     Prompt,
     PromptArgument,
     RegistryListRequest,
     Resource,
     ResourceTemplate,
+    ServerRequest,
     Tool,
 )
 from psycopg.types.json import Jsonb
@@ -185,39 +190,41 @@ class PostgresCapabilityRegistry(CapabilityRegistry):
                     ON engineering_mcp_capabilities (server_id, capability_type);
                 """)
 
-    async def upsert_many(self, capabilities: Iterable[Capability]) -> None:
+    async def upsert_many(self, request: CapabilityBatchRequest) -> None:
         """Insert or replace capabilities by ID."""
-        await asyncio.to_thread(self._upsert_many, list(capabilities))
+        await asyncio.to_thread(self._upsert_many, request.capabilities)
 
-    async def remove(self, capability_id: str) -> None:
+    async def remove(self, request: CapabilityRequest) -> None:
         """Remove one capability."""
         await asyncio.to_thread(
             self._execute,
             "DELETE FROM engineering_mcp_capabilities WHERE capability_id = %s",
-            (capability_id,),
+            (request.capability_id,),
         )
 
-    async def remove_server(self, server_id: str) -> None:
+    async def remove_server(self, request: ServerRequest) -> None:
         """Remove every capability of one server."""
         await asyncio.to_thread(
             self._execute,
             "DELETE FROM engineering_mcp_capabilities WHERE server_id = %s",
-            (server_id,),
+            (request.server_id,),
         )
 
-    async def get(self, capability_id: str) -> Capability | None:
+    async def get(self, request: CapabilityRequest) -> Capability | None:
         """Return one capability by ID."""
         rows = await asyncio.to_thread(
             self._select,
             "WHERE capability_id = %s",
-            (capability_id,),
+            (request.capability_id,),
         )
         return rows[0] if rows else None
 
-    async def get_many(self, capability_ids: Iterable[str]) -> dict[str, Capability]:
-        """Return the stored capabilities among `capability_ids`, by ID."""
+    async def get_many(self, request: CapabilityIdsRequest) -> dict[str, Capability]:
+        """Return the requested capabilities that are stored, by ID."""
         rows = await asyncio.to_thread(
-            self._select, "WHERE capability_id = ANY(%s)", (list(capability_ids),)
+            self._select,
+            "WHERE capability_id = ANY(%s)",
+            (list(request.capability_ids),),
         )
         return {row.capability_id: row for row in rows}
 
@@ -240,7 +247,7 @@ class PostgresCapabilityRegistry(CapabilityRegistry):
     async def close(self) -> None:
         """Keep the shared pool open; the application closes it."""
 
-    def _upsert_many(self, capabilities: list[Capability]) -> None:
+    def _upsert_many(self, capabilities: Sequence[Capability]) -> None:
         with self._pool.connection() as connection, connection.transaction():
             for capability in capabilities:
                 connection.execute(
@@ -356,8 +363,8 @@ class PostgresProvenanceStore(ProvenanceStore):
         """Insert or replace one record."""
         await asyncio.to_thread(self._write, item)
 
-    async def get(self, entity_id: str, *, context: ExecutionContext) -> _Record | None:
-        """Return the record with ID `entity_id` in the context's run.
+    async def get(self, lookup: RecordLookup) -> _Record | None:
+        """Return the record with the requested ID in the lookup's run.
 
         Raises:
             LookupError: If records of different types in the run share the ID.
@@ -369,7 +376,7 @@ class PostgresProvenanceStore(ProvenanceStore):
             WHERE record_id = %s
               AND application_id = %s AND tenant_id = %s AND run_id = %s
             """,
-            (entity_id, *_scope(context)),
+            (lookup.entity_id, *_scope(lookup.context)),
         )
         if len(rows) > 1:
             raise LookupError("entity ID is ambiguous; use an isolation-aware query")
@@ -408,17 +415,13 @@ class PostgresProvenanceStore(ProvenanceStore):
         for row in rows:
             yield _load_record(row)
 
-    async def parents(
-        self, entity_id: str, *, context: ExecutionContext
-    ) -> Sequence[ProvenanceLink]:
-        """Return the links into `entity_id` within the context's run."""
-        return await self._links("target_id", entity_id, context)
+    async def parents(self, lookup: RecordLookup) -> Sequence[ProvenanceLink]:
+        """Return links into the requested record within the lookup's run."""
+        return await self._links("target_id", lookup)
 
-    async def children(
-        self, entity_id: str, *, context: ExecutionContext
-    ) -> Sequence[ProvenanceLink]:
-        """Return the links out of `entity_id` within the context's run."""
-        return await self._links("source_id", entity_id, context)
+    async def children(self, lookup: RecordLookup) -> Sequence[ProvenanceLink]:
+        """Return links out of the requested record within the lookup's run."""
+        return await self._links("source_id", lookup)
 
     async def delete_run(self, context: ExecutionContext) -> int:
         """Delete every record of the context's run and return how many."""
@@ -428,7 +431,7 @@ class PostgresProvenanceStore(ProvenanceStore):
         """Keep the shared pool open; the application closes it."""
 
     async def _links(
-        self, column: str, entity_id: str, context: ExecutionContext
+        self, column: str, lookup: RecordLookup
     ) -> tuple[ProvenanceLink, ...]:
         rows = await asyncio.to_thread(
             self._rows,
@@ -438,7 +441,7 @@ class PostgresProvenanceStore(ProvenanceStore):
               AND application_id = %s AND tenant_id = %s AND run_id = %s
             ORDER BY recorded_at, sequence, record_id
             """,
-            (entity_id, *_scope(context)),
+            (lookup.entity_id, *_scope(lookup.context)),
         )
         return tuple(ProvenanceLink.model_validate(row[1]) for row in rows)
 

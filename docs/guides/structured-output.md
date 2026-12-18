@@ -58,8 +58,9 @@ result = await structured.ainvoke([HumanMessage("Report the status of order A-10
 
 ## Tune validation and repair
 
-Keyword arguments are passed to xstructured's `with_xstructured_output`. For
-example, let a model repair answers that fail validation:
+Use keyword arguments such as `parser_config` and `envelope` to configure
+XStructured validation. To let a model repair answers that fail validation,
+pass it as `repair`:
 
 ```python
 structured = agent.with_structured_output(OrderReport, repair=model)

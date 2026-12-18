@@ -96,7 +96,7 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 | Adapter | Package | Pass as |
 | --- | --- | --- |
 | `SkillsMiddleware(skill_manager, top_k=3)` | agskillmanager (`import skill_manager`) | `middleware=` |
-| `SufficiencyMiddleware(SufficiencyEngine(model_call=...))` | sufficiency-engine | `middleware=` |
+| `SufficiencyMiddleware(SufficiencyEngine(EngineDependencies(model_call=...)))` | sufficiency-engine | `middleware=` |
 | `ResourceAdmissionMiddleware(manager, model=..., tools=WorkloadRequirements(...))` | resourcera | `middleware=` |
 | `ToolOutputParsingMiddleware({"tool_name": parser})` | parsefabric | `middleware=` |
 | `context_middleware(model, trigger=..., keep=...)` | contextsage | `middleware=` |
@@ -121,13 +121,13 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 
 - `feedback=feedback_manager.FeedbackManager(...)` supplies human feedback to
   loops (notes targeted at the thread) and records evaluator feedback. Async
-  only. feedback-manager 0.3 takes request objects:
+  only. feedback-manager 0.4 takes request objects:
   `submit(SubmitFeedbackRequest(...))`, `acknowledge(FeedbackIdRequest(...))`,
   `resolve(CloseFeedbackRequest(...))`.
 - `refresh=RefreshEngine(RefreshEngineConfig(source=..., operation=...))` from
-  refresh-engine 2.x, with `LoopPolicy(allow_refresh=True)`, reloads stale
-  sources between iterations. The source subclasses `ResourceSource`. Async
-  only.
+  refresh-engine 3.x, with `LoopPolicy(allow_refresh=True)`, reloads stale
+  sources between iterations. The source subclasses `ResourceSource`, and
+  the async operation takes one `RefreshOperationContext`. Async only.
 
 ## Structured output
 
@@ -205,8 +205,8 @@ finally:
 - Plain callables are observers too: `ObservabilityConfig(observers=[lambda event: ...])`.
 - `LangfuseObserver` needs the `langfuse` extra; without it, creating one
   raises `ConfigurationError`.
-- `ObservabilityConfig(explainability=agxai.XAIRuntime(application_id="support"))`
-  records evidence, decisions, and
-  explanations (opt-in, agxai 2.x). Call `agent.flush()` before exit.
+- Pass `agxai.XAIRuntime(agxai.XAIConfig(application_id="support"))` as
+  `ObservabilityConfig(explainability=...)` to record evidence, decisions, and
+  explanations (opt-in, agxai 2.0.2 or later). Call `agent.flush()` before exit.
 - `agent.close()` flushes and shuts down the observers. Components the
   application passed in stay open.

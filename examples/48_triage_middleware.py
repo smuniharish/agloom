@@ -19,7 +19,7 @@ from resourcera import ResourceManager, WorkloadRequirements
 from skill_manager.api import SkillManager
 from skill_manager.models import Skill, SkillMetadata
 from skill_manager.requests import RegisterSkillRequest
-from sufficiency_engine import SufficiencyEngine
+from sufficiency_engine import EngineDependencies, SufficiencyEngine
 
 from agloom import (
     AgentConfig,
@@ -102,7 +102,9 @@ async def main() -> None:
                     tools=[read_log],
                     topology=TopologyConfig(pattern="react"),
                     middleware=[
-                        SufficiencyMiddleware(SufficiencyEngine(model_call=assess)),
+                        SufficiencyMiddleware(
+                            SufficiencyEngine(EngineDependencies(model_call=assess))
+                        ),
                         SkillsMiddleware(skills, top_k=1),
                         ResourceAdmissionMiddleware(
                             resources,

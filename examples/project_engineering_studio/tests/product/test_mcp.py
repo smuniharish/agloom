@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 from mcp_capability_router import (
+    CapabilityRequest,
     RefreshPolicy,
     RegisterServerRequest,
     RuntimeConfig,
@@ -59,7 +60,8 @@ def test_missing_playwright_server_uses_the_pinned_package(
 
 def test_capability_ids_follow_the_router_convention() -> None:
     assert mcp.RUN_CODE_CAPABILITY == "playwright:tool:browser_run_code_unsafe"
-    assert capability_server_id(mcp.RUN_CODE_CAPABILITY) == mcp.PLAYWRIGHT_SERVER_ID
+    request = CapabilityRequest(capability_id=mcp.RUN_CODE_CAPABILITY)
+    assert capability_server_id(request) == mcp.PLAYWRIGHT_SERVER_ID
 
 
 async def test_browser_validation_can_be_disabled() -> None:

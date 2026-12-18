@@ -39,6 +39,7 @@ from psycopg_pool import ConnectionPool
 from refresh_engine import (
     ResourceFingerprint,
     ResourceState,
+    StateChanges,
     StateStore,
     StateTransaction,
 )
@@ -327,26 +328,21 @@ class PostgresRefreshTransaction(StateTransaction):
         self._pool = pool
         self._table = table
 
-    async def apply_changes(
-        self,
-        puts: Mapping[str, ResourceState],
-        deletes: AbstractSet[str],
-        /,
-    ) -> None:
+    async def apply_changes(self, changes: StateChanges, /) -> None:
         """Persist the staged upserts and deletions atomically."""
         try:
-            await asyncio.to_thread(self._apply, dict(puts), set(deletes))
+            await asyncio.to_thread(self._apply, changes)
         except psycopg.Error as error:
             raise RefreshStoreError(f"refresh state was not saved: {error}") from error
 
-    def _apply(self, puts: dict[str, ResourceState], deletes: set[str]) -> None:
+    def _apply(self, changes: StateChanges) -> None:
         with self._pool.connection() as connection, connection.transaction():
-            for resource_id in deletes:
+            for resource_id in changes.deletes:
                 connection.execute(
                     f"DELETE FROM {self._table} WHERE resource_id = %s",
                     (resource_id,),
                 )
-            for resource_id, state in puts.items():
+            for resource_id, state in changes.puts.items():
                 connection.execute(
                     f"""
                     INSERT INTO {self._table} (resource_id, payload)

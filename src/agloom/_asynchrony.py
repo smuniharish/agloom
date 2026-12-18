@@ -5,12 +5,14 @@ from __future__ import annotations
 import functools
 import inspect
 from collections.abc import Iterable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from langchain.agents.middleware import AgentMiddleware
 from langchain_core.tools import BaseTool, StructuredTool
 
 from agloom.errors import ConfigurationError
+
+if TYPE_CHECKING:
+    from langchain.agents.middleware import AgentMiddleware
 
 _MARKER = "__agloom_async_only__"
 _MAX_UNWRAP = 32
@@ -122,6 +124,8 @@ def middleware_runs_only_asynchronously(middleware: AgentMiddleware[Any, Any]) -
     synchronous hook is declared `async_only` or is a coroutine, or a hook is
     implemented only in its asynchronous form.
     """
+    from langchain.agents.middleware import AgentMiddleware
+
     kind = type(middleware)
     if declared_async_only(middleware) or declared_async_only(kind):
         return True

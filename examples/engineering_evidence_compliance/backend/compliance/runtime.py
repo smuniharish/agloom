@@ -17,7 +17,7 @@ from behaviorweave import BehaviorEngine, InMemoryBehaviorStateStore, Interventi
 from behaviorweave import PolicyRule as BehaviorRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 from contextsage import AnalysisConfig
-from feedback_manager import FeedbackManager
+from feedback_manager import FeedbackManager, FeedbackManagerConfig
 from feedback_manager.contracts.store import FeedbackStore
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
@@ -205,7 +205,7 @@ async def open_runtime(
         )
         stack.push_async_callback(refresh.close)
         await refresh.refresh(RefreshRequest())
-        feedback = FeedbackManager(store=backends.feedback)
+        feedback = FeedbackManager(FeedbackManagerConfig(store=backends.feedback))
         stack.push_async_callback(feedback.aclose)
         policy = runtime_policy(approval_ttl_seconds=settings.approval_ttl_seconds)
         agent: Agent | None = None

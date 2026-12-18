@@ -44,7 +44,7 @@ def reply(call: ModelCall) -> str | AIMessage:
 
 
 async def main() -> None:
-    async with FeedbackManager(learning=False) as manager:
+    async with FeedbackManager() as manager:
         agent = create_agent(
             AgentConfig(
                 model=DemoModel(reply=reply),

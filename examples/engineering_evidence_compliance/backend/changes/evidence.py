@@ -26,7 +26,7 @@ from refresh_engine import (
     DiscoveryResult,
     PlanAction,
     RefreshOperation,
-    RefreshRequest,
+    RefreshOperationContext,
     Resource,
     ResourceSnapshot,
     ResourceSource,
@@ -227,25 +227,18 @@ class IndexOperation(RefreshOperation):
     def __init__(self, index: EvidenceStore) -> None:
         self._index = index
 
-    async def __call__(
-        self,
-        resource: Resource,
-        snapshot: ResourceSnapshot | None,
-        action: PlanAction,
-        request: RefreshRequest,
-        /,
-    ) -> None:
+    async def __call__(self, context: RefreshOperationContext, /) -> None:
         """Apply one planned refresh action to the index."""
-        del request
-        if action is PlanAction.DELETE or snapshot is None:
-            await asyncio.to_thread(self._index.delete, resource.resource_id)
+        resource_id, snapshot = context.resource.resource_id, context.snapshot
+        if context.action is PlanAction.DELETE or snapshot is None:
+            await asyncio.to_thread(self._index.delete, resource_id)
             return
         content = str(snapshot.content)
         title = content.splitlines()[0].lstrip("# ").strip() if content else ""
         await asyncio.to_thread(
             self._index.upsert,
-            resource.resource_id,
-            title or resource.resource_id,
-            str(snapshot.metadata.get("source", resource.resource_id)),
+            resource_id,
+            title or resource_id,
+            str(snapshot.metadata.get("source", resource_id)),
             content,
         )

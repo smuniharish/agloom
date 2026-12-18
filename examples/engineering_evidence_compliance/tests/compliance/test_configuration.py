@@ -16,7 +16,7 @@ from backend.compliance.models import AuditReport, Finding
 from backend.compliance.policies import IndexOperation, PolicyFileSource
 from backend.mcp_launch import PACKAGES, ServerKind
 from backend.settings import Settings
-from refresh_engine import PlanAction, RefreshRequest
+from refresh_engine import PlanAction, RefreshOperationContext, RefreshRequest
 
 from .doubles import MemoryPolicies
 
@@ -124,10 +124,19 @@ async def test_index_operation_applies_refresh_and_delete_plans(tmp_path: Path) 
     request = RefreshRequest()
 
     await operation(
-        resource, await source.snapshot(resource), PlanAction.REFRESH, request
+        RefreshOperationContext(
+            resource=resource,
+            snapshot=await source.snapshot(resource),
+            action=PlanAction.REFRESH,
+            request=request,
+        )
     )
     assert index.policies == {"P-1": ("Labels", "Inputs need labels.")}
-    await operation(resource, None, PlanAction.DELETE, request)
+    await operation(
+        RefreshOperationContext(
+            resource=resource, snapshot=None, action=PlanAction.DELETE, request=request
+        )
+    )
     assert index.policies == {}
 
 

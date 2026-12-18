@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 
+import agloom
 from agloom import (
     AgentConfig,
     AgentEvent,
@@ -36,11 +37,25 @@ def event(name: str, run_id: str = "run", **payload: Any) -> AgentEvent:
 
 
 def test_import_defers_optional_heavy_dependencies() -> None:
-    probe = "import sys, agloom; print(sorted({'grpc', 'numpy'} & set(sys.modules)))"
+    probe = """
+import sys
+import agloom
+
+assert {"Agent", "AgentConfig", "create_agent"} <= set(dir(agloom))
+print(sorted({"grpc", "numpy"} & sys.modules.keys()))
+from agloom import Agent, AgentConfig, create_agent
+from agloom.agent import Agent as RuntimeAgent, create_agent as runtime_create_agent
+from agloom.config import AgentConfig as RuntimeAgentConfig
+
+assert Agent is RuntimeAgent
+assert AgentConfig is RuntimeAgentConfig
+assert create_agent is runtime_create_agent
+"""
     completed = subprocess.run(
         [sys.executable, "-c", probe], capture_output=True, text=True, check=True
     )
     assert completed.stdout.strip() == "[]"
+    assert "AgentConfig" in dir(agloom)
 
 
 def test_events_are_immutable_and_named_uniquely() -> None:

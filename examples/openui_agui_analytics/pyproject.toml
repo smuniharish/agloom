@@ -5,7 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
   "ag-ui-protocol>=1.0.0,<2",
   "agloom",
-  "fastapi>=0.165.0,<1",
+  "fastapi>=0.165.2,<1",
   "langchain-core>=1.9.0,<2",
   "langchain-openai>=1.8.6,<2",
   "pydantic>=2.14.4,<3",
@@ -19,8 +19,6 @@ dev = [
 ]
 
 [tool.uv]
-# FastAPI 0.165 telemetry calls the opentelemetry._logs API that 1.46 changed.
-constraint-dependencies = ["opentelemetry-api<1.46"]
 package = false
 
 [tool.uv.sources]

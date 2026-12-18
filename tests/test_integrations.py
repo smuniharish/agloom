@@ -7,7 +7,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
-from agxai import XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 from behaviorweave import BehaviorEngine, InterventionType, PolicyRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 from contextsage import (
@@ -42,6 +42,7 @@ from refresh_engine import (
     DiscoveryResult,
     RefreshEngine,
     RefreshEngineConfig,
+    RefreshOperationContext,
     Resource,
     ResourceSnapshot,
     ResourceSource,
@@ -220,7 +221,7 @@ def test_contextsage_summarizes_long_conversations(
 def test_explainability_instruments_runs(
     model: Callable[..., ScriptedChatModel],
 ) -> None:
-    runtime = XAIRuntime(application_id="agloom-tests")
+    runtime = XAIRuntime(XAIConfig(application_id="agloom-tests"))
     try:
 
         def respond(call: Call) -> Any:
@@ -261,10 +262,8 @@ async def test_feedback_and_refresh_drive_the_loop(
         async def snapshot(self, resource: Resource, /) -> ResourceSnapshot:
             return ResourceSnapshot(resource.resource_id, content="fresh", version="2")
 
-    async def operation(
-        resource: Any, snapshot: Any, action: Any, request: Any, /
-    ) -> None:
-        refreshed.append(resource.resource_id)
+    async def operation(context: RefreshOperationContext, /) -> None:
+        refreshed.append(context.resource.resource_id)
 
     engine = RefreshEngine(RefreshEngineConfig(source=Source(), operation=operation))
 

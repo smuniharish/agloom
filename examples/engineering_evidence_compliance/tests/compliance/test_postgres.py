@@ -40,6 +40,7 @@ from feedback_manager import (
     FeedbackCategory,
     FeedbackIdRequest,
     FeedbackManager,
+    FeedbackManagerConfig,
     FeedbackQuery,
     FeedbackSource,
     FeedbackStatus,
@@ -141,7 +142,7 @@ async def test_feedback_store_honours_the_feedback_manager_contract(
 ) -> None:
     store = PostgresFeedbackStore(pool, TABLES["feedback"])
     store.initialize()
-    manager = FeedbackManager(store=store)
+    manager = FeedbackManager(FeedbackManagerConfig(store=store))
     target = FeedbackTarget(type=FeedbackTargetType.THREAD, id="audit-1")
 
     def submission(tenant_id: str | None = None) -> SubmitFeedbackRequest:

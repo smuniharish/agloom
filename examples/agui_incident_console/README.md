@@ -139,10 +139,6 @@ Never put a model key in `VITE_` variables or commit a populated `.env`.
 Approvals and governed actions are recorded in a temporary directory that is
 removed on shutdown. Set `INCIDENT_CONSOLE_STATE_DIR` to keep them.
 
-The example pins `opentelemetry-api<1.46` through a uv constraint. FastAPI
-0.165's built-in telemetry calls an OpenTelemetry logs API whose signature
-changed in 1.46, which fails every request.
-
 ## API
 
 | Method and path | Purpose |

@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from agloom import DefaultLoopObserver, LoopObservation
 from langchain_core.messages import BaseMessage
 from pydantic import ValidationError
-from xstructured import StructuredParser, XStructuredError
+from xstructured import ParseRequest, ParserRequest, StructuredParser, XStructuredError
 
 from .models import Accuracy, Iteration, Source, Synthesis, empty_accuracy
 
@@ -375,7 +375,8 @@ def extract_synthesis(result: Any) -> Synthesis | None:
         text = _text_content(candidate)
         if text:
             try:
-                parsed = StructuredParser(Synthesis).parse(text).value
+                parser = StructuredParser(ParserRequest(target=Synthesis))
+                parsed = parser.parse(ParseRequest(text=text)).value
             except (XStructuredError, ValidationError, ValueError):
                 continue
             if isinstance(parsed, Synthesis):

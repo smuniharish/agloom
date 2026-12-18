@@ -7,7 +7,6 @@ from __future__ import annotations
 import json
 import os
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from collections.abc import Set as AbstractSet
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -52,12 +51,14 @@ from refresh_engine import (
     PlanAction,
     RefreshEngine,
     RefreshEngineConfig,
-    RefreshRequest,
+    RefreshOperationCallable,
+    RefreshOperationContext,
     Resource,
     ResourceFingerprint,
     ResourceSnapshot,
     ResourceSource,
     ResourceState,
+    StateChanges,
     StateStore,
     StateTransaction,
     VersionTokenFingerprint,
@@ -298,20 +299,15 @@ class IndexedSourceState(StateStore):
 
 
 class _IndexedTransaction(StateTransaction):
-    async def apply_changes(
-        self,
-        puts: Mapping[str, ResourceState],
-        deletes: AbstractSet[str],
-        /,
-    ) -> None:
+    async def apply_changes(self, changes: StateChanges, /) -> None:
         # The refresh operation already wrote the index and the run's sources,
         # which is where IndexedSourceState reads the state from.
-        del puts, deletes
+        del changes
 
 
 def refresh_operation(
     store: Repository, observer: EvidenceLoopObserver, policy: PolicyManager
-) -> Callable[..., Awaitable[None]]:
+) -> RefreshOperationCallable:
     """Re-index changed revisions and remove deleted sources under the policy.
 
     Index writes are idempotent: upserts are keyed by revision and deleting an
@@ -319,16 +315,9 @@ def refresh_operation(
     or restart. The run's sources change only after the index write succeeded.
     """
 
-    async def operation(
-        resource: Resource,
-        snapshot: ResourceSnapshot | None,
-        action: PlanAction,
-        request: RefreshRequest,
-        /,
-    ) -> None:
-        del request
-        if action is PlanAction.DELETE:
-            source_id = resource.resource_id
+    async def operation(context: RefreshOperationContext, /) -> None:
+        if context.action is PlanAction.DELETE:
+            source_id = context.resource.resource_id
             await policy.aexecute(
                 REFRESH_ACTION,
                 {"source_id": source_id, "action": "delete"},
@@ -336,9 +325,9 @@ def refresh_operation(
             )
             observer.delete_source(source_id)
             return
-        if snapshot is None:
+        if context.snapshot is None:
             raise RuntimeError("refresh requires a resource snapshot")
-        refreshed = Source.model_validate(snapshot.content)
+        refreshed = Source.model_validate(context.snapshot.content)
         await policy.aexecute(
             REFRESH_ACTION,
             {

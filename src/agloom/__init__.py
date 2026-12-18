@@ -8,8 +8,6 @@ from importlib.metadata import version as _version
 from typing import TYPE_CHECKING, Any
 
 from agloom._asynchrony import async_only
-from agloom.agent import Agent, create_agent
-from agloom.agent.agent import BREAKPOINT_INTERRUPT
 from agloom.capabilities import (
     AllowAllCapabilities,
     CapabilityDescriptor,
@@ -20,15 +18,6 @@ from agloom.capabilities import (
     CapabilitySelection,
     DefaultCapabilityRouter,
     InMemoryCapabilityRegistry,
-)
-from agloom.compiler import ArchitectureCompiler
-from agloom.config import (
-    AgentConfig,
-    CapabilityConfig,
-    CheckpointConfig,
-    LoopConfig,
-    ObservabilityConfig,
-    TopologyConfig,
 )
 from agloom.errors import (
     AgloomError,
@@ -107,11 +96,20 @@ from agloom.observability import (
     Telemetry,
     TelemetryConfig,
 )
-from agloom.policy import APPROVAL_INTERRUPT, RECONCILIATION_INTERRUPT, PolicyManager
 from agloom.strategy import StrategyEngine
-from agloom.topology import Topology, TopologyArtifact, TopologyBuildContext
 
 if TYPE_CHECKING:
+    from agloom.agent import Agent, create_agent
+    from agloom.agent.agent import BREAKPOINT_INTERRUPT
+    from agloom.compiler import ArchitectureCompiler
+    from agloom.config import (
+        AgentConfig,
+        CapabilityConfig,
+        CheckpointConfig,
+        LoopConfig,
+        ObservabilityConfig,
+        TopologyConfig,
+    )
     from agloom.integrations import (
         ResourceAdmissionMiddleware,
         RetrievalLoomCapabilityRouter,
@@ -123,8 +121,34 @@ if TYPE_CHECKING:
         context_middleware,
         sandbox_tool,
     )
+    from agloom.policy import (
+        APPROVAL_INTERRUPT,
+        RECONCILIATION_INTERRUPT,
+        PolicyManager,
+    )
+    from agloom.topology import Topology, TopologyArtifact, TopologyBuildContext
 
 __version__ = _version("agloom")
+
+# LangChain loads NumPy with its agent middleware; keep it off the plain import path.
+_RUNTIME_EXPORTS = {
+    "APPROVAL_INTERRUPT": "agloom.policy",
+    "BREAKPOINT_INTERRUPT": "agloom.agent.agent",
+    "RECONCILIATION_INTERRUPT": "agloom.policy",
+    "Agent": "agloom.agent",
+    "AgentConfig": "agloom.config",
+    "ArchitectureCompiler": "agloom.compiler",
+    "CapabilityConfig": "agloom.config",
+    "CheckpointConfig": "agloom.config",
+    "LoopConfig": "agloom.config",
+    "ObservabilityConfig": "agloom.config",
+    "PolicyManager": "agloom.policy",
+    "Topology": "agloom.topology",
+    "TopologyArtifact": "agloom.topology",
+    "TopologyBuildContext": "agloom.topology",
+    "TopologyConfig": "agloom.config",
+    "create_agent": "agloom.agent",
+}
 
 __all__ = [
     "APPROVAL_INTERRUPT",
@@ -243,8 +267,13 @@ __all__ = [
 
 
 def __getattr__(name: str) -> Any:
-    """Import ecosystem integrations on first use."""
+    """Import agent runtime and ecosystem integrations on first use."""
     from importlib import import_module
+
+    if name in _RUNTIME_EXPORTS:
+        value = getattr(import_module(_RUNTIME_EXPORTS[name]), name)
+        globals()[name] = value
+        return value
 
     if name in {
         "A2AUser",
@@ -260,3 +289,8 @@ def __getattr__(name: str) -> Any:
     if name in integrations.MODULES:
         return getattr(integrations, name)
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    """Keep deferred runtime names discoverable before first access."""
+    return sorted(globals().keys() | _RUNTIME_EXPORTS.keys())

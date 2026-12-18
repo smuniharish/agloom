@@ -9,12 +9,12 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/* \
  && npm ci --ignore-scripts --no-audit --no-fund
 RUN npx playwright install --with-deps chromium
-RUN test -x /ms-playwright/chromium-1247/chrome-linux64/chrome \
- && actual_version=$(/ms-playwright/chromium-1247/chrome-linux64/chrome --version \
+RUN test -x /ms-playwright/chromium-1259/chrome-linux64/chrome \
+ && actual_version=$(/ms-playwright/chromium-1259/chrome-linux64/chrome --version \
     | sed 's/[[:space:]]*$//') \
  && echo "Verifying patched browser: ${actual_version}" \
- && test "${actual_version}" = "Google Chrome for Testing 155.0.8059.12" \
- && ln -s /ms-playwright/chromium-1247/chrome-linux64/chrome \
+ && test "${actual_version}" = "Google Chrome for Testing 160.0.8195.19" \
+ && ln -s /ms-playwright/chromium-1259/chrome-linux64/chrome \
     /usr/local/bin/agloom-chromium-real \
  && useradd --create-home --uid 10001 browser
 COPY examples/project_engineering_studio/backend/evidence/browser_proxy.py /opt/browser/browser_proxy.py

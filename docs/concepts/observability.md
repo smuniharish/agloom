@@ -156,8 +156,17 @@ See [Streaming](../guides/streaming.md).
 ## Explainability
 
 For decision provenance and explanations, pass an
-[agxai](https://pypi.org/project/agxai/) runtime with
-`ObservabilityConfig(explainability=XAIRuntime(application_id="support"))`.
+[agxai](https://pypi.org/project/agxai/) runtime:
+
+```python
+from agxai import XAIConfig, XAIRuntime
+from agloom import ObservabilityConfig
+
+observability = ObservabilityConfig(
+    explainability=XAIRuntime(XAIConfig(application_id="support")),
+)
+```
+
 Agloom instruments task analysis, DIRECT execution, every topology, and the
 loop evaluator with it, and exposes the runtime as `agent.xai`.
 Explainability is opt-in: without it, nothing is captured. Telemetry and

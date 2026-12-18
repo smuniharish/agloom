@@ -6,6 +6,7 @@ import json
 from collections.abc import Callable, Iterator
 from types import SimpleNamespace
 from typing import Any
+from uuid import UUID, uuid4
 
 import pytest
 from feedback_manager import FeedbackIdRequest, SubmitFeedbackRequest
@@ -1561,9 +1562,10 @@ class TestLoopExecution:
     async def test_async_loop_with_integrations(
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
+        feedback_id = uuid4()
         refreshed: list[int] = []
-        submitted: list[dict[str, Any]] = []
-        acknowledged: list[str] = []
+        submitted: list[SubmitFeedbackRequest] = []
+        acknowledged: list[UUID] = []
 
         class Refresh:
             async def refresh(self, request: Any) -> Any:
@@ -1571,7 +1573,7 @@ class TestLoopExecution:
                 refreshed.append(1)
                 return SimpleNamespace(status="completed", refreshed_count=2)
 
-        handled: list[str] = []
+        handled: list[UUID] = []
 
         class Feedback:
             async def query(self, query: Any) -> list[Any]:
@@ -1579,7 +1581,9 @@ class TestLoopExecution:
                 if acknowledged or query.status != "received":
                     return []
                 return [
-                    SimpleNamespace(feedback_id="f1", payload={"text": "Cite sources."})
+                    SimpleNamespace(
+                        feedback_id=feedback_id, payload={"text": "Cite sources."}
+                    )
                 ]
 
             async def acknowledge(self, request: FeedbackIdRequest) -> None:
@@ -1614,8 +1618,8 @@ class TestLoopExecution:
         )
         assert result.result.text == "fresh"
         assert refreshed == [1]
-        assert acknowledged == ["f1"]
-        assert handled == ["f1"]
+        assert acknowledged == [feedback_id]
+        assert handled == [feedback_id]
         answers = [
             c
             for c in scripted.calls

@@ -173,19 +173,27 @@ maintainer publishes it.
 - `FINISH` and `STOP` are defined in `agloom.models`, where `ArchitectureSpec`
   validates them; the topology modules still export them.
 - agskillmanager 3.x and isolattice 0.3 are core dependencies.
-- mcp-capability-router 3.0.0 is installed from PyPI; the reference
+- mcp-capability-router 3.0.1 is installed from PyPI; the reference
   applications no longer build it from a local checkout.
 - The package is built with `uv_build` instead of Hatchling.
 - `import agloom` no longer loads the OTLP gRPC exporters or numpy: the
-  exporters load when `TelemetryConfig.otlp_endpoint` is set, and the vector
-  store when a capability router ranks by embeddings.
-- Dependencies require xstructured 1.x, LangChain 1.5.2, `langchain-core`
-  1.9.0, LangGraph 1.2.25, Pydantic 2.14.4, and OpenTelemetry 1.45.3 or newer;
+  exporters load when `TelemetryConfig.otlp_endpoint` is set, and NumPy
+  loads when LangChain's agent middleware or vector store is first used.
+- Dependencies require XStructured 1.0.2, LangChain 1.7.0, `langchain-core`
+  1.9.5, LangGraph 1.3.3, Pydantic 2.14.4, and OpenTelemetry 1.45.3 or newer;
   NumPy is no longer a direct dependency, and `protobuf`, which the A2A
   adapters import directly, is declared instead of arriving transitively.
-  The reference applications constrain `opentelemetry-api` below 1.46,
-  because FastAPI 0.165's built-in telemetry calls an OpenTelemetry logs API
-  whose signature changed in 1.46.
+- Refreshed the Python lockfiles from PyPI and adapted to XStructured 1.0.2
+  without changing the agent API. The reference applications now require
+  FastAPI 0.165.2 or newer, which supports OpenTelemetry 1.46 logging without
+  the previous compatibility pin.
+- Updated agxai to 2.0.2 with SkillManager 3.0.1, Refresh Engine 3.0.0,
+  Feedback Manager 0.4.0, ContextSage 2.0.2, and Sufficiency Engine 2.0.1.
+  Examples use the new runtime configuration objects, and the reference apps
+  use the new refresh transaction, capability registry, and provenance lookup
+  contracts without changing stored data.
+- Updated the reference app npm lockfiles and moved all seven frontend
+  compilers to TypeScript 7.1.
 - The reference observability stack routes metrics through an OpenTelemetry
   Collector, and its alerts and Grafana dashboard use the OpenTelemetry metric
   names, with new worker panels and a worker-timeout alert.

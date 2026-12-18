@@ -311,7 +311,7 @@ async def test_mcp_name_colliding_with_local_capability_is_rejected(
 async def test_explainability_keeps_routed_tools(
     runtime: MCPRuntime, model: Callable[..., ScriptedChatModel]
 ) -> None:
-    from agxai import XAIRuntime
+    from agxai import XAIConfig, XAIRuntime
     from langchain_core.tools import tool
 
     @tool
@@ -319,7 +319,7 @@ async def test_explainability_keeps_routed_tools(
         """Look something up locally."""
         return query
 
-    xai = XAIRuntime(application_id="agloom-mcp-tests")
+    xai = XAIRuntime(XAIConfig(application_id="agloom-mcp-tests"))
     try:
         scripted = model(lambda call: "done")
         agent = create_agent(

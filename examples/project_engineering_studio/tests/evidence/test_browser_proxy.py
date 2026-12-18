@@ -304,12 +304,12 @@ def test_browser_runtime_is_isolated_and_pinned():
     assert "browser-egress" in browser_service
     assert 'cap_drop: ["ALL"]' in browser_service
     assert 'cap_add: ["SYS_CHROOT"]' in browser_service
-    assert "chromium-1247/chrome-linux64/chrome" in containerfile
-    assert "Google Chrome for Testing 155.0.8059.12" in containerfile
+    assert "chromium-1259/chrome-linux64/chrome" in containerfile
+    assert "Google Chrome for Testing 160.0.8195.19" in containerfile
     assert "--no-sandbox" not in containerfile
     # The backend image carries only the product preview browser; the evidence
     # Chromium build exists solely in the isolated browser service.
-    assert "chromium-1247" not in backend_containerfile
+    assert "chromium-1259" not in backend_containerfile
     assert "browser_bridge_client" in mcp_client
 
 

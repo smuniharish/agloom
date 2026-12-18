@@ -23,7 +23,14 @@ import pytest
 from agentbarrier import Decision
 from agentbarrier.errors import ApprovalRequired
 from agentbarrier.runtime import PostgresRuntimeStore
-from agxai import Execution, ProvenanceLink, Registry, StoreFilter, XAIRuntime
+from agxai import (
+    Execution,
+    ProvenanceLink,
+    RecordLookup,
+    StoreFilter,
+    XAIConfig,
+    XAIRuntime,
+)
 from agxai import ProvenanceStore as ProvenanceStoreContract
 from agxai.testing import ProvenanceStoreContract as ProvenanceStoreConformance
 from backend.app import create_app
@@ -52,6 +59,7 @@ from feedback_manager import (
     FeedbackConflictError,
     FeedbackIdRequest,
     FeedbackManager,
+    FeedbackManagerConfig,
     FeedbackQuery,
     FeedbackSource,
     FeedbackStatus,
@@ -64,6 +72,8 @@ from feedback_manager.contracts.store import (
     TransitionFeedbackRequest,
 )
 from mcp_capability_router import (
+    CapabilityIdsRequest,
+    CapabilityRequest,
     CapabilityType,
     ExecuteRequest,
     MCPRuntime,
@@ -71,6 +81,7 @@ from mcp_capability_router import (
     RegisterServerRequest,
     RegistryListRequest,
     RuntimeConfig,
+    ServerRequest,
 )
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from psycopg_pool import ConnectionPool
@@ -125,7 +136,7 @@ async def test_feedback_store_honours_the_feedback_manager_contract(
 ) -> None:
     store = PostgresFeedbackStore(pool, TABLES["feedback"])
     store.initialize()
-    manager = FeedbackManager(store=store)
+    manager = FeedbackManager(FeedbackManagerConfig(store=store))
     submission = SubmitFeedbackRequest(
         source=FeedbackSource.HUMAN,
         category=FeedbackCategory.RATING,
@@ -231,9 +242,15 @@ async def test_capability_registry_persists_mcp_discovery(pool: ConnectionPool) 
 
     stored = await registry.list()
     assert {item.server_id for item in stored} == set(servers)
-    prompt = await registry.get("changes-everything:prompt:simple-prompt")
+    prompt = await registry.get(
+        CapabilityRequest(capability_id="changes-everything:prompt:simple-prompt")
+    )
     assert prompt is not None
     assert prompt.type is CapabilityType.PROMPT
+    found = await registry.get_many(
+        CapabilityIdsRequest(capability_ids=(prompt.capability_id, "missing"))
+    )
+    assert found == {prompt.capability_id: prompt}
     resources = await registry.list(RegistryListRequest(type=CapabilityType.RESOURCE))
     assert [item.uri for item in resources] == [
         "demo://resource/static/document/architecture.md"
@@ -247,8 +264,10 @@ async def test_capability_registry_persists_mcp_discovery(pool: ConnectionPool) 
         "write_file",
     }
 
-    await registry.remove("changes-everything:tool:echo")
-    await registry.remove_server("changes-playwright")
+    await registry.remove(
+        CapabilityRequest(capability_id="changes-everything:tool:echo")
+    )
+    await registry.remove_server(ServerRequest(server_id="changes-playwright"))
     remaining = {item.capability_id for item in await registry.list()}
     assert "changes-everything:tool:echo" not in remaining
     assert not any(item.startswith("changes-playwright") for item in remaining)
@@ -302,9 +321,8 @@ async def test_provenance_store_records_an_explained_agent_run(
     store = PostgresProvenanceStore(pool)
     store.initialize()
     assert isinstance(store, ProvenanceStoreContract)
-    registry = Registry()
-    registry.register(ProvenanceStoreContract, store)
-    explainability = XAIRuntime(registry=registry, application_id="eci", tenant_id="t")
+    explainability = XAIRuntime(XAIConfig(application_id="eci", tenant_id="t"))
+    explainability.register(store)
     agent = create_agent(
         AgentConfig(
             model=ScriptedChatModel(responder=lambda call: "The pool is too small."),
@@ -324,13 +342,20 @@ async def test_provenance_store_records_an_explained_agent_run(
     ]
     executions = [item for item in records if isinstance(item, Execution)]
     assert executions
-    fetched = await store.get(str(executions[0].id), context=executions[0].context)
+    lookup = RecordLookup(
+        entity_id=str(executions[0].id), context=executions[0].context
+    )
+    fetched = await store.get(lookup)
     assert isinstance(fetched, Execution)
     assert fetched.id == executions[0].id
     links = [item for item in records if isinstance(item, ProvenanceLink)]
     for link in links:
-        parents = await store.parents(str(link.target_id), context=link.context)
-        children = await store.children(str(link.source_id), context=link.context)
+        parents = await store.parents(
+            RecordLookup(entity_id=str(link.target_id), context=link.context)
+        )
+        children = await store.children(
+            RecordLookup(entity_id=str(link.source_id), context=link.context)
+        )
         assert link in parents
         assert link in children
     only_executions = [
@@ -345,7 +370,7 @@ async def test_provenance_store_records_an_explained_agent_run(
         async for item in store.query(StoreFilter(application_id="eci", tenant_id="x"))
     ] == []
     assert await store.delete_run(executions[0].context) > 0
-    assert await store.get(str(executions[0].id), context=executions[0].context) is None
+    assert await store.get(lookup) is None
 
 
 class TestPostgresProvenanceStoreConformance(ProvenanceStoreConformance):

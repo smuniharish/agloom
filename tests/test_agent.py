@@ -17,7 +17,7 @@ from agentbarrier.runtime import (
     RuntimePolicy,
     SQLiteRuntimeStore,
 )
-from agxai import XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 from langchain.agents.middleware import AgentMiddleware, TodoListMiddleware
 from langchain_core.callbacks import BaseCallbackHandler, CallbackManager
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
@@ -29,6 +29,7 @@ from langgraph.errors import GraphDrained
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
+from xstructured import EnvelopeSpec, ParserConfig
 
 from agloom import (
     AgentConfig,
@@ -704,6 +705,30 @@ class TestStructuredOutput:
         prompt = f"Users cannot log in\n\n{manual.instructions}"
         assert manual.invoke(prompt).structured.title == "Login fails"
 
+    def test_custom_envelope_and_repair(
+        self, model: Callable[..., ScriptedChatModel]
+    ) -> None:
+        def respond(call: Call) -> Any:
+            if call.wants("TaskAnalysis"):
+                return analysis()
+            assert "<tickets>" in call.last.text
+            return "<tickets>invalid</tickets>"
+
+        agent = create_agent(AgentConfig(model=model(respond)))
+        structured = agent.with_structured_output(
+            Ticket,
+            envelope=EnvelopeSpec("<tickets>", "</tickets>"),
+            multiple=True,
+            parser_config=ParserConfig(max_input_chars=1_000),
+            repair=RunnableLambda(
+                lambda _: '<tickets>[{"title":"Login fails"}]</tickets>'
+            ),
+        )
+
+        result = structured.invoke("Users cannot log in")
+        assert result.structured == [Ticket(title="Login fails")]
+        assert result.repaired
+
 
 class TestCapabilities:
     def test_route_and_execute(self, model: Callable[..., ScriptedChatModel]) -> None:
@@ -1256,7 +1281,7 @@ class TestCallbacksAndNesting:
         self, model: Callable[..., ScriptedChatModel], monkeypatch: pytest.MonkeyPatch
     ) -> None:
         observer = CallbackObserver()
-        runtime = XAIRuntime(application_id="agloom-tests")
+        runtime = XAIRuntime(XAIConfig(application_id="agloom-tests"))
 
         async def fail_flush() -> None:
             raise RuntimeError("explainability flush failed")

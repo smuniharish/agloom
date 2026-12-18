@@ -14,7 +14,7 @@ Run:
 from contextlib import ExitStack
 
 from _offline import DemoModel, ModelCall, call_tool
-from agxai import XAIRuntime
+from agxai import XAIConfig, XAIRuntime
 from langchain_core.messages import AIMessage
 
 from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
@@ -33,7 +33,9 @@ def reply(call: ModelCall) -> str | AIMessage:
 
 def main() -> None:
     with ExitStack() as cleanup:
-        xai = XAIRuntime(application_id="agloom-examples", graph_id="support-agent")
+        xai = XAIRuntime(
+            XAIConfig(application_id="agloom-examples", graph_id="support-agent")
+        )
         cleanup.callback(lambda: xai.run_sync(xai.close()))
         agent = create_agent(
             AgentConfig(

@@ -126,10 +126,6 @@ Open the URL printed by Vite. The frontend proxies `/api` to
 Run `npm run prompt` after upgrading any `@openuidev` package; it regenerates
 `backend/openui_prompt.md`.
 
-The example pins `opentelemetry-api<1.46` through a uv constraint. FastAPI
-0.165's built-in telemetry calls an OpenTelemetry logs API whose signature
-changed in 1.46, which fails every request.
-
 ## API
 
 | Method and path | Purpose |

@@ -13,12 +13,12 @@ from dataclasses import dataclass
 from typing import Any
 
 from agentbarrier.runtime import RuntimePolicy, RuntimeStore
-from agxai import ProvenanceStore, Registry, XAIRuntime
+from agxai import ProvenanceStore, XAIConfig, XAIRuntime
 from behaviorweave import BehaviorEngine, BehaviorStateStore, InterventionType
 from behaviorweave import PolicyRule as BehaviorRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 from contextsage import AnalysisConfig
-from feedback_manager import FeedbackManager
+from feedback_manager import FeedbackManager, FeedbackManagerConfig
 from feedback_manager.contracts.store import FeedbackStore
 from langchain.agents.middleware import ModelCallLimitMiddleware
 from langchain_core.embeddings import Embeddings
@@ -237,16 +237,16 @@ async def open_runtime(
         )
         stack.push_async_callback(refresh.close)
         await refresh.refresh(RefreshRequest())
-        registry = Registry()
-        registry.register(ProvenanceStore, backends.provenance)
         explainability = XAIRuntime(
-            registry=registry,
-            application_id=APPLICATION_ID,
-            tenant_id=TENANT_ID,
-            graph_id="engineering-investigation",
+            XAIConfig(
+                application_id=APPLICATION_ID,
+                tenant_id=TENANT_ID,
+                graph_id="engineering-investigation",
+            )
         )
         stack.push_async_callback(explainability.close)
-        feedback = FeedbackManager(store=backends.feedback)
+        explainability.register(backends.provenance)
+        feedback = FeedbackManager(FeedbackManagerConfig(store=backends.feedback))
         stack.push_async_callback(feedback.aclose)
         policy = runtime_policy(
             target_site_url=settings.target_site_url,

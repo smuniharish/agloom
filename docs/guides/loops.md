@@ -163,9 +163,11 @@ agent = create_agent(
 result = await agent.ainvoke_loop("Answer from the latest pricing documents.")
 ```
 
-When the loop decides to refresh, it runs the engine before the next
-iteration and emits `LoopRefreshed`. Agents with `refresh=` must use the async
-API.
+With Refresh Engine 3, `operation` is an async callable that takes one
+`RefreshOperationContext`, which contains the resource, snapshot, planned
+action, and request. When the loop decides to refresh, it runs the engine
+before the next iteration and emits `LoopRefreshed`. Agents with `refresh=`
+must use the async API.
 
 ## Bring humans in
 

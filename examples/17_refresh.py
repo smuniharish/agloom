@@ -19,6 +19,7 @@ from refresh_engine import (
     PlanAction,
     RefreshEngine,
     RefreshEngineConfig,
+    RefreshOperationContext,
     RefreshRequest,
     Resource,
     ResourceSnapshot,
@@ -60,17 +61,13 @@ class PolicySource(ResourceSource):
         )
 
 
-async def reindex(
-    resource: Resource,
-    snapshot: ResourceSnapshot | None,
-    action: PlanAction,
-    request: RefreshRequest,
-) -> None:
+async def reindex(context: RefreshOperationContext) -> None:
     """Apply one change to the search index."""
-    if action is PlanAction.DELETE or snapshot is None:
-        INDEX.pop(resource.resource_id, None)
+    resource_id, snapshot = context.resource.resource_id, context.snapshot
+    if context.action is PlanAction.DELETE or snapshot is None:
+        INDEX.pop(resource_id, None)
     else:
-        INDEX[resource.resource_id] = snapshot.content
+        INDEX[resource_id] = snapshot.content
 
 
 def search_policies(topic: Literal["returns", "shipping"]) -> str:

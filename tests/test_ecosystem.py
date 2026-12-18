@@ -39,7 +39,7 @@ from retrievalloom.domain.reports import IngestReport
 from skill_manager.api import SkillManager
 from skill_manager.models import Skill, SkillMetadata
 from skill_manager.requests import RegisterSkillRequest
-from sufficiency_engine import SufficiencyEngine
+from sufficiency_engine import EngineDependencies, SufficiencyEngine
 
 import agloom
 from agloom import (
@@ -926,7 +926,9 @@ async def test_sufficiency_asks_for_missing_information(
         AgentConfig(
             model=scripted,
             middleware=[
-                SufficiencyMiddleware(SufficiencyEngine(model_call=model_call))
+                SufficiencyMiddleware(
+                    SufficiencyEngine(EngineDependencies(model_call=model_call))
+                )
             ],
             topology=TopologyConfig(pattern="react"),
         )
@@ -944,12 +946,13 @@ async def test_sufficiency_asks_for_missing_information(
 
 
 async def test_sufficiency_ignores_requests_without_user_text() -> None:
-    middleware = SufficiencyMiddleware(SufficiencyEngine(model_call=_assess))
+    engine = SufficiencyEngine(EngineDependencies(model_call=_assess))
+    middleware = SufficiencyMiddleware(engine)
     assert await middleware.abefore_agent({"messages": []}, None) is None
     with pytest.raises(ConfigurationError, match="SufficiencyMiddleware"):
         middleware.before_agent({"messages": []}, None)
     with pytest.raises(ConfigurationError):
-        SufficiencyMiddleware(SufficiencyEngine(model_call=_assess), cache_size=0)
+        SufficiencyMiddleware(engine, cache_size=0)
 
 
 def test_clarification_falls_back_to_requirements_and_reason() -> None:
