@@ -447,6 +447,10 @@ maintainer publishes it.
 
 ### Documentation
 
+- A new Agloom logo, in the same family style as agxai, is used by the
+  documentation site and the README. The README now introduces the project
+  with badges, the problems it solves, highlights, policy and loop examples,
+  the execution patterns, and the reference applications.
 - `SECURITY.md` lists 1.0.x (1.0.0 on PyPI) as the supported line, states that
   3.0.0 is unreleased and that 1.0.1 was never published, names the checkpoint
   authorizer by its API (`CheckpointConfig(authorizer=...)`), and documents

@@ -2,7 +2,7 @@
 
 :root {
   --agloom-radius: 0.6rem;
-  --agloom-gradient: linear-gradient(135deg, rgb(63 81 181 / 11%), rgb(124 77 255 / 9%));
+  --agloom-gradient: linear-gradient(135deg, rgb(79 70 229 / 11%), rgb(168 85 247 / 9%));
 }
 
 /* A slightly wider reading column on large screens; navigation stays fixed width. */
