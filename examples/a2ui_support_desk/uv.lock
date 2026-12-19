@@ -36,7 +36,7 @@ http-server = [
 
 [[package]]
 name = "a2ui-core"
-version = "0.8.0"
+version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "babel" },
@@ -45,9 +45,9 @@ dependencies = [
     { name = "referencing" },
     { name = "regex" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/46/c3/d2b540a7c8acc89b6bac97ab60ac7e8d312da180651373a70bfb4d4c2d16/a2ui_core-0.8.0.tar.gz", hash = "sha256:9346633aa0e185dc2f58d1502c3aef62e1e51324440c796f98b539d6583c2e27", size = 432952, upload-time = "2026-12-01T23:56:46.298Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/5d/50/b57a13ecb22c67d795f5727d50e005d3a43928021c76eab45bc57e7a2bae/a2ui_core-0.9.0.tar.gz", hash = "sha256:5e94fff371d695bad6f937bb9c53eae1472c6a874a1825ef8f708030f52c37b1", size = 447465, upload-time = "2026-12-09T23:38:37.431Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/25/0d/a397ac1b6425c6e7e6dda5285ea0485c181779acc521e00fd2793a91da67/a2ui_core-0.8.0-py3-none-any.whl", hash = "sha256:c2c93c34b7c45ea9c0e9c017ee0d1ff1a107ee94cad53508ea10cc46df911cd7", size = 328007, upload-time = "2026-12-01T23:56:41.207Z" },
+    { url = "https://files.pythonhosted.org/packages/8f/91/6e98352940b5e2b03fa892648847fcc4783886b94641703c2e8e58376f20/a2ui_core-0.9.0-py3-none-any.whl", hash = "sha256:1ff8795b1106ed9bb4e9ba48a36af1acd0c07fd188071c4ab19903a301635d51", size = 329648, upload-time = "2026-12-09T23:38:33.365Z" },
 ]
 
 [[package]]
@@ -177,7 +177,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "a2ui-core", specifier = ">=0.8.0,<0.9" },
+    { name = "a2ui-core", specifier = ">=0.9.0,<0.10" },
     { name = "agentbarrier", specifier = ">=1.1.0,<2" },
     { name = "agloom", editable = "../../" },
     { name = "fastapi", specifier = ">=0.165.2,<1" },
