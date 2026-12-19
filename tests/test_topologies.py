@@ -29,8 +29,10 @@ from agloom import (
     ExecutionError,
     ExecutionLimits,
     ExecutionPaused,
+    LoopInvocationRequest,
     ObservabilityConfig,
     PipelineStage,
+    ResumeRequest,
     TopologyArtifact,
     TopologyBuildContext,
     TopologyConfig,
@@ -180,10 +182,10 @@ class TestReact:
             "interrupt_after": [],
         }
         assert executed == []
-        assert agent.resume(config).text == "Recorded."
+        assert agent.resume(ResumeRequest(config=config)).text == "Recorded."
         assert executed == [7]
         with pytest.raises(ConfigurationError, match="nothing to resume"):
-            agent.resume(config)
+            agent.resume(ResumeRequest(config=config))
 
     def test_interrupt_after_a_topology_node(
         self, model: Callable[..., ScriptedChatModel], saver: Any
@@ -208,11 +210,13 @@ class TestReact:
             )
         )
         config = {"configurable": {"thread_id": "planner-breakpoint"}}
-        paused = agent.invoke_loop("Plan it", config)
+        paused = agent.invoke_loop(
+            LoopInvocationRequest(input="Plan it", config=config)
+        )
         assert paused.paused
         assert paused.state.phase.value == "waiting"
         assert sum(call.wants("Plan") for call in scripted.calls) == 1
-        assert agent.resume(config).text == "Planned answer."
+        assert agent.resume(ResumeRequest(config=config)).text == "Planned answer."
         assert sum(call.wants("Plan") for call in scripted.calls) == 1
 
 
@@ -474,7 +478,7 @@ class TestWorkerLifecycle:
             (EventName.WORKER_STARTED, "researcher"),
             (EventName.WORKER_PAUSED, "researcher"),
         ]
-        assert agent.resume(config, "42").text == "42."
+        assert agent.resume(ResumeRequest(config=config, value="42")).text == "42."
         assert self.worker_events(events) == [
             (EventName.WORKER_STARTED, "researcher"),
             (EventName.WORKER_PAUSED, "researcher"),
@@ -520,7 +524,7 @@ class TestWorkerLifecycle:
             with pytest.raises(ExecutionPaused):
                 agent.invoke("What is the answer?", config)
         events.clear()
-        assert agent.resume(first, "42").text == "42."
+        assert agent.resume(ResumeRequest(config=first, value="42")).text == "42."
         assert self.worker_events(events)[0] == (
             EventName.WORKER_STARTED,
             "researcher",
@@ -626,9 +630,11 @@ class TestWorkerLifecycle:
         )
         for operation in (
             lambda: agent.invoke("Go"),
-            lambda: agent.invoke_loop("Go"),
+            lambda: agent.invoke_loop(LoopInvocationRequest(input="Go")),
             lambda: list(agent.stream("Go")),
-            lambda: agent.resume({"configurable": {"thread_id": "existing"}}),
+            lambda: agent.resume(
+                ResumeRequest(config={"configurable": {"thread_id": "existing"}})
+            ),
         ):
             with pytest.raises(ConfigurationError, match=r"worker_timeout.*ainvoke"):
                 operation()

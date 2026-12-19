@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from typing import Any
+from typing import Any, Self
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
+from pydantic import model_validator
 from resourcera import (
     AdmissionRejectedError,
     AdmissionRequest,
@@ -17,8 +18,29 @@ from resourcera import (
 )
 
 from agloom._asynchrony import async_only
-from agloom.errors import ConfigurationError, ExecutionError
+from agloom.errors import ExecutionError
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import sync_unsupported
+
+
+class ResourceAdmissionConfig(IntegrationConfig):
+    """Resource manager, workload requirements, and admission wait policy."""
+
+    manager: ResourceManager
+    model: WorkloadRequirements | None = None
+    tools: WorkloadRequirements | None = None
+    wait: bool = True
+    wait_timeout: float | None = None
+
+    @model_validator(mode="after")
+    def _validate_admission(self) -> Self:
+        if self.model is None and self.tools is None:
+            raise ValueError(
+                "ResourceAdmissionMiddleware needs model or tools requirements"
+            )
+        if self.wait and self.wait_timeout is not None and not self.wait_timeout > 0:
+            raise ValueError("wait_timeout must be positive")
+        return self
 
 
 @async_only
@@ -36,35 +58,15 @@ class ResourceAdmissionMiddleware(AgentMiddleware):
     `ainvoke_loop`.
 
     Args:
-        manager: The started resource manager.
-        model: Requirements of each model call; model calls are not governed
-            when omitted.
-        tools: Requirements of each tool call; tool calls are not governed
-            when omitted.
-        wait: Whether calls wait for capacity instead of being rejected.
-        wait_timeout: Maximum seconds to wait for capacity, if waiting.
-
-    Raises:
-        ConfigurationError: If neither `model` nor `tools` is given.
+        config: The started manager and the requirements for model and/or tool calls.
     """
 
-    def __init__(
-        self,
-        manager: ResourceManager,
-        *,
-        model: WorkloadRequirements | None = None,
-        tools: WorkloadRequirements | None = None,
-        wait: bool = True,
-        wait_timeout: float | None = None,
-    ) -> None:
+    @config_compat(ResourceAdmissionConfig, "manager", method=True)
+    def __init__(self, config: ResourceAdmissionConfig) -> None:
         super().__init__()
-        if model is None and tools is None:
-            raise ConfigurationError(
-                "ResourceAdmissionMiddleware needs model or tools requirements"
-            )
-        self._manager = manager
-        self._model = self._request(model, wait, wait_timeout)
-        self._tools = self._request(tools, wait, wait_timeout)
+        self._manager = config.manager
+        self._model = self._request(config.model, config.wait, config.wait_timeout)
+        self._tools = self._request(config.tools, config.wait, config.wait_timeout)
 
     @staticmethod
     def _request(

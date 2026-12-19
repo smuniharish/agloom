@@ -19,6 +19,7 @@ from agloom import (
     DefaultLoopObserver,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -61,10 +62,13 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Write the push notification for order A-1001: apologize for the delay, "
-        "give the new delivery date (Thursday, October 9), include the discount "
-        "code SORRY10, and the tracking link https://acme.example/t/A-1001. "
-        "Reply with the notification text only."
+        LoopInvocationRequest(
+            input="Write the push notification for order A-1001: apologize "
+            "for the delay, give the new delivery date (Thursday, October 9), "
+            "include the discount code SORRY10, and the tracking link "
+            "https://acme.example/t/A-1001. "
+            "Reply with the notification text only."
+        )
     )
 
     state = result.state

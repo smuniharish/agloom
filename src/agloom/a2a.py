@@ -20,7 +20,10 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import warnings
 from collections.abc import Awaitable, Callable, Sequence
+from functools import wraps
+from typing import ParamSpec, TypeVar, cast
 from uuid import uuid4
 
 from a2a.auth.user import User
@@ -62,7 +65,7 @@ from google.protobuf.timestamp_pb2 import Timestamp
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableConfig
 from langchain_core.tools import StructuredTool
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, SkipValidation, StrictBool
 
 from agloom._asynchrony import async_only
 from agloom.agent.agent import Agent
@@ -70,7 +73,12 @@ from agloom.errors import ConfigurationError
 from agloom.policy.manager import PolicyManager
 
 __all__ = [
+    "A2AAgentCardConfig",
     "A2AAuthorizer",
+    "A2AExecutorConfig",
+    "A2AHandlerConfig",
+    "A2AInvocationRequest",
+    "A2ASendMessageToolConfig",
     "A2AUser",
     "AgloomAgentExecutor",
     "a2a_send_message_tool",
@@ -84,9 +92,155 @@ _MAX_REMOTE_RESPONSE_CHARS = 64_000
 _MAX_REMOTE_STREAM_EVENTS = 128
 _MAX_REMOTE_ARTIFACTS = 16
 _TEXT_MODES = ("text/plain",)
+_TOOL_DESCRIPTION = "Send one text message to a remote A2A agent."
 
 A2AAuthorizer = Callable[[ServerCallContext], bool | Awaitable[bool]]
 """Decides whether an authenticated A2A caller may use the agent."""
+
+
+class _A2AInput(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", arbitrary_types_allowed=True)
+
+
+class A2AExecutorConfig(_A2AInput):
+    """Configure a policy-bound executor and its access and history rules.
+
+    ``policy`` must be the same manager configured on ``agent``.
+    ``authorize`` may be synchronous or asynchronous. ``allow_anonymous`` is
+    only for trusted private deployments. ``require_history`` requires an
+    agent backed by a checkpointer.
+    """
+
+    # Runtime collaborators are kept by identity; the executor checks the policy.
+    agent: SkipValidation[Agent] = Field(exclude=True, repr=False)
+    policy: SkipValidation[PolicyManager] = Field(exclude=True, repr=False)
+    authorize: A2AAuthorizer | None = Field(default=None, exclude=True, repr=False)
+    allow_anonymous: StrictBool = False
+    require_history: StrictBool = False
+
+
+class A2AHandlerConfig(A2AExecutorConfig):
+    """Configure an executor and the SDK request handler that serves it.
+
+    The handler uses an isolated in-memory store unless ``task_store`` is
+    supplied. A card advertising push notifications requires both
+    ``push_config_store`` and ``push_sender``.
+    """
+
+    agent_card: AgentCard
+    task_store: TaskStore | None = Field(default=None, exclude=True, repr=False)
+    push_config_store: PushNotificationConfigStore | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    push_sender: PushNotificationSender | None = Field(
+        default=None, exclude=True, repr=False
+    )
+    plugins: PluginManager | None = Field(default=None, exclude=True, repr=False)
+
+
+class A2AAgentCardConfig(_A2AInput):
+    """Describe the SDK agent card, its text skills and supported operations.
+
+    Supply the absolute JSON-RPC endpoint as ``url`` and at least one
+    text-only ``AgentSkill`` in ``skills``.
+    """
+
+    name: str
+    description: str
+    url: str
+    version: str
+    skills: tuple[AgentSkill, ...]
+    streaming: StrictBool = True
+    push_notifications: StrictBool = False
+
+
+class A2AInvocationRequest(_A2AInput):
+    """Dispatch an SDK message request using an application-owned handler."""
+
+    request_handler: SkipValidation[RequestHandler] = Field(exclude=True, repr=False)
+    request: SendMessageRequest = Field(exclude=True, repr=False)
+    context: ServerCallContext = Field(exclude=True, repr=False)
+
+
+class A2ASendMessageToolConfig(_A2AInput):
+    """Wrap an application-owned SDK client in a named LangChain tool."""
+
+    client: SkipValidation[Client] = Field(exclude=True, repr=False)
+    name: str = "a2a_send_message"
+    description: str = _TOOL_DESCRIPTION
+    client_context: ClientCallContext | None = Field(
+        default=None, exclude=True, repr=False
+    )
+
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _legacy_a2a_input(
+    model: type[_A2AInput], *positional: str, parameter: str = "config"
+) -> Callable[[Callable[_P, _R]], Callable[_P, _R]]:
+    """Translate the old argument layout to the canonical single-object call."""
+    required = {
+        name for name, field in model.model_fields.items() if field.is_required()
+    }
+
+    def decorate(operation: Callable[_P, _R]) -> Callable[_P, _R]:
+        method = operation.__name__ == "__init__"
+        name = operation.__qualname__.removesuffix(".__init__")
+
+        def resolve(
+            args: tuple[object, ...], kwargs: dict[str, object]
+        ) -> tuple[object, ...]:
+            receiver, inputs = (args[:1], args[1:]) if method else ((), args)
+            if parameter in kwargs or (inputs and isinstance(inputs[0], model)):
+                if not kwargs and len(inputs) == 1:
+                    return (*receiver, inputs[0])
+                config = kwargs.get(parameter)
+                if not inputs and len(kwargs) == 1 and isinstance(config, model):
+                    return (*receiver, config)
+                raise TypeError(f"{name} accepts one {model.__name__}")
+            if len(inputs) > len(positional):
+                raise TypeError(
+                    f"{name} accepts at most {len(positional)} "
+                    "legacy positional arguments"
+                )
+            values = dict(zip(positional, inputs, strict=False))
+            if duplicate := values.keys() & kwargs.keys():
+                raise TypeError(f"{name} got multiple values for {min(duplicate)!r}")
+            values.update(kwargs)
+            if unknown := values.keys() - model.model_fields.keys():
+                raise TypeError(f"{name} got an unexpected keyword {min(unknown)!r}")
+            if missing := required - values.keys():
+                raise TypeError(
+                    f"{name} is missing required arguments: "
+                    f"{', '.join(sorted(missing))}"
+                )
+            warnings.warn(
+                f"Passing arguments to {name} separately is deprecated; "
+                f"pass one {model.__name__} instead.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            return (*receiver, model(**values))
+
+        call = cast(Callable[..., _R], operation)
+        if inspect.iscoroutinefunction(operation):
+            async_call = cast(Callable[..., Awaitable[object]], operation)
+
+            @wraps(operation)
+            async def async_compatible(*args: object, **kwargs: object) -> object:
+                return await async_call(*resolve(args, kwargs))
+
+            return cast(Callable[_P, _R], async_compatible)
+
+        @wraps(operation)
+        def compatible(*args: object, **kwargs: object) -> _R:
+            return call(*resolve(args, kwargs))
+
+        return cast(Callable[_P, _R], compatible)
+
+    return decorate
 
 
 class A2AUser(User):
@@ -140,42 +294,26 @@ class AgloomAgentExecutor(AgentExecutor):
     ``a2a:``-prefixed thread IDs. Without a checkpointer every message is
     answered statelessly; pass ``require_history=True`` to reject that setup.
 
-    Args:
-        agent: The policy-bound agent to run.
-        policy: The agent's ``PolicyManager``.
-        authorize: Optional, possibly asynchronous, caller authorization check.
-        allow_anonymous: Accept unauthenticated callers. Only for trusted,
-            network-isolated deployments.
-        require_history: Require a checkpointed agent, so that messages in
-            one A2A context share conversation history.
-
     Raises:
         ConfigurationError: If ``policy`` is not the agent's policy manager,
             or history is required and the agent has no checkpointer.
     """
 
-    def __init__(
-        self,
-        agent: Agent,
-        policy: PolicyManager,
-        *,
-        authorize: A2AAuthorizer | None = None,
-        allow_anonymous: bool = False,
-        require_history: bool = False,
-    ) -> None:
-        if not isinstance(policy, PolicyManager):
+    @_legacy_a2a_input(A2AExecutorConfig, "agent", "policy")
+    def __init__(self, config: A2AExecutorConfig) -> None:
+        if not isinstance(config.policy, PolicyManager):
             raise ConfigurationError("policy must be an Agloom PolicyManager")
-        if agent.policy is not policy:
+        if config.agent.policy is not config.policy:
             raise ConfigurationError(
                 "agent must be created with the supplied PolicyManager"
             )
-        if require_history and not agent.persistent:
+        if config.require_history and not config.agent.persistent:
             raise ConfigurationError(
                 "require_history needs an agent configured with a checkpointer"
             )
-        self._agent = agent
-        self._authorize_caller = authorize
-        self._allow_anonymous = allow_anonymous
+        self._agent = config.agent
+        self._authorize_caller = config.authorize
+        self._allow_anonymous = config.allow_anonymous
 
     async def execute(self, context: RequestContext, event_queue: EventQueue) -> None:
         """Invoke the agent and publish the SDK task lifecycle events."""
@@ -266,16 +404,8 @@ class AgloomAgentExecutor(AgentExecutor):
             raise InvalidRequestError(message="A2A caller is not authorized")
 
 
-def create_a2a_agent_card(
-    *,
-    name: str,
-    description: str,
-    url: str,
-    version: str,
-    skills: Sequence[AgentSkill],
-    streaming: bool = True,
-    push_notifications: bool = False,
-) -> AgentCard:
+@_legacy_a2a_input(A2AAgentCardConfig)
+def create_a2a_agent_card(config: A2AAgentCardConfig) -> AgentCard:
     """Build an SDK ``AgentCard`` matching what ``AgloomAgentExecutor`` serves.
 
     The card advertises the JSON-RPC binding of A2A 1.0 at ``url`` and
@@ -283,26 +413,16 @@ def create_a2a_agent_card(
     executor accepts and returns. Skills default to these modes when they
     declare none and may not declare any other.
 
-    Args:
-        name: The agent's display name.
-        description: What the agent does.
-        url: The absolute JSON-RPC endpoint URL.
-        version: The agent's version.
-        skills: Skills to advertise; A2A 1.0 requires at least one.
-        streaming: Whether ``SendStreamingMessage`` is advertised.
-        push_notifications: Whether push notifications are advertised; only
-            enable this when the handler has a push config store and sender.
-
     Raises:
         ConfigurationError: If a required field is empty, no skill is given,
             or a skill declares a mode other than ``text/plain``.
     """
-    if not name or not description or not url or not version:
+    if not all((config.name, config.description, config.url, config.version)):
         raise ConfigurationError("A2A agent card fields must not be empty")
-    if not skills:
+    if not config.skills:
         raise ConfigurationError("A2A agent cards require at least one skill")
     card_skills = []
-    for skill in skills:
+    for skill in config.skills:
         unsupported = sorted(
             {*skill.input_modes, *skill.output_modes}.difference(_TEXT_MODES)
         )
@@ -319,14 +439,16 @@ def create_a2a_agent_card(
             copied.output_modes.extend(_TEXT_MODES)
         card_skills.append(copied)
     return AgentCard(
-        name=name,
-        description=description,
-        version=version,
+        name=config.name,
+        description=config.description,
+        version=config.version,
         supported_interfaces=[
-            AgentInterface(url=url, protocol_binding="JSONRPC", protocol_version="1.0")
+            AgentInterface(
+                url=config.url, protocol_binding="JSONRPC", protocol_version="1.0"
+            )
         ],
         capabilities=AgentCapabilities(
-            streaming=streaming, push_notifications=push_notifications
+            streaming=config.streaming, push_notifications=config.push_notifications
         ),
         default_input_modes=list(_TEXT_MODES),
         default_output_modes=list(_TEXT_MODES),
@@ -334,19 +456,8 @@ def create_a2a_agent_card(
     )
 
 
-def create_a2a_handler(
-    agent: Agent,
-    policy: PolicyManager,
-    agent_card: AgentCard,
-    *,
-    task_store: TaskStore | None = None,
-    push_config_store: PushNotificationConfigStore | None = None,
-    push_sender: PushNotificationSender | None = None,
-    plugins: PluginManager | None = None,
-    authorize: A2AAuthorizer | None = None,
-    allow_anonymous: bool = False,
-    require_history: bool = False,
-) -> DefaultRequestHandler:
+@_legacy_a2a_input(A2AHandlerConfig, "agent", "policy", "agent_card")
+def create_a2a_handler(config: A2AHandlerConfig) -> DefaultRequestHandler:
     """Create the official SDK request handler for an Agloom agent.
 
     Mount it with the A2A SDK, for example:
@@ -363,54 +474,47 @@ def create_a2a_handler(
         ConfigurationError: If the card advertises push notifications without
             both a push config store and a push sender.
     """
-    if agent_card.capabilities.push_notifications and (
-        push_config_store is None or push_sender is None
+    if config.agent_card.capabilities.push_notifications and (
+        config.push_config_store is None or config.push_sender is None
     ):
         raise ConfigurationError(
             "push notifications need both push_config_store and push_sender"
         )
-    executor = AgloomAgentExecutor(
-        agent,
-        policy,
-        authorize=authorize,
-        allow_anonymous=allow_anonymous,
-        require_history=require_history,
-    )
     return DefaultRequestHandler(
-        agent_executor=executor,
+        agent_executor=AgloomAgentExecutor(config),
         task_store=(
-            task_store
-            if task_store is not None
+            config.task_store
+            if config.task_store is not None
             else InMemoryTaskStore(owner_resolver=_scope_id)
         ),
-        agent_card=agent_card,
-        push_config_store=push_config_store,
-        push_sender=push_sender,
-        plugins=plugins,
+        agent_card=config.agent_card,
+        push_config_store=config.push_config_store,
+        push_sender=config.push_sender,
+        plugins=config.plugins,
     )
 
 
-async def invoke_in_process(
-    request_handler: RequestHandler,
-    request: SendMessageRequest,
-    context: ServerCallContext,
-) -> Message | Task:
+@_legacy_a2a_input(
+    A2AInvocationRequest,
+    "request_handler",
+    "request",
+    "context",
+    parameter="invocation",
+)
+async def invoke_in_process(invocation: A2AInvocationRequest) -> Message | Task:
     """Dispatch an SDK request through the SDK handler without a wire transport.
 
     This calls the official handler's ``on_message_send`` method directly;
     request validation, task storage, executor events, and returned SDK models
     are the same as the server path.
     """
-    return await request_handler.on_message_send(request, context)
+    return await invocation.request_handler.on_message_send(
+        invocation.request, invocation.context
+    )
 
 
-def a2a_send_message_tool(
-    client: Client,
-    *,
-    name: str = "a2a_send_message",
-    description: str = "Send one text message to a remote A2A agent.",
-    client_context: ClientCallContext | None = None,
-) -> StructuredTool:
+@_legacy_a2a_input(A2ASendMessageToolConfig, "client")
+def a2a_send_message_tool(config: A2ASendMessageToolConfig) -> StructuredTool:
     """Create an async LangChain tool around an application-owned A2A client.
 
     The tool sends one SDK ``SendMessageRequest`` containing a text
@@ -441,7 +545,7 @@ def a2a_send_message_tool(
         if task_id is not None:
             message.task_id = task_id
         request = SendMessageRequest(message=message)
-        return await _send_remote_request(client, request, client_context)
+        return await _send_remote_request(config.client, request, config.client_context)
 
     @async_only
     def send_message_sync(
@@ -456,8 +560,8 @@ def a2a_send_message_tool(
     return StructuredTool.from_function(
         func=send_message_sync,
         coroutine=send_message,
-        name=name,
-        description=description,
+        name=config.name,
+        description=config.description,
         args_schema=_SendMessageArguments,
     )
 

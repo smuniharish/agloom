@@ -22,7 +22,7 @@ stops for a reason you can inspect.
 ## Set the loop policy and budgets
 
 ```python
-from agloom import AgentConfig, LoopConfig, LoopPolicy, create_agent
+from agloom import AgentConfig, LoopConfig, LoopInvocationRequest, LoopPolicy, create_agent
 
 agent = create_agent(
     AgentConfig(
@@ -42,7 +42,9 @@ agent = create_agent(
     )
 )
 result = agent.invoke_loop(
-    "Summarize the delivery status of orders A-1001 and A-1002 for the customer."
+    LoopInvocationRequest(
+        input="Summarize the delivery status of orders A-1001 and A-1002 for the customer."
+    )
 )
 print(result.result.content)
 print(result.state.iteration, result.state.termination_reason)
@@ -150,6 +152,8 @@ and only listed topologies can be requested.
 ### Refresh stale sources
 
 ```python
+from agloom import LoopInvocationRequest
+
 from refresh_engine import RefreshEngine, RefreshEngineConfig
 
 agent = create_agent(
@@ -160,7 +164,7 @@ agent = create_agent(
         refresh=RefreshEngine(RefreshEngineConfig(source=source, operation=operation)),
     )
 )
-result = await agent.ainvoke_loop("Answer from the latest pricing documents.")
+result = await agent.ainvoke_loop(LoopInvocationRequest(input="Answer from the latest pricing documents."))
 ```
 
 With Refresh Engine 3, `operation` is an async callable that takes one
@@ -175,13 +179,15 @@ With a checkpointer and `allow_human_intervention=True`, the loop can pause
 for a person and continue with their feedback:
 
 ```python
+from agloom import ResumeRequest
+
 from agloom import ExecutionPaused
 
 config = {"configurable": {"thread_id": "report-7"}}
 try:
     agent.invoke("Draft the quarterly risk report.", config)
 except ExecutionPaused:
-    answer = agent.resume(config, "Use the Q3 figures and add a mitigation table.")
+    answer = agent.resume(ResumeRequest(config=config, value="Use the Q3 figures and add a mitigation table."))
 ```
 
 The resume value becomes standing feedback for this and every later iteration
@@ -194,7 +200,7 @@ later iteration in the same way.
 
 With a checkpointer, every iteration is checkpointed. A paused run resumes
 where it stopped, and a run interrupted by a crash continues with
-`agent.resume(config)` (or `agent.invoke_loop(None, config)`) without
+`agent.resume(ResumeRequest(config=config))` (or `agent.invoke_loop(LoopInvocationRequest(input=None, config=config))`) without
 repeating completed iterations. See [Human-in-the-loop and
 resume](human-in-the-loop.md#resume).
 

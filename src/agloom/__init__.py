@@ -99,8 +99,28 @@ from agloom.observability import (
 from agloom.strategy import StrategyEngine
 
 if TYPE_CHECKING:
+    from agloom.a2a import (
+        A2AAgentCardConfig,
+        A2AExecutorConfig,
+        A2AHandlerConfig,
+        A2AInvocationRequest,
+        A2ASendMessageToolConfig,
+        A2AUser,
+        AgloomAgentExecutor,
+        a2a_send_message_tool,
+        create_a2a_agent_card,
+        create_a2a_handler,
+        invoke_in_process,
+    )
     from agloom.agent import Agent, create_agent
     from agloom.agent.agent import BREAKPOINT_INTERRUPT
+    from agloom.agent.requests import (
+        CapabilityExecutionRequest,
+        CapabilityRouteRequest,
+        LoopInvocationRequest,
+        ResumeRequest,
+    )
+    from agloom.agent.structured import StructuredOutputConfig
     from agloom.compiler import ArchitectureCompiler
     from agloom.config import (
         AgentConfig,
@@ -111,11 +131,19 @@ if TYPE_CHECKING:
         TopologyConfig,
     )
     from agloom.integrations import (
+        BehaviorMiddlewareConfig,
+        ContextMiddlewareConfig,
+        ResourceAdmissionConfig,
         ResourceAdmissionMiddleware,
         RetrievalLoomCapabilityRouter,
+        RetrievalLoomRouterConfig,
         SandboxCommand,
+        SandboxToolConfig,
         SkillsMiddleware,
+        SkillsMiddlewareConfig,
         SufficiencyMiddleware,
+        SufficiencyMiddlewareConfig,
+        ToolOutputParsingConfig,
         ToolOutputParsingMiddleware,
         behavior_middleware,
         context_middleware,
@@ -124,6 +152,7 @@ if TYPE_CHECKING:
     from agloom.policy import (
         APPROVAL_INTERRUPT,
         RECONCILIATION_INTERRUPT,
+        PolicyExecutionRequest,
         PolicyManager,
     )
     from agloom.topology import Topology, TopologyArtifact, TopologyBuildContext
@@ -139,10 +168,16 @@ _RUNTIME_EXPORTS = {
     "AgentConfig": "agloom.config",
     "ArchitectureCompiler": "agloom.compiler",
     "CapabilityConfig": "agloom.config",
+    "CapabilityExecutionRequest": "agloom.agent.requests",
+    "CapabilityRouteRequest": "agloom.agent.requests",
     "CheckpointConfig": "agloom.config",
     "LoopConfig": "agloom.config",
+    "LoopInvocationRequest": "agloom.agent.requests",
     "ObservabilityConfig": "agloom.config",
+    "PolicyExecutionRequest": "agloom.policy",
     "PolicyManager": "agloom.policy",
+    "ResumeRequest": "agloom.agent.requests",
+    "StructuredOutputConfig": "agloom.agent.structured",
     "Topology": "agloom.topology",
     "TopologyArtifact": "agloom.topology",
     "TopologyBuildContext": "agloom.topology",
@@ -157,6 +192,11 @@ __all__ = [
     "HYBRID_MIN_TOPOLOGIES",
     "LOOP_INTERRUPT",
     "RECONCILIATION_INTERRUPT",
+    "A2AAgentCardConfig",
+    "A2AExecutorConfig",
+    "A2AHandlerConfig",
+    "A2AInvocationRequest",
+    "A2ASendMessageToolConfig",
     "A2AUser",
     "Agent",
     "AgentConfig",
@@ -167,19 +207,23 @@ __all__ = [
     "ArchitectureCompiler",
     "ArchitectureSpec",
     "AsyncLoopEvaluator",
+    "BehaviorMiddlewareConfig",
     "CancellationError",
     "CapabilityConfig",
     "CapabilityDescriptor",
     "CapabilityError",
+    "CapabilityExecutionRequest",
     "CapabilityFilter",
     "CapabilityKind",
     "CapabilityRegistry",
     "CapabilityResolutionError",
+    "CapabilityRouteRequest",
     "CapabilityRouter",
     "CapabilitySelection",
     "CheckpointConfig",
     "CompilationError",
     "ConfigurationError",
+    "ContextMiddlewareConfig",
     "DefaultCapabilityRouter",
     "DefaultLoopController",
     "DefaultLoopEvaluator",
@@ -211,6 +255,7 @@ __all__ = [
     "LoopEvaluationError",
     "LoopEvaluator",
     "LoopHistoryEntry",
+    "LoopInvocationRequest",
     "LoopObservation",
     "LoopObserver",
     "LoopPhase",
@@ -226,22 +271,31 @@ __all__ = [
     "OpenTelemetryObserver",
     "PipelineStage",
     "PolicyConfigurationError",
+    "PolicyExecutionRequest",
     "PolicyManager",
     "PolicyViolationError",
     "ProgressStatus",
     "RecursionLimitError",
+    "ResourceAdmissionConfig",
     "ResourceAdmissionMiddleware",
+    "ResumeRequest",
     "RetrievalLoomCapabilityRouter",
+    "RetrievalLoomRouterConfig",
     "SandboxCommand",
+    "SandboxToolConfig",
     "SkillsMiddleware",
+    "SkillsMiddlewareConfig",
     "Strategy",
     "StrategyEngine",
+    "StructuredOutputConfig",
     "SufficiencyMiddleware",
+    "SufficiencyMiddlewareConfig",
     "SuggestedStage",
     "SuggestedWorker",
     "TaskAnalysis",
     "Telemetry",
     "TelemetryConfig",
+    "ToolOutputParsingConfig",
     "ToolOutputParsingMiddleware",
     "Topology",
     "TopologyArtifact",
@@ -276,6 +330,11 @@ def __getattr__(name: str) -> Any:
         return value
 
     if name in {
+        "A2AAgentCardConfig",
+        "A2AExecutorConfig",
+        "A2AHandlerConfig",
+        "A2AInvocationRequest",
+        "A2ASendMessageToolConfig",
         "A2AUser",
         "AgloomAgentExecutor",
         "a2a_send_message_tool",
@@ -293,4 +352,4 @@ def __getattr__(name: str) -> Any:
 
 def __dir__() -> list[str]:
     """Keep deferred runtime names discoverable before first access."""
-    return sorted(globals().keys() | _RUNTIME_EXPORTS.keys())
+    return sorted(globals().keys() | set(__all__))

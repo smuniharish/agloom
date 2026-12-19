@@ -61,12 +61,12 @@ Subclass `CapabilityRouter` and implement both `route(task, catalog)` and
 `aroute(task, catalog)`, returning `CapabilitySelection(task, capabilities)`.
 Do this only when filtering and ranking cannot express the need, for example
 routing through an external service. For retrieval-based routing, use the
-built-in `RetrievalLoomCapabilityRouter(engine, capability_filter=..., max_results=...)`
+built-in `RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine, capability_filter=..., max_results=...))`
 over a retrievalloom `RetrievalEngine`; it is async only.
 
 ## Testing
 
-- `agent.route_capabilities(task)` (or `aroute_capabilities`) returns the
+- `agent.route_capabilities(CapabilityRouteRequest(task=task))` (or `aroute_capabilities`) returns the
   `CapabilitySelection` without running the model; assert on `.names` and
   `.tool_names`.
 - `python scripts/check_extension.py module:factory` checks a filter: type,

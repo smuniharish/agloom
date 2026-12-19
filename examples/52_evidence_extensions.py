@@ -23,6 +23,7 @@ from agloom import (
     CapabilityDescriptor,
     CapabilityKind,
     CapabilityRouter,
+    CapabilityRouteRequest,
     CapabilitySelection,
     ConfigurationError,
     DefaultLoopController,
@@ -35,6 +36,7 @@ from agloom import (
     LoopConfig,
     LoopDecision,
     LoopEvaluation,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopState,
@@ -203,8 +205,10 @@ def main() -> None:
         )
     )
     request = "Does the release have a rollback plan?"
-    assert agent.route_capabilities(request).names == ("release_manifest",)
-    result = agent.invoke_loop(request)
+    assert agent.route_capabilities(CapabilityRouteRequest(task=request)).names == (
+        "release_manifest",
+    )
+    result = agent.invoke_loop(LoopInvocationRequest(input=request))
     assert result.state.active_topology is TopologyName.PIPELINE
     assert result.state.termination_reason is LoopTerminationReason.VALIDATED, (
         result.state.termination_reason

@@ -1,6 +1,7 @@
 """Structured output: validated Pydantic objects from any Agloom agent.
 
-`agent.with_structured_output(Model)` wraps the agent with xstructured: the
+`agent.with_structured_output(StructuredOutputConfig(...))` wraps the agent with
+xstructured: the
 agent runs as usual (any topology, tools, policy), its answer carries the
 object in an envelope, and xstructured parses, validates, and, if needed,
 repairs it. It accepts the agent's normal inputs (text, a conversation, or a
@@ -15,8 +16,9 @@ from typing import Literal
 
 from _support import real_model
 from pydantic import BaseModel, Field
+from xstructured import ParserRequest
 
-from agloom import AgentConfig, TopologyConfig, create_agent
+from agloom import AgentConfig, StructuredOutputConfig, TopologyConfig, create_agent
 
 
 class Incident(BaseModel):
@@ -32,7 +34,9 @@ def main() -> None:
     agent = create_agent(
         AgentConfig(model=real_model(), topology=TopologyConfig(pattern="react"))
     )
-    triage = agent.with_structured_output(Incident)
+    triage = agent.with_structured_output(
+        StructuredOutputConfig(parser=ParserRequest(target=Incident))
+    )
 
     report = triage.invoke(
         "Triage this report: since 09:10 UTC the payments API returns HTTP 500 "

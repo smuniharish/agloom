@@ -24,6 +24,11 @@ maintainer publishes it.
   runtime objects such as models and checkpointers are excluded from
   serialization and `repr`. `WorkerSpec`, `PipelineStage`, and `LoopPolicy`
   reject unknown fields too.
+- Agloom-owned continuation, loop, routing, capability execution, structured
+  output, policy execution, A2A, and integration factory operations use typed
+  request/configuration objects. Legacy forms warn and delegate to the same
+  implementation. LangChain Runnable and A2A SDK callback signatures remain
+  unchanged.
 - `PrometheusObserver` and the `prometheus-client` dependency are removed.
   OpenTelemetry is the only instrumentation: export OTLP to an OpenTelemetry
   Collector and let Prometheus scrape it. Metric names and labels follow the

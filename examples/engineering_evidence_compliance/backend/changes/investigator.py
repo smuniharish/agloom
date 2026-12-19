@@ -30,9 +30,14 @@ from feedback_manager import (
 from langchain_core.documents import Document
 from langchain_core.language_models import BaseChatModel
 from mcp_capability_router import MCPCapabilityRouterError
-from xstructured import ParseError, RepairConfig
+from xstructured import ParseError, ParserRequest, RepairConfig
 
-from agloom import Agent, AgloomError
+from agloom import (
+    Agent,
+    AgloomError,
+    CapabilityExecutionRequest,
+    StructuredOutputConfig,
+)
 
 from ..auth import Principal
 from ..common import ApiError, recorded_at, text
@@ -111,9 +116,11 @@ class Investigator:
     ) -> None:
         self._agent = agent
         self._structured = agent.with_structured_output(
-            InvestigationReport,
-            repair=model,
-            repair_config=RepairConfig(max_attempts=1),
+            StructuredOutputConfig(
+                parser=ParserRequest(target=InvestigationReport),
+                repair=model,
+                repair_config=RepairConfig(max_attempts=1),
+            )
         )
         self._evidence = evidence
         self._investigations = investigations
@@ -287,7 +294,12 @@ class Investigator:
         Returns:
             The verified surfaces and the workspace and page observations.
         """
-        execute = self._agent.aexecute_capability
+
+        async def execute(name: str, input: object = None) -> Any:
+            return await self._agent.aexecute_capability(
+                CapabilityExecutionRequest(name=name, input=input)
+            )
+
         try:
             listing = text(
                 await execute(
@@ -335,7 +347,9 @@ class Investigator:
 
     async def _publish(self, arguments: dict[str, Any]) -> ReleaseDecision:
         try:
-            receipt = await self._agent.aexecute_capability(RELEASE_DECISION, arguments)
+            receipt = await self._agent.aexecute_capability(
+                CapabilityExecutionRequest(name=RELEASE_DECISION, input=arguments)
+            )
         except ApprovalRequired as pending:
             return _decision_state("awaiting_approval", pending.action)
         except ApprovalExpired as expired:

@@ -153,7 +153,7 @@ middleware stack.
   checkpointers, interrupts, and commands. Do not build parallel versions of
   them or of Agloom features.
 - **Never bypass the policy.** Do not call governed tools directly; use
-  `agent.execute_capability(name, input)`, which enforces the same policy.
+  `agent.execute_capability(CapabilityExecutionRequest(name=name, input=input))`, which enforces the same policy.
   Never weaken a rule to make a test pass.
 - **Let failures surface.** Agloom never silently falls back to DIRECT. Do not
   catch `AgloomError` just to hide it.
@@ -174,7 +174,7 @@ middleware stack.
   `execute_capability` reports it as not registered.
 - A checkpointer requires `CheckpointConfig(authorizer=...)`, a
   `(thread_id) -> bool` callable. A pause
-  raises `ExecutionPaused`; `agent.resume(config, value)` answers it.
+  raises `ExecutionPaused`; `agent.resume(ResumeRequest(config=config, value=value))` answers it.
   Completed tools and loop iterations are not repeated.
 - Loops are off by default. With more than one iteration and no custom
   evaluator, `ModelLoopEvaluator` makes one structured call per iteration;

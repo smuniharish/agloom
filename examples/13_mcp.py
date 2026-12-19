@@ -21,7 +21,14 @@ from pathlib import Path
 from _support import real_model, verified_text
 from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerRequest
 
-from agloom import AgentConfig, CapabilityConfig, TopologyConfig, create_agent
+from agloom import (
+    AgentConfig,
+    CapabilityConfig,
+    CapabilityExecutionRequest,
+    CapabilityRouteRequest,
+    TopologyConfig,
+    create_agent,
+)
 
 OPS_SERVER = {
     "mcpServers": {
@@ -51,7 +58,9 @@ async def main() -> None:
             )
         )
 
-        selection = await agent.aroute_capabilities("Check the billing service.")
+        selection = await agent.aroute_capabilities(
+            CapabilityRouteRequest(task="Check the billing service.")
+        )
         assert "ops__service_status" in selection.tool_names, selection.names
         print("MCP capabilities:", ", ".join(selection.names))
 
@@ -61,10 +70,12 @@ async def main() -> None:
         print(verified_text(answer, "2.4"))
 
         runbook = await agent.aexecute_capability(
-            "mcp:ops:resource:ops://runbooks/billing"
+            CapabilityExecutionRequest(name="mcp:ops:resource:ops://runbooks/billing")
         )
         prompt = await agent.aexecute_capability(
-            "mcp:ops:prompt:incident_summary", {"service": "billing"}
+            CapabilityExecutionRequest(
+                name="mcp:ops:prompt:incident_summary", input={"service": "billing"}
+            )
         )
         print("Runbook:", verified_text(runbook[0].text, "payment gateway"))
         print("Prompt:", verified_text(prompt.messages[0].content.text, "billing"))

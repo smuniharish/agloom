@@ -6,6 +6,7 @@ import asyncio
 import json
 import os
 import time
+import warnings
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, replace
 from functools import partial
@@ -39,6 +40,7 @@ from langchain.agents.middleware import ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.errors import GraphBubbleUp, GraphInterrupt
 from langgraph.types import Command, interrupt
+from pydantic import BaseModel, ConfigDict, Field
 
 from agloom._asynchrony import runs_only_asynchronously
 from agloom._runtime import RunContext
@@ -80,6 +82,39 @@ _MAX_WAIT_SECONDS = 1.0
 
 ToolHandler = Callable[[ToolCallRequest], ToolMessage | Command[Any]]
 AsyncToolHandler = Callable[[ToolCallRequest], Awaitable[ToolMessage | Command[Any]]]
+
+
+class PolicyExecutionRequest[ResultT](BaseModel):
+    """Run an application operation with policy rules for a named tool."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+
+    tool_name: str = Field(pattern=r"\S")
+    arguments: Mapping[str, object]
+    operation: Callable[[], ResultT]
+
+
+def _execution_request[ResultT](
+    tool_name: PolicyExecutionRequest[ResultT] | str,
+    arguments: Mapping[str, object] | None,
+    operation: Callable[[], ResultT] | None,
+) -> PolicyExecutionRequest[ResultT]:
+    if isinstance(tool_name, PolicyExecutionRequest):
+        if arguments is not None or operation is not None:
+            raise TypeError(
+                "PolicyExecutionRequest cannot be combined with legacy arguments"
+            )
+        return tool_name
+    if arguments is None or operation is None:
+        raise TypeError("legacy policy execution requires arguments and operation")
+    warnings.warn(
+        "Pass a PolicyExecutionRequest to execute or aexecute.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return PolicyExecutionRequest(
+        tool_name=tool_name, arguments=arguments, operation=operation
+    )
 
 
 def _invoke_tool_handler(
@@ -299,12 +334,12 @@ class PolicyManager:
             self._policy, tool_name
         )
 
-    def execute(
+    def execute[ResultT](
         self,
-        tool_name: str,
-        arguments: Mapping[str, Any],
-        operation: Callable[[], Any],
-    ) -> Any:
+        tool_name: PolicyExecutionRequest[ResultT] | str,
+        arguments: Mapping[str, object] | None = None,
+        operation: Callable[[], ResultT] | None = None,
+    ) -> ResultT:
         """Run an application operation under the policy, outside a tool call.
 
         The operation gets the same rules, approvals, idempotency, and replay
@@ -322,14 +357,17 @@ class PolicyManager:
                 non-consequential call, or no idempotency key can be derived
                 from the arguments.
         """
-        return self._execute(tool_name, arguments, operation, None)
+        request = _execution_request(tool_name, arguments, operation)
+        return self._execute(
+            request.tool_name, request.arguments, request.operation, None
+        )
 
-    async def aexecute(
+    async def aexecute[ResultT](
         self,
-        tool_name: str,
-        arguments: Mapping[str, Any],
-        operation: Callable[[], Awaitable[Any]],
-    ) -> Any:
+        tool_name: PolicyExecutionRequest[Awaitable[ResultT]] | str,
+        arguments: Mapping[str, object] | None = None,
+        operation: Callable[[], Awaitable[ResultT]] | None = None,
+    ) -> ResultT:
         """Asynchronously run an application operation under the policy.
 
         See `execute`.
@@ -340,7 +378,10 @@ class PolicyManager:
                 non-consequential call, or no idempotency key can be derived
                 from the arguments.
         """
-        return await self._aexecute(tool_name, arguments, operation, None)
+        request = _execution_request(tool_name, arguments, operation)
+        return await self._aexecute(
+            request.tool_name, request.arguments, request.operation, None
+        )
 
     def _execute(
         self,

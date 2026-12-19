@@ -1,7 +1,7 @@
 """Checkpoint resume: a new agent continues a stopped loop in the same process.
 
 After `agent.stop()`, a new agent opens the same SQLite database and calls
-`agent.resume(config)`. The iteration trace shows that the completed iteration
+`agent.resume(ResumeRequest(config=config))`. The trace shows that the iteration
 is not repeated. The model is scripted and the simulated ledger lives in
 memory, so this example does not demonstrate process-restart recovery or
 durability of tool effects.
@@ -34,6 +34,7 @@ from agloom import (
     LoopPolicy,
     ObservabilityConfig,
     Observer,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -135,7 +136,7 @@ def main() -> None:
         with SqliteSaver.from_conn_string(database) as saver:
             restarted = month_end_agent(saver, record_start)
             try:
-                answer = restarted.resume(config)
+                answer = restarted.resume(ResumeRequest(config=config))
             finally:
                 restarted.close()
 

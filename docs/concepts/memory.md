@@ -76,16 +76,18 @@ pause. `invoke` raises
 [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) with
 `.interrupts` and `.thread_id`; `invoke_loop` returns a
 [`LoopResult`](../api/loop.md#agloom.LoopResult) whose `paused` is `True`.
-Resume with `agent.resume(config, value)` (or `aresume`):
+Resume with `agent.resume(ResumeRequest(config=config, value=value))` (or `aresume`):
 
 ```python
+from agloom import ResumeRequest
+
 from agloom import ExecutionPaused
 
 try:
     agent.invoke("Refund order 1042.", config)
 except ExecutionPaused as paused:
     show_to_reviewer(paused.interrupts)
-    agent.resume(config, True)  # the reviewer's decision
+    agent.resume(ResumeRequest(config=config, value=True))  # the reviewer's decision
 ```
 
 `resume` delivers `value` to the pending interrupts. A run stopped at a
@@ -141,11 +143,14 @@ agent:
 
 ```python
 from agloom import AgentConfig, context_middleware
+from agloom.integrations import ContextMiddlewareConfig
 
 config = AgentConfig(
     model=model,
     tools=tools,
-    middleware=[context_middleware(model, context_tokens=128_000)],
+    middleware=[
+        context_middleware(ContextMiddlewareConfig(model=model, context_tokens=128_000))
+    ],
 )
 ```
 

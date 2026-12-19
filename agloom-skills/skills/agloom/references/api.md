@@ -82,13 +82,13 @@ policy cannot judge.
 | `ainvoke_loop(...)` | `LoopResult` | Async. |
 | `stream(input, config=None, *, stream_mode="updates", subgraphs=False)` | iterator | `"messages"` for tokens, `"custom"` for Agloom events. |
 | `astream(...)` | async iterator | Async. |
-| `resume(config, value=True)` | like `invoke` | Answers pending interrupts or continues a stopped thread. |
+| `resume(ResumeRequest(config=config, value=True))` | like `invoke` | Answers pending interrupts or continues a stopped thread. |
 | `aresume(...)` | same | Async. |
 | `get_state(config)`, `aget_state(config)` | LangGraph `StateSnapshot` | Needs a checkpointer and an authorized thread. |
 | `stop()` | `None` | Cooperative cancellation; the run raises `CancellationError`. |
-| `route_capabilities(task)`, `aroute_capabilities(task)` | `CapabilitySelection` | The capabilities a task would receive. |
-| `execute_capability(name, input=None)`, `aexecute_capability(...)` | tool result | Policy-enforced direct execution. |
-| `with_structured_output(schema, **options)` | `Runnable` | Validated output through xstructured. |
+| `route_capabilities(CapabilityRouteRequest(task=task))`, `aroute_capabilities(CapabilityRouteRequest(task=task))` | `CapabilitySelection` | The capabilities a task would receive. |
+| `execute_capability(CapabilityExecutionRequest(name=name))`, `aexecute_capability(...)` | tool result | Policy-enforced direct execution. |
+| `with_structured_output(StructuredOutputConfig(...))` | `Runnable` | Validated output through xstructured. |
 | `flush()`, `close()` | `None` | Flush observers; flush and shut the observers down. |
 
 Attributes: `id`, `capabilities`, `policy`, `loop_policy`, `limits`,

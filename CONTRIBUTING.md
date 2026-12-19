@@ -6,15 +6,18 @@ releases are made.
 
 ## Ground rules
 
-- **One version, one API.** Agloom does not keep compatibility shims or
-  parallel APIs. When behavior changes, change it everywhere: code, tests,
-  documentation, examples, the Agent Skill, and the changelog.
+- **One canonical API.** When an Agloom-owned API changes, migrate callers and
+  docs to the typed request/config object. Keep only a warning-based adapter
+  for legacy callers when compatibility is required; do not maintain a second
+  implementation.
 - **Build on the ecosystem.** Prefer what LangChain, LangGraph, and the
   integrated packages already provide over new abstractions.
 - **No secrets in the repository.** Credentials come only from environment
   variables; `.env` is git-ignored.
 - **Small, focused pull requests** with tests and a changelog entry in an
   `Unreleased` section at the top of [CHANGELOG.md](CHANGELOG.md).
+- Keep ecosystem integration packages in the core dependency set. Extras are
+  for optional adapters such as Langfuse and storage backends.
 
 Report security issues privately as described in [SECURITY.md](SECURITY.md).
 
@@ -48,7 +51,29 @@ Run these before opening a pull request.
 | Package | `uv build`, `uvx twine check --strict dist/*`, then `uv run python scripts/check_dist.py` (inventory, archive integrity, metadata, and version consistency); install the wheel into a clean environment and run `scripts/check_installed.py <version>` with its interpreter from outside the repository |
 | Dependency audit | `uv export --locked --all-extras --no-default-groups --no-emit-project --format requirements-txt -o requirements.txt`, then `uvx pip-audit --strict --disable-pip --require-hashes -r requirements.txt` |
 | Agent Skills | `uv run pytest tests/test_skill.py --no-cov` |
+| Reference-app dependency audit | See [Dependency security checks](#dependency-security-checks) |
+| Dead-code analysis | `uv run --no-project --with vulture==2.16 python scripts/check_dead_code.py` |
 | Diagrams | `python scripts/render_diagrams.py --check` |
+
+### Dependency security checks
+
+The CI workflow audits the root locked runtime graph and each reference
+application independently. It uses `pip-audit --strict` against uv-exported,
+hash-pinned Python requirements and `npm audit --audit-level=moderate` against
+each frontend lockfile. Do not suppress advisories with `--no-audit`; address
+them with compatible updates or document a time-bounded exception with its
+tracking issue. Every maintained reference app must have a committed `uv.lock`;
+every maintained npm package must have a committed `package-lock.json`.
+
+### Release status
+
+Keep the package version, changelog, security support table, and PyPI
+development-status classifier consistent. An `Unreleased` changelog heading
+and no corresponding published tag mean the next version is still in
+development; use the Alpha classifier until a public prerelease exists. Move
+to Beta only when that prerelease stage is actually published, and to
+Production/Stable only after the stable release is published. Do not change
+the package version just to adjust the classifier.
 
 ### Tests
 

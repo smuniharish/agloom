@@ -22,6 +22,7 @@ from agloom import (
     AgentEvent,
     DefaultLoopEvaluator,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     ObservabilityConfig,
@@ -78,8 +79,10 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Draft a 120-word announcement of Agloom's new policy engine for the "
-        "engineering blog, then polish it on the next pass."
+        LoopInvocationRequest(
+            input="Draft a 120-word announcement of Agloom's new policy engine for the "
+            "engineering blog, then polish it on the next pass."
+        )
     )
 
     prompts, answers = audit.calls.prompts, audit.calls.answers

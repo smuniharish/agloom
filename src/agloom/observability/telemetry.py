@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import threading
 from collections.abc import Mapping
 from types import TracebackType
@@ -16,6 +17,8 @@ from opentelemetry.sdk.trace.sampling import ParentBased, TraceIdRatioBased
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator
 
 from agloom.observability.opentelemetry import OpenTelemetryObserver
+
+_LOGGER = logging.getLogger("agloom.observability")
 
 
 class TelemetryConfig(BaseModel):
@@ -142,22 +145,47 @@ class Telemetry:
         )
 
     def force_flush(self) -> bool:
-        """Export pending spans and metrics; returns whether both succeeded."""
-        spans = self.tracer_provider.force_flush(
-            int(self.config.export_timeout_seconds * 1000)
-        )
-        metrics = self.meter_provider.force_flush(
-            int(self.config.export_timeout_seconds * 1000)
-        )
-        return spans and metrics
+        """Try both providers, log failures, and return whether both succeeded."""
+        timeout_ms = int(self.config.export_timeout_seconds * 1000)
+        flushed = True
+        for name, provider in (
+            ("tracer", self.tracer_provider),
+            ("meter", self.meter_provider),
+        ):
+            try:
+                succeeded = provider.force_flush(timeout_ms)
+            except Exception:
+                _LOGGER.exception("telemetry %s provider failed to flush", name)
+                flushed = False
+            else:
+                if not succeeded:
+                    _LOGGER.warning(
+                        "telemetry %s provider did not finish flushing", name
+                    )
+                    flushed = False
+        return flushed
 
     def shutdown(self) -> None:
-        """Flush and shut down both providers; later calls do nothing."""
+        """Shut down both providers once, even if either one fails.
+
+        A provider exception is propagated after both attempts. If both
+        providers raise, the exceptions are grouped in tracer, meter order.
+        """
         with self._lock:
             if self._closed:
                 return
             self._closed = True
-        self.tracer_provider.shutdown()
+        try:
+            self.tracer_provider.shutdown()
+        except Exception as tracer_error:
+            try:
+                self.meter_provider.shutdown()
+            except Exception as meter_error:
+                raise ExceptionGroup(
+                    "telemetry providers failed to shut down",
+                    [tracer_error, meter_error],
+                ) from None
+            raise
         self.meter_provider.shutdown()
 
     def __enter__(self) -> Self:

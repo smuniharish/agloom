@@ -22,6 +22,7 @@ from agloom import (
     DefaultLoopObserver,
     EventName,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -82,8 +83,11 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Backfill all pending days of order data. Call the backfill tool until "
-        "it says the window is used up, then report how many batches are done."
+        LoopInvocationRequest(
+            input="Backfill all pending days of order data. Call the backfill tool "
+            "until it says the window is used up, then report how many batches "
+            "are done."
+        )
     )
 
     state = result.state

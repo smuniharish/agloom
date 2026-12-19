@@ -29,16 +29,19 @@ from agloom import (
     AgentEvent,
     AgloomError,
     CancellationError,
+    CapabilityExecutionRequest,
     CapabilityResolutionError,
     EventName,
     ExecutionPaused,
     PolicyViolationError,
+    ResumeRequest,
+    StructuredOutputConfig,
 )
 from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from mcp_capability_router import MCPRuntime
-from xstructured import XStructuredError
+from xstructured import ParserRequest, XStructuredError
 
 from ..auth import current_principal
 from ..observability import AppTelemetry
@@ -314,7 +317,7 @@ class EvidenceRunner:
                     "resumed",
                     {"message": _RECONCILED[outcome], "attempt": attempt},
                 )
-                return await agent.aresume(config)
+                return await agent.aresume(ResumeRequest(config=config))
             pending = approval_request(snapshot.interrupts)
             if pending is None:
                 raise RuntimeError("the run paused at an interrupt it cannot resume")
@@ -335,14 +338,14 @@ class EvidenceRunner:
                     "attempt": attempt,
                 },
             )
-            return await agent.aresume(config)
+            return await agent.aresume(ResumeRequest(config=config))
         if snapshot.next:
             await store.mark_running(run_id)
             recorder.publish(
                 "resumed",
                 {"message": "Continuing from the last checkpoint.", "attempt": attempt},
             )
-            return await agent.aresume(config)
+            return await agent.aresume(ResumeRequest(config=config))
         if snapshot.values:
             messages = snapshot.values.get("messages") or []
             return next(
@@ -358,7 +361,9 @@ class EvidenceRunner:
             "started", {"message": "Evidence retrieval finished; the loop is starting."}
         )
         observations = await collect_observations(agent, request)
-        structured = agent.with_structured_output(Synthesis)
+        structured = agent.with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=Synthesis))
+        )
         try:
             result = await structured.ainvoke(
                 build_prompt(request, observer.sources, observations), config
@@ -597,16 +602,22 @@ async def collect_observations(agent: Agent, request: RunRequest) -> dict[str, s
         ),
     ):
         with contextlib.suppress(CapabilityResolutionError):
-            result = await agent.aexecute_capability(name, arguments)
+            result = await agent.aexecute_capability(
+                CapabilityExecutionRequest(name=name, input=arguments)
+            )
             output[surface] = tool_text(result)[:800]
     if request.target_url is not None:
         try:
             navigation = await agent.aexecute_capability(
-                capability(BROWSER_SERVER, "browser_navigate"),
-                {"url": str(request.target_url)},
+                CapabilityExecutionRequest(
+                    name=capability(BROWSER_SERVER, "browser_navigate"),
+                    input={"url": str(request.target_url)},
+                )
             )
             page = await agent.aexecute_capability(
-                capability(BROWSER_SERVER, "browser_snapshot"), {}
+                CapabilityExecutionRequest(
+                    name=capability(BROWSER_SERVER, "browser_snapshot"), input={}
+                )
             )
         except CapabilityResolutionError as error:
             raise CapabilityResolutionError(

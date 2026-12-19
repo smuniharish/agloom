@@ -27,7 +27,7 @@ from agentbarrier.runtime import (
     SQLiteRuntimeStore,
 )
 
-from agloom import PolicyManager
+from agloom import PolicyExecutionRequest, PolicyManager
 
 CRASH_EXIT_CODE = 19
 ARGUMENTS = {"request_id": "R-1", "amount": 5}
@@ -63,9 +63,21 @@ def main(stage: str, flavor: str, store_path: str, ledger: Path, lease: float) -
 
     try:
         if flavor == "async":
-            asyncio.run(manager.aexecute("refund", ARGUMENTS, async_operation))
+            asyncio.run(
+                manager.aexecute(
+                    PolicyExecutionRequest(
+                        tool_name="refund",
+                        arguments=ARGUMENTS,
+                        operation=async_operation,
+                    )
+                )
+            )
         else:
-            manager.execute("refund", ARGUMENTS, operation)
+            manager.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=ARGUMENTS, operation=operation
+                )
+            )
     except ApprovalRequired:
         os._exit(CRASH_EXIT_CODE)
 

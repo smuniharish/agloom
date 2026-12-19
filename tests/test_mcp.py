@@ -20,8 +20,10 @@ from mcp_capability_router import MCPRuntime, RefreshPolicy, RegisterServerReque
 from agloom import (
     AgentConfig,
     CapabilityConfig,
+    CapabilityExecutionRequest,
     CapabilityKind,
     CapabilityResolutionError,
+    CapabilityRouteRequest,
     ConfigurationError,
     ObservabilityConfig,
     PolicyManager,
@@ -114,7 +116,9 @@ async def test_agent_routes_and_calls_mcp_tools(
             capabilities=CapabilityConfig(mcp=runtime),
         )
     )
-    selection = await agent.aroute_capabilities("check billing")
+    selection = await agent.aroute_capabilities(
+        CapabilityRouteRequest(task="check billing")
+    )
     assert "ops__service_status" in selection.tool_names
     answer = await agent.ainvoke("Check billing status.")
     assert answer.text == "Done: billing is healthy"
@@ -129,14 +133,26 @@ async def test_execute_mcp_capabilities(
     agent = create_agent(
         AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=runtime))
     )
-    status = await agent.aexecute_capability("ops__service_status", {"service": "api"})
+    status = await agent.aexecute_capability(
+        CapabilityExecutionRequest(name="ops__service_status", input={"service": "api"})
+    )
     assert "api is healthy" in str(status)
-    resource = await agent.aexecute_capability("mcp:ops:resource:docs://runbook")
+    resource = await agent.aexecute_capability(
+        CapabilityExecutionRequest(name="mcp:ops:resource:docs://runbook")
+    )
     assert "Restart, then verify health." in str(resource)
-    prompt = await agent.aexecute_capability("mcp:ops:prompt:triage", {"service": "db"})
+    prompt = await agent.aexecute_capability(
+        CapabilityExecutionRequest(
+            name="mcp:ops:prompt:triage", input={"service": "db"}
+        )
+    )
     assert "Triage db now." in str(prompt)
     with pytest.raises(CapabilityResolutionError, match="do not accept arguments"):
-        await agent.aexecute_capability("mcp:ops:resource:docs://runbook", {"x": 1})
+        await agent.aexecute_capability(
+            CapabilityExecutionRequest(
+                name="mcp:ops:resource:docs://runbook", input={"x": 1}
+            )
+        )
     handle = MCPCapability(
         runtime, "ops:tool:service_status", "tool", "ops__service_status"
     )
@@ -175,7 +191,9 @@ async def test_mcp_tools_under_policy(
                 policy=policy,
             )
         )
-        names = (await agent.aroute_capabilities("anything")).names
+        names = (
+            await agent.aroute_capabilities(CapabilityRouteRequest(task="anything"))
+        ).names
         assert "ops__wipe_disk" not in names
         assert "ops__restart" in names
         first = await agent.ainvoke("Restart api")
@@ -183,7 +201,9 @@ async def test_mcp_tools_under_policy(
         assert "api restarted" in first.text
         assert "api restarted" in second.text
         assert restarts == ["api"]
-        governed = await agent.aexecute_capability("ops__restart", {"service": "api"})
+        governed = await agent.aexecute_capability(
+            CapabilityExecutionRequest(name="ops__restart", input={"service": "api"})
+        )
         assert "api restarted" in str(governed)
         assert restarts == ["api"]
     finally:
@@ -284,7 +304,9 @@ async def test_colliding_mcp_identities_keep_distinct_tools(
             AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=mcp))
         )
         for identity, name in names.items():
-            assert identity in str(await agent.aexecute_capability(name))
+            assert identity in str(
+                await agent.aexecute_capability(CapabilityExecutionRequest(name=name))
+            )
 
 
 async def test_mcp_name_colliding_with_local_capability_is_rejected(
@@ -305,7 +327,7 @@ async def test_mcp_name_colliding_with_local_capability_is_rejected(
         )
     )
     with pytest.raises(ConfigurationError, match="collides"):
-        await agent.aroute_capabilities("restart")
+        await agent.aroute_capabilities(CapabilityRouteRequest(task="restart"))
 
 
 async def test_explainability_keeps_routed_tools(
@@ -391,12 +413,18 @@ async def test_policy_decisions_bind_to_the_exact_colliding_identity(
                     policy=policy,
                 )
             )
-            routed = (await agent.aroute_capabilities("anything")).names
+            routed = (
+                await agent.aroute_capabilities(CapabilityRouteRequest(task="anything"))
+            ).names
             assert "a__do_thing" not in routed
             assert dotted in routed
-            assert "a/do.thing" in str(await agent.aexecute_capability(dotted))
+            assert "a/do.thing" in str(
+                await agent.aexecute_capability(CapabilityExecutionRequest(name=dotted))
+            )
             with pytest.raises(CapabilityResolutionError):
-                await agent.aexecute_capability("a__do_thing")
+                await agent.aexecute_capability(
+                    CapabilityExecutionRequest(name="a__do_thing")
+                )
     finally:
         store.close()
 
@@ -409,10 +437,23 @@ async def test_registry_updates_are_seen_without_shadowing(
         agent = create_agent(
             AgentConfig(model=model(), capabilities=CapabilityConfig(mcp=mcp))
         )
-        assert "late__status" not in (await agent.aroute_capabilities("x")).names
+        assert (
+            "late__status"
+            not in (
+                await agent.aroute_capabilities(CapabilityRouteRequest(task="x"))
+            ).names
+        )
         await register(mcp, "late", "status")
         assert {"early__status", "late__status"} <= set(
-            (await agent.aroute_capabilities("x")).names
+            (await agent.aroute_capabilities(CapabilityRouteRequest(task="x"))).names
         )
-        assert "late/status" in str(await agent.aexecute_capability("late__status"))
-        assert "early/status" in str(await agent.aexecute_capability("early__status"))
+        assert "late/status" in str(
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="late__status")
+            )
+        )
+        assert "early/status" in str(
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="early__status")
+            )
+        )

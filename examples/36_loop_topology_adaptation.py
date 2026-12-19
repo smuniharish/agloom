@@ -20,6 +20,7 @@ from agloom import (
     DefaultLoopObserver,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -67,8 +68,10 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Write a short client email summarizing the 2025 performance of the "
-        "Global Equity fund."
+        LoopInvocationRequest(
+            input="Write a short client email summarizing the 2025 performance of the "
+            "Global Equity fund."
+        )
     )
 
     state = result.state

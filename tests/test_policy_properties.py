@@ -55,6 +55,7 @@ from pydantic import (
 
 from agloom import (
     AgentConfig,
+    CapabilityExecutionRequest,
     CapabilityResolutionError,
     EventName,
     ObservabilityConfig,
@@ -1035,9 +1036,15 @@ def test_direct_execution_records_exactly_what_tools_receive(
     with governed_agent(tool, args, consequential={name: case.key}) as governed:
         try:
             if asynchronous:
-                asyncio.run(governed.agent.aexecute_capability(name, args))
+                asyncio.run(
+                    governed.agent.aexecute_capability(
+                        CapabilityExecutionRequest(name=name, input=args)
+                    )
+                )
             else:
-                governed.agent.execute_capability(name, args)
+                governed.agent.execute_capability(
+                    CapabilityExecutionRequest(name=name, input=args)
+                )
         except (CapabilityResolutionError, PolicyConfigurationError) as error:
             refusal = error
         actions = governed.actions()

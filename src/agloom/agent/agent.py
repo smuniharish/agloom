@@ -6,6 +6,7 @@ import asyncio
 import inspect
 import threading
 import uuid
+import warnings
 from collections import OrderedDict
 from collections.abc import (
     AsyncGenerator,
@@ -63,6 +64,12 @@ from agloom._runtime import (
 from agloom._trust import drafted_role, untrusted
 from agloom.agent._inputs import answer_message, normalize_input, shape_result
 from agloom.agent._recursion import RecursionSession
+from agloom.agent.requests import (
+    CapabilityExecutionRequest,
+    CapabilityRouteRequest,
+    LoopInvocationRequest,
+    ResumeRequest,
+)
 from agloom.analysis.analyzer import TaskAnalyzer
 from agloom.capabilities._middleware import ProviderToolGuard, ToolRoutingMiddleware
 from agloom.capabilities.providers import MCPCapability, graph_tool, mcp_descriptors
@@ -406,7 +413,7 @@ class Agent(Runnable[Any, Any]):
                 policy approval or a configured breakpoint.
         """
         _reject_options(kwargs)
-        return _surface(self.invoke_loop(input, config, context=context), config)
+        return _surface(self._invoke_loop(input, config, context), config)
 
     async def ainvoke(
         self,
@@ -418,16 +425,26 @@ class Agent(Runnable[Any, Any]):
     ) -> Any:
         """Asynchronously run one request and return its answer. See `invoke`."""
         _reject_options(kwargs)
-        return _surface(await self.ainvoke_loop(input, config, context=context), config)
+        return _surface(await self._ainvoke_loop(input, config, context), config)
 
     def invoke_loop(
-        self, input: Any, config: RunnableConfig | None = None, *, context: Any = None
+        self,
+        input: object,
+        config: RunnableConfig | None = None,
+        *,
+        context: object = None,
     ) -> LoopResult:
         """Run one request and return its answer with the Loop Engineering state.
 
         Pauses are returned as data in `LoopResult.interrupts` instead of
         raising `ExecutionPaused`.
         """
+        request = _loop_request(input, config, context)
+        return self._invoke_loop(request.input, request.config, request.context)
+
+    def _invoke_loop(
+        self, input: object, config: RunnableConfig | None, context: object
+    ) -> LoopResult:
         self._require_sync()
         prepared = self._prepare(input, config)
         try:
@@ -442,9 +459,19 @@ class Agent(Runnable[Any, Any]):
         return self._result(prepared, output)
 
     async def ainvoke_loop(
-        self, input: Any, config: RunnableConfig | None = None, *, context: Any = None
+        self,
+        input: object,
+        config: RunnableConfig | None = None,
+        *,
+        context: object = None,
     ) -> LoopResult:
         """Asynchronously run one request with its loop state. See `invoke_loop`."""
+        request = _loop_request(input, config, context)
+        return await self._ainvoke_loop(request.input, request.config, request.context)
+
+    async def _ainvoke_loop(
+        self, input: object, config: RunnableConfig | None, context: object
+    ) -> LoopResult:
         prepared = self._prepare(input, config)
         try:
             output = await self._runner.agraph.ainvoke(
@@ -578,7 +605,11 @@ class Agent(Runnable[Any, Any]):
             yield await self.ainvoke(final, config, **kwargs)
 
     def resume(
-        self, config: RunnableConfig, value: Any = True, *, context: Any = None
+        self,
+        config: ResumeRequest | RunnableConfig,
+        value: object = True,
+        *,
+        context: object = None,
     ) -> Any:
         """Resume a paused checkpoint thread.
 
@@ -590,25 +621,36 @@ class Agent(Runnable[Any, Any]):
         fails closed when it was rejected.
 
         Args:
-            config: Configuration selecting the checkpoint thread.
-            value: Resume value; for loop pauses, human feedback text or
-                `{"feedback": ...}`.
-            context: LangGraph runtime context.
+            config: A `ResumeRequest`, or a legacy runnable configuration.
+            value: Legacy interrupt value; use `ResumeRequest.value` instead.
+            context: Legacy runtime context; use `ResumeRequest.context` instead.
 
         Raises:
             ConfigurationError: If the thread has nothing to resume.
         """
         self._require_sync()
-        snapshot = self.get_state(config)
-        return self.invoke(_resume_input(snapshot, value), config, context=context)
+        request = _resume_request(config, value, context)
+        snapshot = self.get_state(request.config)
+        return self.invoke(
+            _resume_input(snapshot, request.value),
+            request.config,
+            context=request.context,
+        )
 
     async def aresume(
-        self, config: RunnableConfig, value: Any = True, *, context: Any = None
+        self,
+        config: ResumeRequest | RunnableConfig,
+        value: object = True,
+        *,
+        context: object = None,
     ) -> Any:
         """Asynchronously resume a paused checkpoint thread. See `resume`."""
-        snapshot = await self.aget_state(config)
+        request = _resume_request(config, value, context)
+        snapshot = await self.aget_state(request.config)
         return await self.ainvoke(
-            _resume_input(snapshot, value), config, context=context
+            _resume_input(snapshot, request.value),
+            request.config,
+            context=request.context,
         )
 
     def get_state(self, config: RunnableConfig) -> StateSnapshot:
@@ -628,24 +670,32 @@ class Agent(Runnable[Any, Any]):
         for event in events:
             event.set()
 
-    def route_capabilities(self, task: str) -> CapabilitySelection:
+    def route_capabilities(
+        self, task: CapabilityRouteRequest | str
+    ) -> CapabilitySelection:
         """Select local and application capabilities for a task.
 
         Raises:
             ConfigurationError: If the router can only route asynchronously.
         """
+        request = _route_request(task)
         router = self._settings.router
         if not router.synchronous:
             raise ConfigurationError(
                 f"{type(router).__name__} is asynchronous; use aroute_capabilities"
             )
-        return router.route(task, self._catalog())
+        return router.route(request.task, self._catalog())
 
-    async def aroute_capabilities(self, task: str) -> CapabilitySelection:
+    async def aroute_capabilities(
+        self, task: CapabilityRouteRequest | str
+    ) -> CapabilitySelection:
         """Select local, application, and MCP capabilities for a task."""
-        return await self._settings.router.aroute(task, await self._acatalog())
+        request = _route_request(task)
+        return await self._settings.router.aroute(request.task, await self._acatalog())
 
-    def execute_capability(self, name: str, input: Any = None) -> Any:
+    def execute_capability(
+        self, name: CapabilityExecutionRequest | str, input: object = None
+    ) -> Any:
         """Execute one local or application capability under the policy.
 
         With a policy, tool arguments are validated against the tool's schema
@@ -663,6 +713,8 @@ class Agent(Runnable[Any, Any]):
                 `PolicyDenied`, `ApprovalRequired`, `ActionInProgress`, and
                 `ActionOutcomeUnknown`.
         """
+        request = _capability_request(name, input)
+        name, input = request.name, request.input
         capability = self._settings.registry.descriptor(name).value
         if runs_only_asynchronously(capability):
             raise CapabilityResolutionError(
@@ -679,7 +731,9 @@ class Agent(Runnable[Any, Any]):
             self._direct_run(),
         )
 
-    async def aexecute_capability(self, name: str, input: Any = None) -> Any:
+    async def aexecute_capability(
+        self, name: CapabilityExecutionRequest | str, input: object = None
+    ) -> Any:
         """Execute one capability under the policy, including MCP capabilities.
 
         Synchronous application capabilities run in a worker thread. Cancelling
@@ -697,6 +751,8 @@ class Agent(Runnable[Any, Any]):
                 that is not consequential. For consequential capabilities,
                 agentbarrier's errors propagate unchanged.
         """
+        request = _capability_request(name, input)
+        name, input = request.name, request.input
         descriptor = next(
             (item for item in await self._acatalog() if item.name == name), None
         )
@@ -719,7 +775,9 @@ class Agent(Runnable[Any, Any]):
 
         return await policy._aexecute(name, arguments, operation, self._direct_run())
 
-    def with_structured_output(self, schema: Any, **options: Any) -> Runnable[Any, Any]:
+    def with_structured_output(
+        self, schema: object, **options: Any
+    ) -> Runnable[Any, Any]:
         """Return a runnable that validates and repairs the answer with xstructured.
 
         The schema instructions are appended to the latest user message, so the
@@ -728,12 +786,8 @@ class Agent(Runnable[Any, Any]):
         holds the validated value.
 
         Args:
-            schema: A Pydantic model, a `TypeAdapter`, a type annotation, or
-                named schemas.
-            **options: XStructured parser and runnable options, such as
-                `parser_config`, `envelope`, and `repair`.
-                With `inject_instructions=False` the input is passed unchanged,
-                so you can place the runnable's `instructions` in your own prompt.
+            schema: A `StructuredOutputConfig`; legacy callers may pass a schema.
+            **options: Legacy parser and runnable options.
         """
         from xstructured import (
             ParserConfig,
@@ -742,32 +796,58 @@ class Agent(Runnable[Any, Any]):
             with_xstructured_output,
         )
 
-        inject = options.pop("inject_instructions", True)
-        config = options.pop("parser_config", None)
-        parser_options = {
-            key: options.pop(key)
-            for key in (
-                "envelope",
-                "multiple",
-                "multiple_envelopes",
-                "schema_options",
-                "recovery",
-                "decoder",
+        from agloom.agent.structured import StructuredOutputConfig
+
+        if isinstance(schema, StructuredOutputConfig):
+            if options:
+                raise TypeError(
+                    "StructuredOutputConfig cannot be combined with options"
+                )
+            parsed = schema
+        else:
+            warnings.warn(
+                "Pass a StructuredOutputConfig to with_structured_output.",
+                DeprecationWarning,
+                stacklevel=2,
             )
-            if key in options
-        }
-        parser = ParserRequest(
-            target=schema,
-            config=ParserConfig() if config is None else config,
-            **parser_options,
-        )
+            config = options.pop("parser_config", None)
+            parser_options = {
+                key: options.pop(key)
+                for key in (
+                    "envelope",
+                    "multiple",
+                    "multiple_envelopes",
+                    "schema_options",
+                    "recovery",
+                    "decoder",
+                )
+                if key in options
+            }
+            parsed = StructuredOutputConfig(
+                parser=ParserRequest(
+                    target=schema,
+                    config=ParserConfig() if config is None else config,
+                    **parser_options,
+                ),
+                **options,
+            )
         answering = _Answering(self)
         structured = with_xstructured_output(
             RunnableRequest(
-                runnable=answering, parser=parser, inject_instructions=False, **options
+                runnable=answering,
+                parser=parsed.parser,
+                inject_instructions=False,
+                extractor=parsed.extractor,
+                renderer=parsed.renderer,
+                repair=parsed.repair,
+                repair_config=parsed.repair_config,
+                repair_prompt=parsed.repair_prompt,
+                observer=parsed.observer,
+                name=parsed.name,
+                injector=parsed.injector,
             )
         )
-        if inject:
+        if parsed.inject_instructions:
             answering.instructions = structured.instructions
         return structured
 
@@ -1800,7 +1880,66 @@ def _thread_id(config: RunnableConfig) -> str:
     return str((config.get("configurable") or {}).get("thread_id") or "")
 
 
-def _resume_input(snapshot: StateSnapshot, value: Any) -> Command[Any] | None:
+def _loop_request(
+    input: object, config: RunnableConfig | None, context: object
+) -> LoopInvocationRequest:
+    if isinstance(input, LoopInvocationRequest):
+        if config is not None or context is not None:
+            raise TypeError(
+                "LoopInvocationRequest cannot be combined with config or context"
+            )
+        return input
+    warnings.warn(
+        "Pass a LoopInvocationRequest to invoke_loop or ainvoke_loop.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return LoopInvocationRequest(input=input, config=config, context=context)
+
+
+def _resume_request(
+    config: ResumeRequest | RunnableConfig, value: object, context: object
+) -> ResumeRequest:
+    if isinstance(config, ResumeRequest):
+        if value is not True or context is not None:
+            raise TypeError("ResumeRequest cannot be combined with value or context")
+        return config
+    warnings.warn(
+        "Pass a ResumeRequest to resume or aresume.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return ResumeRequest(config=config, value=value, context=context)
+
+
+def _route_request(task: CapabilityRouteRequest | str) -> CapabilityRouteRequest:
+    if isinstance(task, CapabilityRouteRequest):
+        return task
+    warnings.warn(
+        "Pass a CapabilityRouteRequest to route_capabilities or aroute_capabilities.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return CapabilityRouteRequest(task=task)
+
+
+def _capability_request(
+    name: CapabilityExecutionRequest | str, input: object
+) -> CapabilityExecutionRequest:
+    if isinstance(name, CapabilityExecutionRequest):
+        if input is not None:
+            raise TypeError("CapabilityExecutionRequest cannot be combined with input")
+        return name
+    warnings.warn(
+        "Pass a CapabilityExecutionRequest to execute_capability "
+        "or aexecute_capability.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+    return CapabilityExecutionRequest(name=name, input=input)
+
+
+def _resume_input(snapshot: StateSnapshot, value: object) -> Command[Any] | None:
     interrupts = snapshot.interrupts
     if len(interrupts) == 1:
         return Command(resume=value)

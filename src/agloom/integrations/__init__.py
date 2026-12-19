@@ -24,20 +24,49 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from agloom.integrations.middleware import behavior_middleware, context_middleware
-    from agloom.integrations.parsing import ToolOutputParsingMiddleware
-    from agloom.integrations.resources import ResourceAdmissionMiddleware
-    from agloom.integrations.retrieval import RetrievalLoomCapabilityRouter
-    from agloom.integrations.sandbox import SandboxCommand, sandbox_tool
-    from agloom.integrations.skills import SkillsMiddleware
-    from agloom.integrations.sufficiency import SufficiencyMiddleware
+    from agloom.integrations.middleware import (
+        BehaviorMiddlewareConfig,
+        ContextMiddlewareConfig,
+        behavior_middleware,
+        context_middleware,
+    )
+    from agloom.integrations.parsing import (
+        ToolOutputParsingConfig,
+        ToolOutputParsingMiddleware,
+    )
+    from agloom.integrations.resources import (
+        ResourceAdmissionConfig,
+        ResourceAdmissionMiddleware,
+    )
+    from agloom.integrations.retrieval import (
+        RetrievalLoomCapabilityRouter,
+        RetrievalLoomRouterConfig,
+    )
+    from agloom.integrations.sandbox import (
+        SandboxCommand,
+        SandboxToolConfig,
+        sandbox_tool,
+    )
+    from agloom.integrations.skills import SkillsMiddleware, SkillsMiddlewareConfig
+    from agloom.integrations.sufficiency import (
+        SufficiencyMiddleware,
+        SufficiencyMiddlewareConfig,
+    )
 
 MODULES = {
+    "BehaviorMiddlewareConfig": "middleware",
+    "ContextMiddlewareConfig": "middleware",
+    "ResourceAdmissionConfig": "resources",
     "ResourceAdmissionMiddleware": "resources",
     "RetrievalLoomCapabilityRouter": "retrieval",
+    "RetrievalLoomRouterConfig": "retrieval",
     "SandboxCommand": "sandbox",
+    "SandboxToolConfig": "sandbox",
     "SkillsMiddleware": "skills",
+    "SkillsMiddlewareConfig": "skills",
     "SufficiencyMiddleware": "sufficiency",
+    "SufficiencyMiddlewareConfig": "sufficiency",
+    "ToolOutputParsingConfig": "parsing",
     "ToolOutputParsingMiddleware": "parsing",
     "behavior_middleware": "middleware",
     "context_middleware": "middleware",
@@ -45,11 +74,19 @@ MODULES = {
 }
 
 __all__ = [
+    "BehaviorMiddlewareConfig",
+    "ContextMiddlewareConfig",
+    "ResourceAdmissionConfig",
     "ResourceAdmissionMiddleware",
     "RetrievalLoomCapabilityRouter",
+    "RetrievalLoomRouterConfig",
     "SandboxCommand",
+    "SandboxToolConfig",
     "SkillsMiddleware",
+    "SkillsMiddlewareConfig",
     "SufficiencyMiddleware",
+    "SufficiencyMiddlewareConfig",
+    "ToolOutputParsingConfig",
     "ToolOutputParsingMiddleware",
     "behavior_middleware",
     "context_middleware",
@@ -64,3 +101,8 @@ def __getattr__(name: str) -> Any:
     value = getattr(import_module(f"{__name__}.{module}"), name)
     globals()[name] = value
     return value
+
+
+def __dir__() -> list[str]:
+    """Discover public integration names without loading their dependencies."""
+    return sorted(globals().keys() | set(__all__))

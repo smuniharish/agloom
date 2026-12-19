@@ -34,7 +34,7 @@ itself.
   in-process `fastmcp.FastMCP` server, a transport, or a `fastmcp.Client`.
 - MCP tools become tools named `<server_id>__<tool>`. Resources and prompts
   are capabilities named `mcp:<capability_id>`.
-- `agent.aexecute_capability(name, input)` returns MCP results unchanged: a
+- `agent.aexecute_capability(CapabilityExecutionRequest(name=name, input=input))` returns MCP results unchanged: a
   tool returns FastMCP's `CallToolResult`, a resource returns its contents, and
   a prompt returns MCP's `GetPromptResult`.
 - Agents with `CapabilityConfig(mcp=...)` are async only.
@@ -82,7 +82,7 @@ the Policy Manager.
   without a thread.
 - **Tool review:** `langchain.agents.middleware.HumanInTheLoopMiddleware(interrupt_on={"restock": True})`
   pauses before the tool runs (needs a checkpointer). Resume with
-  `agent.resume(config, {"decisions": [{"type": "approve"}]})`, an `edit`
+  `agent.resume(ResumeRequest(config=config, value={"decisions": [{"type": "approve"}]}))`, an `edit`
   decision with `edited_action`, or `reject`.
 - **Other LangChain middleware** (PII redaction, model-call limits, to-do
   lists) works the same way. Tools that middleware provides are registered as
@@ -95,14 +95,16 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 
 | Adapter | Package | Pass as |
 | --- | --- | --- |
-| `SkillsMiddleware(skill_manager, top_k=3)` | agskillmanager (`import skill_manager`) | `middleware=` |
-| `SufficiencyMiddleware(SufficiencyEngine(EngineDependencies(model_call=...)))` | sufficiency-engine | `middleware=` |
-| `ResourceAdmissionMiddleware(manager, model=..., tools=WorkloadRequirements(...))` | resourcera | `middleware=` |
-| `ToolOutputParsingMiddleware({"tool_name": parser})` | parsefabric | `middleware=` |
-| `context_middleware(model, trigger=..., keep=...)` | contextsage | `middleware=` |
-| `behavior_middleware(BehaviorEngine(...), scope=...)` | behaviorweave | `middleware=` |
-| `RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()), max_results=8)` | retrievalloom | `CapabilityConfig(router=...)` |
-| `sandbox_tool(Sandbox(backend=...), policy=...)` | isolattice | `tools=` |
+| `SkillsMiddleware(SkillsMiddlewareConfig(manager=skill_manager, top_k=3))` | agskillmanager (`import skill_manager`) | `middleware=` |
+| `SufficiencyMiddleware(SufficiencyMiddlewareConfig(engine=engine))` | sufficiency-engine | `middleware=` |
+| `ResourceAdmissionMiddleware(ResourceAdmissionConfig(manager=manager, tools=requirements))` | resourcera | `middleware=` |
+| `ToolOutputParsingMiddleware(ToolOutputParsingConfig(parsers={"tool_name": parser}))` | parsefabric | `middleware=` |
+| `context_middleware(ContextMiddlewareConfig(model=model, trigger=..., keep=...))` | contextsage | `middleware=` |
+| `behavior_middleware(BehaviorMiddlewareConfig(engine=engine, scope=...))` | behaviorweave | `middleware=` |
+| `RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine, max_results=8))` | retrievalloom | `CapabilityConfig(router=...)` |
+| `sandbox_tool(SandboxToolConfig(sandbox=sandbox, policy=...))` | isolattice | `tools=` |
+
+Import the configs from `agloom.integrations`.
 
 - `SkillsMiddleware` appends registered skill instructions to the system
   message; the user's message only selects them. Register only reviewed skills,
@@ -132,13 +134,17 @@ All exported from `agloom`, imported lazily, async only (a sync call raises
 ## Structured output
 
 ```python
+from xstructured import ParserRequest
+
+from agloom import StructuredOutputConfig
+
 from pydantic import BaseModel
 
 class Report(BaseModel):
     summary: str
     risks: list[str]
 
-structured = agent.with_structured_output(Report)
+structured = agent.with_structured_output(StructuredOutputConfig(parser=ParserRequest(target=Report)))
 report = (await structured.ainvoke("Assess the release")).structured
 ```
 

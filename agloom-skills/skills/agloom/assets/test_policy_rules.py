@@ -26,6 +26,7 @@ from langchain_core.language_models.fake_chat_models import FakeListChatModel
 from agloom import (
     Agent,
     AgentConfig,
+    CapabilityExecutionRequest,
     PolicyManager,
     PolicyViolationError,
     TopologyConfig,
@@ -88,18 +89,24 @@ def agent(tmp_path: Path) -> Iterator[Agent]:
 
 
 def test_an_allowed_call_runs(agent: Agent) -> None:
-    assert agent.execute_capability("lookup_order", {"order_id": "A-1"}) == (
-        "A-1: delivered"
-    )
+    assert agent.execute_capability(
+        CapabilityExecutionRequest(name="lookup_order", input={"order_id": "A-1"})
+    ) == ("A-1: delivered")
 
 
 def test_a_call_no_rule_allows_is_denied(agent: Agent) -> None:
     with pytest.raises(PolicyViolationError):
-        agent.execute_capability("lookup_order", {"order_id": "B-2"})
+        agent.execute_capability(
+            CapabilityExecutionRequest(name="lookup_order", input={"order_id": "B-2"})
+        )
 
 
 def test_a_small_refund_runs_without_approval(agent: Agent) -> None:
-    result = agent.execute_capability("refund", {"request_id": "r-1", "amount": 40})
+    result = agent.execute_capability(
+        CapabilityExecutionRequest(
+            name="refund", input={"request_id": "r-1", "amount": 40}
+        )
+    )
 
     assert result == "refunded 40 for r-1"
 
@@ -107,8 +114,12 @@ def test_a_small_refund_runs_without_approval(agent: Agent) -> None:
 def test_a_repeated_consequential_call_replays_the_result(agent: Agent) -> None:
     arguments = {"request_id": "r-2", "amount": 40}
 
-    first = agent.execute_capability("refund", arguments)
-    replayed = agent.execute_capability("refund", arguments)
+    first = agent.execute_capability(
+        CapabilityExecutionRequest(name="refund", input=arguments)
+    )
+    replayed = agent.execute_capability(
+        CapabilityExecutionRequest(name="refund", input=arguments)
+    )
 
     assert replayed == first
     assert refunds == ["r-2"]
@@ -116,5 +127,9 @@ def test_a_repeated_consequential_call_replays_the_result(agent: Agent) -> None:
 
 def test_a_large_refund_needs_approval(agent: Agent) -> None:
     with pytest.raises(ApprovalRequired):
-        agent.execute_capability("refund", {"request_id": "r-3", "amount": 500})
+        agent.execute_capability(
+            CapabilityExecutionRequest(
+                name="refund", input={"request_id": "r-3", "amount": 500}
+            )
+        )
     assert refunds == []

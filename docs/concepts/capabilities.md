@@ -40,9 +40,9 @@ See [Execution selection](execution-selection.md).
 
 ## Inspecting and executing capabilities
 
-Use `route_capabilities(task)` or `aroute_capabilities(task)` to inspect the
-selection. Use `execute_capability(name, input)` or
-`aexecute_capability(name, input)` to run a capability from your code without
+Use `route_capabilities(CapabilityRouteRequest(task=task))` or `aroute_capabilities(CapabilityRouteRequest(task=task))` to inspect the
+selection. Use `execute_capability(CapabilityExecutionRequest(name=name, input=input))` or
+`aexecute_capability(CapabilityExecutionRequest(name=name, input=input))` to run a capability from your code without
 asking the model. Use the async methods for MCP. The async executor runs
 synchronous application services in a worker thread, so set deadlines in
 the service itself if work must stop when the caller cancels. If you configure

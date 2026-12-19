@@ -9,6 +9,7 @@ from scripted_model import ScriptedChatModel
 from agloom import (
     AgentConfig,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     TopologyConfig,
@@ -33,7 +34,11 @@ def agent_for(model: ScriptedChatModel, iterations: int = 3):
 
 
 def test_a_complete_answer_satisfies_the_objective_at_once() -> None:
-    state = agent_for(ScriptedChatModel(queue=[COMPLETE])).invoke_loop("Status?").state
+    state = (
+        agent_for(ScriptedChatModel(queue=[COMPLETE]))
+        .invoke_loop(LoopInvocationRequest(input="Status?"))
+        .state
+    )
 
     assert state.iteration == 1
     assert state.termination_reason is LoopTerminationReason.OBJECTIVE_SATISFIED
@@ -42,7 +47,7 @@ def test_a_complete_answer_satisfies_the_objective_at_once() -> None:
 def test_missing_facts_are_fed_back_to_the_next_iteration() -> None:
     model = ScriptedChatModel(queue=[PARTIAL, COMPLETE])
 
-    state = agent_for(model).invoke_loop("Status?").state
+    state = agent_for(model).invoke_loop(LoopInvocationRequest(input="Status?")).state
 
     assert state.iteration == 2
     assert state.termination_reason is LoopTerminationReason.OBJECTIVE_SATISFIED
@@ -51,7 +56,9 @@ def test_missing_facts_are_fed_back_to_the_next_iteration() -> None:
 
 def test_partial_progress_is_reported() -> None:
     state = (
-        agent_for(ScriptedChatModel(queue=[PARTIAL]), 1).invoke_loop("Status?").state
+        agent_for(ScriptedChatModel(queue=[PARTIAL]), 1)
+        .invoke_loop(LoopInvocationRequest(input="Status?"))
+        .state
     )
 
     assert state.history[0].evaluation.objective_progress == pytest.approx(1 / 3)
@@ -62,7 +69,7 @@ def test_partial_progress_is_reported() -> None:
 async def test_the_async_loop_uses_the_same_rules() -> None:
     agent = agent_for(ScriptedChatModel(queue=[PARTIAL, COMPLETE]))
 
-    state = (await agent.ainvoke_loop("Status?")).state
+    state = (await agent.ainvoke_loop(LoopInvocationRequest(input="Status?"))).state
 
     assert state.termination_reason is LoopTerminationReason.OBJECTIVE_SATISFIED
 

@@ -24,7 +24,9 @@ from agloom import (
     AgentEvent,
     CapabilityConfig,
     CapabilityDescriptor,
+    CapabilityExecutionRequest,
     CapabilityFilter,
+    CapabilityRouteRequest,
     DefaultCapabilityRouter,
     EventName,
     ObservabilityConfig,
@@ -134,7 +136,7 @@ def main() -> None:
     )
     request = "What is the weather forecast for Paris tomorrow?"
 
-    selection = agent.route_capabilities(request)
+    selection = agent.route_capabilities(CapabilityRouteRequest(task=request))
     print("Routed:", ", ".join(selection.names))
     assert selection.names[0] == "weather_forecast", selection.names
     assert len(selection.names) == 3
@@ -146,7 +148,9 @@ def main() -> None:
     assert routed.payload["selected"] == 3
     print(verified_text(answer, "rain", "14"))
 
-    points = agent.execute_capability("loyalty_points", {"member_id": "M-7"})
+    points = agent.execute_capability(
+        CapabilityExecutionRequest(name="loyalty_points", input={"member_id": "M-7"})
+    )
     print("Application capability:", verified_text(points, "12,400"))
 
 

@@ -23,9 +23,13 @@ from sufficiency_engine import EngineDependencies, SufficiencyEngine
 
 from agloom import (
     AgentConfig,
+    ResourceAdmissionConfig,
     ResourceAdmissionMiddleware,
     SkillsMiddleware,
+    SkillsMiddlewareConfig,
     SufficiencyMiddleware,
+    SufficiencyMiddlewareConfig,
+    ToolOutputParsingConfig,
     ToolOutputParsingMiddleware,
     TopologyConfig,
     create_agent,
@@ -103,16 +107,26 @@ async def main() -> None:
                     topology=TopologyConfig(pattern="react"),
                     middleware=[
                         SufficiencyMiddleware(
-                            SufficiencyEngine(EngineDependencies(model_call=assess))
+                            SufficiencyMiddlewareConfig(
+                                engine=SufficiencyEngine(
+                                    EngineDependencies(model_call=assess)
+                                )
+                            )
                         ),
-                        SkillsMiddleware(skills, top_k=1),
+                        SkillsMiddleware(
+                            SkillsMiddlewareConfig(manager=skills, top_k=1)
+                        ),
                         ResourceAdmissionMiddleware(
-                            resources,
-                            tools=WorkloadRequirements(memory=memory),
-                            wait=False,
+                            ResourceAdmissionConfig(
+                                manager=resources,
+                                tools=WorkloadRequirements(memory=memory),
+                                wait=False,
+                            )
                         ),
                         ToolOutputParsingMiddleware(
-                            {"read_log": ApplicationLogParser()}
+                            ToolOutputParsingConfig(
+                                parsers={"read_log": ApplicationLogParser()}
+                            )
                         ),
                     ],
                 )

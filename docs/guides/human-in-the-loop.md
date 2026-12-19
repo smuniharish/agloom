@@ -57,11 +57,11 @@ print(answer.content)
 
 | Pause | Caused by | Interrupt value | Resume with |
 | --- | --- | --- | --- |
-| Approval | A consequential tool call waiting for a reviewer | `type` [`APPROVAL_INTERRUPT`](../api/policy.md#agloom.APPROVAL_INTERRUPT) and `action_id` | `agent.resume(config)` after the reviewer decided in agentbarrier |
-| Reconciliation | A consequential tool that raised, so its outcome is unknown | `type` [`RECONCILIATION_INTERRUPT`](../api/policy.md#agloom.RECONCILIATION_INTERRUPT) | `agent.resume(config)` after an operator reconciled the action |
-| Tool-call review | LangChain's `HumanInTheLoopMiddleware` in `middleware=` | `action_requests` and `review_configs` | `agent.resume(config, {"decisions": [...]})` |
-| Breakpoint | `CheckpointConfig(interrupt_before=...)` or `interrupt_after=` | `type` [`BREAKPOINT_INTERRUPT`](../api/agent.md#agloom.BREAKPOINT_INTERRUPT) | `agent.resume(config)` |
-| Loop pause | Loop Engineering waiting for a human | `type` [`LOOP_INTERRUPT`](../api/loop.md#agloom.LOOP_INTERRUPT) | `agent.resume(config, "feedback text")` |
+| Approval | A consequential tool call waiting for a reviewer | `type` [`APPROVAL_INTERRUPT`](../api/policy.md#agloom.APPROVAL_INTERRUPT) and `action_id` | `agent.resume(ResumeRequest(config=config))` after the reviewer decided in agentbarrier |
+| Reconciliation | A consequential tool that raised, so its outcome is unknown | `type` [`RECONCILIATION_INTERRUPT`](../api/policy.md#agloom.RECONCILIATION_INTERRUPT) | `agent.resume(ResumeRequest(config=config))` after an operator reconciled the action |
+| Tool-call review | LangChain's `HumanInTheLoopMiddleware` in `middleware=` | `action_requests` and `review_configs` | `agent.resume(ResumeRequest(config=config, value={"decisions": [...]}))` |
+| Breakpoint | `CheckpointConfig(interrupt_before=...)` or `interrupt_after=` | `type` [`BREAKPOINT_INTERRUPT`](../api/agent.md#agloom.BREAKPOINT_INTERRUPT) | `agent.resume(ResumeRequest(config=config))` |
+| Loop pause | Loop Engineering waiting for a human | `type` [`LOOP_INTERRUPT`](../api/loop.md#agloom.LOOP_INTERRUPT) | `agent.resume(ResumeRequest(config=config, value="feedback text"))` |
 
 `invoke` raises [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused)
 with the pending `interrupts` and the `thread_id`. `invoke_loop` returns the
@@ -88,14 +88,14 @@ def route(paused: ExecutionPaused) -> str:
 
 A consequential tool call that matches an approval rule pauses the run. A
 reviewer approves or rejects the action in agentbarrier, and
-`agent.resume(config)` runs an approved call at most once or fails closed
+`agent.resume(ResumeRequest(config=config))` runs an approved call at most once or fails closed
 on a rejection. See [Write policies](writing-policies.md#decide-approvals).
 
 ### Reconciliations
 
 When a consequential tool raises in a checkpointed run, its outcome is
 unknown, and the run pauses until an operator checks the external system and
-reconciles the action in agentbarrier. `agent.resume(config)` then retries the
+reconciles the action in agentbarrier. `agent.resume(ResumeRequest(config=config))` then retries the
 call: a committed result is replayed, a not-committed action runs exactly
 once, and an unreconciled action pauses again. See
 [Failures and reconciliation](../concepts/policies.md#failures-and-reconciliation).
@@ -107,6 +107,8 @@ person can approve, edit, or reject each call. It applies to every
 tool-capable agent in every topology:
 
 ```python
+from agloom import ResumeRequest
+
 from langchain.agents.middleware import HumanInTheLoopMiddleware
 from langchain_core.tools import tool
 
@@ -133,7 +135,7 @@ try:
 except ExecutionPaused as paused:
     for action in paused.interrupts[0].value["action_requests"]:
         print(action["name"], action["args"])
-    answer = supervised.resume(config, {"decisions": [{"type": "approve"}]})
+    answer = supervised.resume(ResumeRequest(config=config, value={"decisions": [{"type": "approve"}]}))
     print(answer.content)
 ```
 
@@ -155,6 +157,8 @@ names are topology specific, so breakpoints require exactly one explicit
 `ValidationError` otherwise. Recursive child runs never stop at breakpoints.
 
 ```python
+from agloom import ResumeRequest
+
 from agloom import BREAKPOINT_INTERRUPT, ExecutionPaused, TopologyConfig
 
 debugged = create_agent(
@@ -174,7 +178,7 @@ try:
     debugged.invoke("Where is order A-1001?", config)
 except ExecutionPaused as paused:
     assert paused.interrupts[0].value["type"] == BREAKPOINT_INTERRUPT
-    answer = debugged.resume(config)  # run the tool call and finish
+    answer = debugged.resume(ResumeRequest(config=config))  # run the tool call and finish
 ```
 
 The interrupt value lists the configured breakpoints:
@@ -218,7 +222,9 @@ person, for example when progress stagnates. The resume value becomes
 standing feedback for this and every later iteration:
 
 ```python
-answer = agent.resume(config, "Focus on orders shipped after 1 October.")
+from agloom import ResumeRequest
+
+answer = agent.resume(ResumeRequest(config=config, value="Focus on orders shipped after 1 October."))
 ```
 
 You can also pass `{"feedback": ["first note", "second note"]}`. See
@@ -232,7 +238,7 @@ You can also pass `{"feedback": ["first note", "second note"]}`. See
 
 ## Resume
 
-`agent.resume(config, value=True)` and `await agent.aresume(config, value)`
+`agent.resume(ResumeRequest(config=config, value=True))` and `await agent.aresume(ResumeRequest(config=config, value=value))`
 continue a thread:
 
 - every pending interrupt of the thread receives `value`;
@@ -245,7 +251,7 @@ continue a thread:
 - a thread with nothing to resume raises
   [`ConfigurationError`](../api/errors.md#agloom.ConfigurationError).
 
-`agent.invoke(None, config)` and `agent.invoke_loop(None, config)` (and their
+`agent.invoke(None, config)` and `agent.invoke_loop(LoopInvocationRequest(input=None, config=config))` (and their
 async variants) also continue a checkpointed thread. Inspect a thread with
 `agent.get_state(config)` or `await agent.aget_state(config)`, which return the
 LangGraph `StateSnapshot` including pending interrupts.
@@ -253,7 +259,7 @@ LangGraph `StateSnapshot` including pending interrupts.
 ## Recover after a crash
 
 When a process dies mid-run, the checkpoint keeps every completed step. Call
-`agent.resume(config)` with the same `thread_id` from any process that shares
+`agent.resume(ResumeRequest(config=config))` with the same `thread_id` from any process that shares
 the checkpointer. Consequential tools are protected twice, by the checkpoint
 and by agentbarrier's idempotent claim, so a call that was running when the
 process died is never repeated silently: its outcome becomes unknown and

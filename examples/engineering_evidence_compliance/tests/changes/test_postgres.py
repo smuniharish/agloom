@@ -87,7 +87,13 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from psycopg_pool import ConnectionPool
 from refresh_engine import RefreshEngine, RefreshEngineConfig, RefreshRequest
 
-from agloom import AgentConfig, ObservabilityConfig, TopologyConfig, create_agent
+from agloom import (
+    AgentConfig,
+    ObservabilityConfig,
+    PolicyExecutionRequest,
+    TopologyConfig,
+    create_agent,
+)
 
 from ..doubles import EventLog, HashEmbeddings, ScriptedChatModel
 from ..support import (
@@ -451,12 +457,24 @@ async def test_postgres_policy_store_publishes_approved_decisions_once(
     }
     try:
         with pytest.raises(ApprovalRequired) as pending:
-            await manager.aexecute(RELEASE_DECISION, arguments, publish)
+            await manager.aexecute(
+                PolicyExecutionRequest(
+                    tool_name=RELEASE_DECISION, arguments=arguments, operation=publish
+                )
+            )
         store.decide(
             pending.value.action.action_id, Decision.APPROVE, decided_by="manager"
         )
-        await manager.aexecute(RELEASE_DECISION, arguments, publish)
-        await manager.aexecute(RELEASE_DECISION, arguments, publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION, arguments=arguments, operation=publish
+            )
+        )
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION, arguments=arguments, operation=publish
+            )
+        )
     finally:
         store.close()
 

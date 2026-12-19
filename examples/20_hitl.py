@@ -3,14 +3,14 @@
 To let a person approve, edit, or reject tool calls, add LangChain's
 `HumanInTheLoopMiddleware(interrupt_on={...})` and a checkpointer. A call that
 needs review pauses the run with `ExecutionPaused`; its payload lists the
-`action_requests` (tool name and arguments). `agent.resume(config,
-{"decisions": [...]})` continues with `approve`, `edit` (an `edited_action`),
+`action_requests` (tool name and arguments). Supply the decisions in
+`ResumeRequest.value` to continue with `approve`, `edit` (an `edited_action`),
 or `reject` (a message for the model). For approvals bound to exact arguments
 with idempotent, at-most-once execution, use the `PolicyManager` (examples 41-44).
 
 Static breakpoints (`interrupt_before`/`interrupt_after` with one explicit
 `pattern`) are debugging stops between topology nodes: the run pauses with a
-`BREAKPOINT_INTERRUPT` and `agent.resume(config)` continues it.
+`BREAKPOINT_INTERRUPT`. Continue with `agent.resume(ResumeRequest(config=config))`.
 
 Run:
     uv run python examples/20_hitl.py
@@ -28,6 +28,7 @@ from agloom import (
     AgentConfig,
     CheckpointConfig,
     ExecutionPaused,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -72,31 +73,37 @@ def review_tool_calls() -> None:
 
     pending_review(agent, "hitl-approve", "Restock 40 units of SKU-778.")
     agent.resume(
-        {"configurable": {"thread_id": "hitl-approve"}},
-        {"decisions": [{"type": "approve"}]},
+        ResumeRequest(
+            config={"configurable": {"thread_id": "hitl-approve"}},
+            value={"decisions": [{"type": "approve"}]},
+        )
     )
     assert orders == [("SKU-778", 40)], orders
 
     call = pending_review(agent, "hitl-edit", "Restock 500 units of SKU-901.")
     edited = {"name": call["name"], "args": {**call["args"], "quantity": 200}}
     agent.resume(
-        {"configurable": {"thread_id": "hitl-edit"}},
-        {"decisions": [{"type": "edit", "edited_action": edited}]},
+        ResumeRequest(
+            config={"configurable": {"thread_id": "hitl-edit"}},
+            value={"decisions": [{"type": "edit", "edited_action": edited}]},
+        )
     )
     assert orders[-1] == ("SKU-901", 200), orders
 
     pending_review(agent, "hitl-reject", "Restock 1000 units of SKU-123.")
     answer = agent.resume(
-        {"configurable": {"thread_id": "hitl-reject"}},
-        {
-            "decisions": [
-                {
-                    "type": "reject",
-                    "message": "Rejected: purchasing is frozen until Monday. "
-                    "Do not retry; tell the requester.",
-                }
-            ]
-        },
+        ResumeRequest(
+            config={"configurable": {"thread_id": "hitl-reject"}},
+            value={
+                "decisions": [
+                    {
+                        "type": "reject",
+                        "message": "Rejected: purchasing is frozen until Monday. "
+                        "Do not retry; tell the requester.",
+                    }
+                ]
+            },
+        )
     )
     assert all(sku != "SKU-123" for sku, _ in orders), orders
     print("Approved, edited to 200 units, and rejected:", orders)
@@ -130,7 +137,7 @@ def debug_with_a_breakpoint() -> None:
     assert stop.interrupts[0].value["type"] == BREAKPOINT_INTERRUPT
     print(f"Stopped after the draft on thread {stop.thread_id}")
 
-    answer = agent.resume(config)
+    answer = agent.resume(ResumeRequest(config=config))
     print(verified_text(answer, ("3 PM", "3:00", "3pm", "15:00"), "Friday"))
 
 

@@ -36,7 +36,7 @@ from langchain_core.language_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
-from xstructured import XStructuredError
+from xstructured import ParserRequest, XStructuredError
 
 from agloom import (
     Agent,
@@ -47,6 +47,7 @@ from agloom import (
     ObservabilityConfig,
     Observer,
     PolicyManager,
+    StructuredOutputConfig,
     TopologyConfig,
     behavior_signals,
     create_agent,
@@ -154,7 +155,9 @@ class StructuredDrafter:
 
     def __init__(self, agent: Agent) -> None:
         self.agent = agent
-        self.structured = agent.with_structured_output(Draft)
+        self.structured = agent.with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=Draft))
+        )
 
     async def draft(
         self, messages: Sequence[BaseMessage], *, conversation_id: str

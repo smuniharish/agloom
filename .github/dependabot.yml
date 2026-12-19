@@ -7,10 +7,36 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
   - package-ecosystem: uv
-    directory: /
+    directories:
+      - /
+      - /examples/a2ui_support_desk
+      - /examples/agui_incident_console
+      - /examples/engineering_evidence_compliance
+      - /examples/enterprise_agent_workbench
+      - /examples/openui_agui_analytics
+      - /examples/openui_analytics_studio
+      - /examples/project_engineering_studio
     schedule:
       interval: weekly
     groups:
       python:
         patterns: ["*"]
+        update-types: ["minor", "patch"]
+  - package-ecosystem: npm
+    directories:
+      - /examples/a2ui_support_desk/frontend
+      - /examples/agui_incident_console/frontend
+      - /examples/engineering_evidence_compliance/frontend
+      - /examples/enterprise_agent_workbench/frontend
+      - /examples/openui_agui_analytics/frontend
+      - /examples/openui_analytics_studio/frontend
+      - /examples/project_engineering_studio/browser-service
+      - /examples/project_engineering_studio/frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+        update-types: ["minor", "patch"]

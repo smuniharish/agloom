@@ -34,6 +34,9 @@ from starlette.middleware.authentication import AuthenticationMiddleware
 from starlette.requests import HTTPConnection
 
 from agloom import (
+    A2AAgentCardConfig,
+    A2AHandlerConfig,
+    A2ASendMessageToolConfig,
     AgentConfig,
     PolicyManager,
     TopologyConfig,
@@ -81,21 +84,25 @@ async def round_trip(store: SQLiteRuntimeStore) -> None:
         )
     )
     card = create_a2a_agent_card(
-        name="Release reviewer",
-        description="Check the contents of a release note.",
-        url=f"{BASE_URL}/a2a",
-        version="1",
-        skills=[
-            AgentSkill(
-                id="review",
-                name="Review",
-                description="Review release notes",
-                tags=["releases"],
-            )
-        ],
+        A2AAgentCardConfig(
+            name="Release reviewer",
+            description="Check the contents of a release note.",
+            url=f"{BASE_URL}/a2a",
+            version="1",
+            skills=(
+                AgentSkill(
+                    id="review",
+                    name="Review",
+                    description="Review release notes",
+                    tags=["releases"],
+                ),
+            ),
+        )
     )
     token = token_urlsafe()
-    handler = create_a2a_handler(reviewer, reviewer_policy, card)
+    handler = create_a2a_handler(
+        A2AHandlerConfig(agent=reviewer, policy=reviewer_policy, agent_card=card)
+    )
     app = Starlette(
         routes=[
             *create_agent_card_routes(card),
@@ -113,7 +120,9 @@ async def round_trip(store: SQLiteRuntimeStore) -> None:
                 BASE_URL, client_config=ClientConfig(httpx_client=http, streaming=True)
             )
             try:
-                remote = a2a_send_message_tool(client, name="review_release")
+                remote = a2a_send_message_tool(
+                    A2ASendMessageToolConfig(client=client, name="review_release")
+                )
 
                 def reply(call: ModelCall):
                     latest = call.messages[-1]

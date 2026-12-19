@@ -6,14 +6,23 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, hook_config
 from langchain_core.messages import AIMessage
+from pydantic import Field
 from sufficiency_engine import AssessmentRequest, AssessmentResult, SufficiencyEngine
 
 from agloom._asynchrony import async_only
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import (
     BoundedCache,
     latest_human_text,
     sync_unsupported,
 )
+
+
+class SufficiencyMiddlewareConfig(IntegrationConfig):
+    """Assessment engine and the number of request texts to cache."""
+
+    engine: SufficiencyEngine
+    cache_size: int = Field(default=128, ge=1)
 
 
 class SufficiencyMiddleware(AgentMiddleware):
@@ -31,17 +40,14 @@ class SufficiencyMiddleware(AgentMiddleware):
     `ainvoke_loop`.
 
     Args:
-        engine: The sufficiency engine that assesses requests.
-        cache_size: Number of request texts whose assessments are cached.
-
-    Raises:
-        ConfigurationError: If `cache_size` is not positive.
+        config: Assessment engine and cache configuration.
     """
 
-    def __init__(self, engine: SufficiencyEngine, *, cache_size: int = 128) -> None:
+    @config_compat(SufficiencyMiddlewareConfig, "engine", method=True)
+    def __init__(self, config: SufficiencyMiddlewareConfig) -> None:
         super().__init__()
-        self._engine = engine
-        self._cache: BoundedCache[AssessmentResult] = BoundedCache(cache_size)
+        self._engine = config.engine
+        self._cache: BoundedCache[AssessmentResult] = BoundedCache(config.cache_size)
 
     @property
     def name(self) -> str:

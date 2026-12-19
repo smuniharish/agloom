@@ -110,7 +110,7 @@ agent = create_agent(
 
 [`behavior_middleware`](../api/integrations.md#agloom.behavior_middleware)
 builds the same middleware with `behavior_signals` already attached:
-`behavior_middleware(engine, scope="session-42")`.
+`behavior_middleware(BehaviorMiddlewareConfig(engine=engine, scope="session-42"))`.
 
 BehaviorWeave keeps behavioral state per **scope**. By default the scope is
 the LangGraph `thread_id` of the run, which is what you want with a
@@ -137,13 +137,16 @@ builds it from a summary model and token budgets:
 
 ```python
 from agloom import AgentConfig, context_middleware, create_agent
+from agloom.integrations import ContextMiddlewareConfig
 
 summarizer = context_middleware(
-    model,  # the model that writes summaries
-    context_tokens=128_000,
-    summary_tokens=64_000,
-    trigger=("tokens", 60_000),
-    keep=("messages", 20),
+    ContextMiddlewareConfig(
+        model=model,  # the model that writes summaries
+        context_tokens=128_000,
+        summary_tokens=64_000,
+        trigger=("tokens", 60_000),
+        keep=("messages", 20),
+    )
 )
 agent = create_agent(AgentConfig(model=model, tools=tools, middleware=[summarizer]))
 ```

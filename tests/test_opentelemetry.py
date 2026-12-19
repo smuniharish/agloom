@@ -6,6 +6,7 @@ import asyncio
 import time
 from collections.abc import Callable, Iterator, Sequence
 from concurrent import futures
+from contextlib import AsyncExitStack
 from datetime import UTC, datetime
 from typing import Any
 
@@ -562,6 +563,133 @@ def test_telemetry_never_replaces_global_providers_and_shuts_down_once() -> None
     telemetry.shutdown()
     telemetry.shutdown()
     assert trace.get_tracer_provider() is tracer_provider
+
+
+@pytest.mark.parametrize("tracer_raises", [True, False])
+def test_telemetry_flush_tries_meter_after_trace_failure(
+    tracer_raises: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    calls: list[tuple[str, float]] = []
+
+    def flush_traces(timeout_millis: int) -> bool:
+        calls.append(("tracer", timeout_millis))
+        if tracer_raises:
+            raise RuntimeError("tracer unavailable")
+        return False
+
+    def flush_metrics(timeout_millis: float) -> bool:
+        calls.append(("meter", timeout_millis))
+        return True
+
+    with Telemetry(TelemetryConfig(export_timeout_seconds=2)) as telemetry:
+        monkeypatch.setattr(telemetry.tracer_provider, "force_flush", flush_traces)
+        monkeypatch.setattr(telemetry.meter_provider, "force_flush", flush_metrics)
+        assert not telemetry.force_flush()
+
+    assert calls == [("tracer", 2000), ("meter", 2000)]
+    (record,) = caplog.records
+    assert record.name == "agloom.observability"
+    assert "tracer provider" in record.getMessage()
+    assert (record.exc_info is not None) == tracer_raises
+
+
+class _FailingLifecycleReader(InMemoryMetricReader):
+    def force_flush(self, timeout_millis: float = 10_000) -> bool:
+        raise RuntimeError("metric reader cannot flush")
+
+    def shutdown(self, timeout_millis: float = 30_000, **kwargs: Any) -> None:
+        raise RuntimeError("metric reader cannot shut down")
+
+
+def test_telemetry_reports_both_flush_failures(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    def fail_tracer_flush(timeout_millis: int) -> bool:
+        raise RuntimeError("tracer cannot flush")
+
+    telemetry = Telemetry(TelemetryConfig(metric_readers=(_FailingLifecycleReader(),)))
+    monkeypatch.setattr(telemetry.tracer_provider, "force_flush", fail_tracer_flush)
+    try:
+        assert not telemetry.force_flush()
+        assert [
+            record.getMessage()
+            for record in caplog.records
+            if record.name == "agloom.observability" and record.exc_info is not None
+        ] == [
+            "telemetry tracer provider failed to flush",
+            "telemetry meter provider failed to flush",
+        ]
+    finally:
+        with pytest.raises(Exception, match="metric reader cannot shut down"):
+            telemetry.shutdown()
+
+
+@pytest.mark.parametrize("meter_raises", [True, False])
+def test_telemetry_shutdown_tries_both_providers_only_once(
+    meter_raises: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    telemetry = Telemetry(TelemetryConfig())
+    shutdown_tracer = telemetry.tracer_provider.shutdown
+    shutdown_meter = telemetry.meter_provider.shutdown
+    calls: list[str] = []
+    tracer_error = RuntimeError("tracer cleanup failed")
+    meter_error = RuntimeError("meter cleanup failed")
+
+    def close_tracer() -> None:
+        calls.append("tracer")
+        shutdown_tracer()
+        raise tracer_error
+
+    def close_meter() -> None:
+        calls.append("meter")
+        shutdown_meter()
+        if meter_raises:
+            raise meter_error
+
+    monkeypatch.setattr(telemetry.tracer_provider, "shutdown", close_tracer)
+    monkeypatch.setattr(telemetry.meter_provider, "shutdown", close_meter)
+    expected_error = ExceptionGroup if meter_raises else RuntimeError
+    with pytest.raises(expected_error) as raised:
+        telemetry.shutdown()
+
+    if isinstance(raised.value, ExceptionGroup):
+        assert raised.value.exceptions == (tracer_error, meter_error)
+    else:
+        assert raised.value is tracer_error
+    telemetry.shutdown()
+    assert calls == ["tracer", "meter"]
+
+
+async def test_telemetry_shutdown_failure_does_not_skip_async_lifespan_cleanup(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    telemetry = Telemetry(TelemetryConfig(metric_readers=(_FailingLifecycleReader(),)))
+    shutdown_tracer = telemetry.tracer_provider.shutdown
+    calls: list[str] = []
+
+    def close_tracer() -> None:
+        calls.append("tracer")
+        shutdown_tracer()
+        raise RuntimeError("tracer cleanup failed")
+
+    async def close_host_resource() -> None:
+        await asyncio.sleep(0)
+        calls.append("host")
+
+    monkeypatch.setattr(telemetry.tracer_provider, "shutdown", close_tracer)
+    stack = AsyncExitStack()
+    stack.push_async_callback(close_host_resource)
+    stack.callback(telemetry.shutdown)
+    with pytest.raises(ExceptionGroup) as raised:
+        await stack.aclose()
+
+    tracer_error, meter_error = raised.value.exceptions
+    assert str(tracer_error) == "tracer cleanup failed"
+    assert "metric reader cannot shut down" in str(meter_error)
+    telemetry.shutdown()
+    assert calls == ["tracer", "host"]
 
 
 def test_telemetry_config_hides_secrets_and_runtime_objects() -> None:

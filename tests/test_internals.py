@@ -23,6 +23,7 @@ from agloom import (
     AgentConfig,
     CancellationError,
     CapabilityConfig,
+    CapabilityRouteRequest,
     ConfigurationError,
     DefaultCapabilityRouter,
     DefaultLoopEvaluator,
@@ -30,6 +31,7 @@ from agloom import (
     LoopBudgetExceededError,
     LoopConfig,
     RecursionLimitError,
+    ResumeRequest,
     TopologyConfig,
     async_only,
     create_agent,
@@ -640,7 +642,9 @@ class TestAsyncOnly:
         for start in (
             lambda: agent.invoke("task"),
             lambda: next(iter(agent.stream("task"))),
-            lambda: agent.resume({"configurable": {"thread_id": "t"}}),
+            lambda: agent.resume(
+                ResumeRequest(config={"configurable": {"thread_id": "t"}})
+            ),
         ):
             with pytest.raises(ConfigurationError, match=label) as raised:
                 start()
@@ -658,4 +662,4 @@ class TestAsyncOnly:
             )
         )
         with pytest.raises(ConfigurationError, match="aroute_capabilities"):
-            agent.route_capabilities("task")
+            agent.route_capabilities(CapabilityRouteRequest(task="task"))

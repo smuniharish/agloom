@@ -30,10 +30,12 @@ from agloom import (
     APPROVAL_INTERRUPT,
     AgentConfig,
     CapabilityConfig,
+    CapabilityExecutionRequest,
     CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
     PolicyViolationError,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -85,12 +87,17 @@ async def main() -> None:
             )
 
             runbook = await agent.aexecute_capability(
-                "mcp:ops:resource:ops://runbooks/billing"
+                CapabilityExecutionRequest(
+                    name="mcp:ops:resource:ops://runbooks/billing"
+                )
             )
             print("Runbook:", verified_text(runbook[0].text, "restart"))
             try:
                 await agent.aexecute_capability(
-                    "mcp:ops:prompt:incident_summary", {"service": "billing"}
+                    CapabilityExecutionRequest(
+                        name="mcp:ops:prompt:incident_summary",
+                        input={"service": "billing"},
+                    )
                 )
             except PolicyViolationError as denied:
                 print(f"Denied: {denied}")
@@ -111,7 +118,7 @@ async def main() -> None:
             print(f"Awaiting approval: {approval['tool']} {approval['arguments']}")
             store.decide(approval["action_id"], Decision.APPROVE, decided_by="sre")
 
-            answer = await agent.aresume(config)
+            answer = await agent.aresume(ResumeRequest(config=config))
             print(verified_text(answer, "CHG-2041"))
             assert _mcp_server.RESTARTS == ["CHG-2041"], _mcp_server.RESTARTS
             store.close()

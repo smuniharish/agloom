@@ -18,17 +18,19 @@ from fastapi import APIRouter, HTTPException
 from langchain_core.language_models import BaseChatModel
 from langchain_core.tools import BaseTool, tool
 from pydantic import BaseModel, Field
-from xstructured import XStructuredError
+from xstructured import ParserRequest, XStructuredError
 
 from agloom import (
     Agent,
     AgentConfig,
     AgloomError,
+    CapabilityExecutionRequest,
     ExecutionLimits,
     ObservabilityConfig,
     Observer,
     PipelineStage,
     PolicyManager,
+    StructuredOutputConfig,
     TopologyConfig,
     create_agent,
 )
@@ -155,13 +157,19 @@ class IncidentAnalyst:
 
     def __init__(self, agent: Agent) -> None:
         self.agent = agent
-        self.structured = agent.with_structured_output(RcaReport)
+        self.structured = agent.with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=RcaReport))
+        )
 
     async def evidence(self, incident_id: str) -> dict[str, object]:
         """Fetch every evidence category through the agent's policy boundary."""
         return {
             kind: json.loads(
-                await self.agent.aexecute_capability(name, {"incident_id": incident_id})
+                await self.agent.aexecute_capability(
+                    CapabilityExecutionRequest(
+                        name=name, input={"incident_id": incident_id}
+                    )
+                )
             )
             for kind, name in EVIDENCE_TOOLS.items()
         }

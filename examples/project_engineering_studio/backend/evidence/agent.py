@@ -22,6 +22,7 @@ from agloom import (
     LoopPolicy,
     ObservabilityConfig,
     Observer,
+    PolicyExecutionRequest,
     PolicyManager,
     TopologyConfig,
     create_agent,
@@ -319,9 +320,11 @@ def refresh_operation(
         if context.action is PlanAction.DELETE:
             source_id = context.resource.resource_id
             await policy.aexecute(
-                REFRESH_ACTION,
-                {"source_id": source_id, "action": "delete"},
-                lambda: store.delete_source(source_id),
+                PolicyExecutionRequest(
+                    tool_name=REFRESH_ACTION,
+                    arguments={"source_id": source_id, "action": "delete"},
+                    operation=lambda: store.delete_source(source_id),
+                )
             )
             observer.delete_source(source_id)
             return
@@ -329,13 +332,15 @@ def refresh_operation(
             raise RuntimeError("refresh requires a resource snapshot")
         refreshed = Source.model_validate(context.snapshot.content)
         await policy.aexecute(
-            REFRESH_ACTION,
-            {
-                "source_id": refreshed.id,
-                "revision": refreshed.revision,
-                "action": "upsert",
-            },
-            lambda: store.upsert_source(refreshed),
+            PolicyExecutionRequest(
+                tool_name=REFRESH_ACTION,
+                arguments={
+                    "source_id": refreshed.id,
+                    "revision": refreshed.revision,
+                    "action": "upsert",
+                },
+                operation=lambda: store.upsert_source(refreshed),
+            )
         )
         observer.replace_source(refreshed)
 

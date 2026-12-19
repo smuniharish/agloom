@@ -65,6 +65,7 @@ from agloom import (
     AgentConfig,
     CapabilityConfig,
     CapabilityDescriptor,
+    CapabilityExecutionRequest,
     CapabilityKind,
     CapabilityResolutionError,
     CheckpointConfig,
@@ -74,8 +75,10 @@ from agloom import (
     ExecutionPaused,
     ObservabilityConfig,
     PolicyConfigurationError,
+    PolicyExecutionRequest,
     PolicyManager,
     PolicyViolationError,
+    ResumeRequest,
     TopologyConfig,
     async_only,
     create_agent,
@@ -308,22 +311,63 @@ class TestConstruction:
 
 
 class TestDirectExecution:
+    async def test_legacy_calls_and_mixed_requests(
+        self, barrier_store: SQLiteRuntimeStore
+    ) -> None:
+        policy = manager(barrier_store)
+
+        async def operation() -> str:
+            return "async"
+
+        with pytest.warns(DeprecationWarning, match="PolicyExecutionRequest"):
+            assert policy.execute("lookup_order", {}, lambda: "sync") == "sync"
+        with pytest.warns(DeprecationWarning, match="PolicyExecutionRequest"):
+            assert await policy.aexecute("lookup_order", {}, operation) == "async"
+        with pytest.raises(TypeError, match="requires arguments and operation"):
+            policy.execute("lookup_order")
+        with pytest.raises(TypeError, match="cannot be combined"):
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="lookup_order", arguments={}, operation=operation
+                ),
+                operation=operation,
+            )
+
     def test_non_consequential_calls_are_checked(
         self, barrier_store: SQLiteRuntimeStore
     ) -> None:
         policy = manager(barrier_store)
-        assert policy.execute("lookup_order", {}, lambda: "ok") == "ok"
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="lookup_order", arguments={}, operation=lambda: "ok"
+                )
+            )
+            == "ok"
+        )
         with pytest.raises(PolicyViolationError) as denied:
-            policy.execute("delete_account", {}, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="delete_account", arguments={}, operation=lambda: "never"
+                )
+            )
         assert denied.value.rule == "no deletes"
         with pytest.raises(PolicyViolationError) as default:
-            policy.execute("unknown", {}, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="unknown", arguments={}, operation=lambda: "never"
+                )
+            )
         assert default.value.rule is None
         assert "default policy effect" in str(default.value)
         with pytest.raises(
             PolicyConfigurationError, match="not declared consequential"
         ):
-            policy.execute("export", {}, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="export", arguments={}, operation=lambda: "never"
+                )
+            )
 
     def test_consequential_calls_execute_once_and_replay(
         self, barrier_store: SQLiteRuntimeStore
@@ -336,8 +380,16 @@ class TestDirectExecution:
             return {"refunded": len(runs)}
 
         arguments = {"request_id": "r-1", "amount": 5}
-        assert policy.execute("refund", arguments, operation) == {"refunded": 1}
-        assert policy.execute("refund", arguments, operation) == {"refunded": 1}
+        assert policy.execute(
+            PolicyExecutionRequest(
+                tool_name="refund", arguments=arguments, operation=operation
+            )
+        ) == {"refunded": 1}
+        assert policy.execute(
+            PolicyExecutionRequest(
+                tool_name="refund", arguments=arguments, operation=operation
+            )
+        ) == {"refunded": 1}
         assert runs == [1]
 
     async def test_async_consequential_calls(
@@ -349,11 +401,26 @@ class TestDirectExecution:
             return "done"
 
         assert await policy.aexecute(
-            "refund", {"request_id": "a", "amount": 1}, operation
+            PolicyExecutionRequest(
+                tool_name="refund",
+                arguments={"request_id": "a", "amount": 1},
+                operation=operation,
+            )
         )
-        assert await policy.aexecute("lookup_order", {}, operation) == "done"
+        assert (
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="lookup_order", arguments={}, operation=operation
+                )
+            )
+            == "done"
+        )
         with pytest.raises(PolicyViolationError):
-            await policy.aexecute("delete_account", {}, operation)
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="delete_account", arguments={}, operation=operation
+                )
+            )
 
     def test_approval_is_required_then_honored(
         self, barrier_store: SQLiteRuntimeStore
@@ -361,11 +428,22 @@ class TestDirectExecution:
         policy = manager(barrier_store)
         arguments = {"request_id": "big", "amount": 500}
         with pytest.raises(ApprovalRequired) as pending:
-            policy.execute("refund", arguments, lambda: "paid")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "paid"
+                )
+            )
         barrier_store.decide(
             pending.value.action.action_id, Decision.APPROVE, decided_by="alice"
         )
-        assert policy.execute("refund", arguments, lambda: "paid") == "paid"
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "paid"
+                )
+            )
+            == "paid"
+        )
 
     def test_rejected_and_failed_actions(
         self, barrier_store: SQLiteRuntimeStore
@@ -373,27 +451,49 @@ class TestDirectExecution:
         policy = manager(barrier_store)
         arguments = {"request_id": "big", "amount": 500}
         with pytest.raises(ApprovalRequired) as pending:
-            policy.execute("refund", arguments, lambda: "paid")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "paid"
+                )
+            )
         barrier_store.decide(
             pending.value.action.action_id, Decision.REJECT, decided_by="bob"
         )
         with pytest.raises(ApprovalRejected):
-            policy.execute("refund", arguments, lambda: "paid")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "paid"
+                )
+            )
 
         def failing() -> str:
             raise KeyError("provider down")
 
         small = {"request_id": "small", "amount": 1}
         with pytest.raises(ActionOutcomeUnknown) as unknown:
-            policy.execute("refund", small, failing)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=small, operation=failing
+                )
+            )
         assert isinstance(unknown.value.__cause__, KeyError)
         action = unknown.value.action
         assert action.idempotency_key == "small"
         assert barrier_store.get_action(action.action_id).status.value == "unknown"
         with pytest.raises(ActionOutcomeUnknown):
-            policy.execute("refund", small, lambda: "retry")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=small, operation=lambda: "retry"
+                )
+            )
         with pytest.raises(ActionOutcomeUnknown) as other:
-            policy.execute("refund", {"request_id": "other", "amount": 1}, failing)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "other", "amount": 1},
+                    operation=failing,
+                )
+            )
         assert other.value.action.idempotency_key == "other"
 
     def test_failures_keep_their_error_when_the_store_reports_no_action(
@@ -406,7 +506,13 @@ class TestDirectExecution:
             raise KeyError("provider down")
 
         with pytest.raises(KeyError):
-            policy.execute("refund", {"request_id": "k", "amount": 1}, failing)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "k", "amount": 1},
+                    operation=failing,
+                )
+            )
 
     async def test_async_failures_hand_over_the_unknown_action(
         self, barrier_store: SQLiteRuntimeStore
@@ -421,11 +527,19 @@ class TestDirectExecution:
 
         arguments = {"request_id": "x", "amount": 1}
         with pytest.raises(ActionOutcomeUnknown) as unknown:
-            await policy.aexecute("refund", arguments, failing)
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=failing
+                )
+            )
         assert isinstance(unknown.value.__cause__, KeyError)
         assert unknown.value.action.idempotency_key == "x"
         with pytest.raises(ActionOutcomeUnknown) as retried:
-            await policy.aexecute("refund", arguments, succeeding)
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=succeeding
+                )
+            )
         assert retried.value.__cause__ is None
 
     @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
@@ -441,13 +555,21 @@ class TestDirectExecution:
 
         arguments = {"request_id": "e-1", "amount": 1}
         with pytest.raises(ActionOutcomeUnknown) as unknown:
-            policy.execute("refund", arguments, charge_then_fail)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=charge_then_fail
+                )
+            )
         assert unknown.value.__cause__ is error
         assert barrier_store.get_action(unknown.value.action.action_id).status == (
             RuntimeStatus.UNKNOWN
         )
         with pytest.raises(ActionOutcomeUnknown):
-            policy.execute("refund", arguments, charge_then_fail)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=charge_then_fail
+                )
+            )
         assert effects == ["charged"]
 
     @pytest.mark.parametrize("error", TOOL_ERRORS, ids=lambda e: type(e).__name__)
@@ -460,7 +582,13 @@ class TestDirectExecution:
             raise error
 
         with pytest.raises(ActionOutcomeUnknown) as unknown:
-            await policy.aexecute("refund", {"request_id": "e-2", "amount": 1}, failing)
+            await policy.aexecute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "e-2", "amount": 1},
+                    operation=failing,
+                )
+            )
         assert unknown.value.__cause__ is error
 
     def test_failures_before_execution_leave_no_unknown_outcome(
@@ -470,11 +598,29 @@ class TestDirectExecution:
             barrier_store, consequential={"refund": "request_id", "export": "target"}
         )
         with pytest.raises(PolicyConfigurationError, match="must be a string"):
-            policy.execute("refund", {"amount": 1}, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"amount": 1},
+                    operation=lambda: "never",
+                )
+            )
         with pytest.raises(ApprovalRequired):
-            policy.execute("export", {"target": "s3"}, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="export",
+                    arguments={"target": "s3"},
+                    operation=lambda: "never",
+                )
+            )
         with pytest.raises(ApprovalRequired):
-            policy.execute("refund", {"request_id": "big", "amount": 500}, lambda: "x")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "big", "amount": 500},
+                    operation=lambda: "x",
+                )
+            )
         assert barrier_store.list_actions(status=RuntimeStatus.UNKNOWN) == ()
 
     def test_interrupted_operations_are_never_run_twice(
@@ -489,9 +635,19 @@ class TestDirectExecution:
 
         arguments = {"request_id": "i-1", "amount": 1}
         with pytest.raises(KeyboardInterrupt):
-            policy.execute("refund", arguments, interrupted)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=interrupted
+                )
+            )
         with pytest.raises((ActionInProgress, ActionOutcomeUnknown)):
-            policy.execute("refund", arguments, lambda: effects.append("again"))
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments=arguments,
+                    operation=lambda: effects.append("again"),
+                )
+            )
         assert effects == ["charged"]
 
     @pytest.mark.parametrize(
@@ -511,15 +667,37 @@ class TestDirectExecution:
     ) -> None:
         policy = manager(barrier_store, consequential={"refund": selector})
         with pytest.raises(PolicyConfigurationError, match=message):
-            policy.execute("refund", arguments, lambda: "x")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "x"
+                )
+            )
 
     def test_callable_idempotency_keys(self, barrier_store: SQLiteRuntimeStore) -> None:
         policy = manager(
             barrier_store,
             consequential={"refund": lambda arguments: f"order-{arguments['order']}"},
         )
-        assert policy.execute("refund", {"order": 7, "amount": 1}, lambda: 1) == 1
-        assert policy.execute("refund", {"order": 7, "amount": 1}, lambda: 2) == 1
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"order": 7, "amount": 1},
+                    operation=lambda: 1,
+                )
+            )
+            == 1
+        )
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"order": 7, "amount": 1},
+                    operation=lambda: 2,
+                )
+            )
+            == 1
+        )
 
 
 class TestAgentEnforcement:
@@ -688,11 +866,11 @@ class TestAgentEnforcement:
         assert executed == []
 
         with pytest.raises(ExecutionPaused):
-            agent.resume(config)
+            agent.resume(ResumeRequest(config=config))
         assert executed == []
 
         barrier_store.decide(payload["action_id"], Decision.APPROVE, decided_by="alice")
-        answer = agent.resume(config)
+        answer = agent.resume(ResumeRequest(config=config))
         assert "refunded 250" in answer.text
         assert executed == ["r-1"]
         assert events.names.count(EventName.APPROVAL_REQUIRED) == 2
@@ -720,7 +898,7 @@ class TestAgentEnforcement:
             agent.invoke("Refund 900 for r-2", config)
         action_id = paused.value.interrupts[0].value["action_id"]
         barrier_store.decide(action_id, Decision.REJECT, decided_by="bob")
-        answer = agent.resume(config)
+        answer = agent.resume(ResumeRequest(config=config))
         assert "was not executed" in answer.text
         assert executed == []
 
@@ -810,7 +988,7 @@ class TestAgentEnforcement:
             Decision.APPROVE,
             decided_by="carol",
         )
-        answer = await agent.aresume(config)
+        answer = await agent.aresume(ResumeRequest(config=config))
         assert "refunded 700" in answer.text
         assert executed == ["r-5"]
 
@@ -1027,7 +1205,7 @@ class TestReconciliation:
         assert [e.payload["action_id"] for e in failed] == [payload["action_id"]]
 
         with pytest.raises(ExecutionPaused) as again:
-            agent.resume(config)
+            agent.resume(ResumeRequest(config=config))
         assert again.value.interrupts[0].value["action_id"] == payload["action_id"]
         assert attempts == ["TX-1"]
         assert events.names.count(EventName.ACTION_FAILED) == 1
@@ -1039,7 +1217,7 @@ class TestReconciliation:
             reason="the bank statement lists the wire",
             result="Wire TX-1 confirmed by the bank statement.",
         )
-        answer = agent.resume(config)
+        answer = agent.resume(ResumeRequest(config=config))
         assert answer.text == "final: Wire TX-1 confirmed by the bank statement."
         assert attempts == ["TX-1"]
         assert EventName.ACTION_REPLAYED in events.names
@@ -1059,7 +1237,7 @@ class TestReconciliation:
             await agent.ainvoke("Wire TX-2", config)
         action_id = paused.value.interrupts[0].value["action_id"]
         with pytest.raises(ExecutionPaused):
-            await agent.aresume(config)
+            await agent.aresume(ResumeRequest(config=config))
         assert attempts == ["TX-2"]
         barrier_store.reconcile(
             action_id,
@@ -1067,7 +1245,7 @@ class TestReconciliation:
             resolved_by="ops",
             reason="the bank has no record of the wire",
         )
-        answer = await agent.aresume(config)
+        answer = await agent.aresume(ResumeRequest(config=config))
         assert answer.text == "final: wire TX-2 sent"
         assert attempts == ["TX-2", "TX-2"]
         assert EventName.ACTION_EXECUTED in events.names
@@ -1103,7 +1281,7 @@ class TestReconciliation:
             reason="the bank statement lists the wire",
             result={"content": "Wire confirmed", "wire_id": "W-9"},
         )
-        answer = agent.resume(config)
+        answer = agent.resume(ResumeRequest(config=config))
         assert json.loads(answer.text.removeprefix("final: ")) == {
             "content": "Wire confirmed",
             "wire_id": "W-9",
@@ -1134,7 +1312,7 @@ class TestReconciliation:
         payload = paused.value.interrupts[0].value
         assert payload["error"] == type(error).__name__
         with pytest.raises(ExecutionPaused):
-            await agent.aresume(config)
+            await agent.aresume(ResumeRequest(config=config))
         assert attempts == ["TX-A"]
 
 
@@ -1180,7 +1358,13 @@ class TestExecutionGuarantees:
         deadline = time.monotonic() + 60
         while True:
             try:
-                policy.execute("refund", CRASH_ARGUMENTS, operation)
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund",
+                        arguments=CRASH_ARGUMENTS,
+                        operation=operation,
+                    )
+                )
             except ActionInProgress:
                 assert time.monotonic() < deadline, "the execution lease never expired"
                 time.sleep(0.1)
@@ -1205,8 +1389,22 @@ class TestExecutionGuarantees:
                 runs.append("refund")
                 return "refunded"
 
-            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
-            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert (
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=refund
+                    )
+                )
+                == "refunded"
+            )
+            assert (
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=refund
+                    )
+                )
+                == "refunded"
+            )
             assert runs == ["refund"]
             assert self.effects(ledger) == 0
         finally:
@@ -1232,7 +1430,11 @@ class TestExecutionGuarantees:
             assert unknown.action.action_id == running.action_id
             assert store.get_action(running.action_id).status is RuntimeStatus.UNKNOWN
             with pytest.raises(ActionOutcomeUnknown):
-                policy.execute("refund", CRASH_ARGUMENTS, retry)
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=retry
+                    )
+                )
 
             store.reconcile(
                 running.action_id,
@@ -1242,7 +1444,14 @@ class TestExecutionGuarantees:
                 result="refund R-1 confirmed by the provider",
             )
             confirmed = "refund R-1 confirmed by the provider"
-            assert policy.execute("refund", CRASH_ARGUMENTS, retry) == confirmed
+            assert (
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=retry
+                    )
+                )
+                == confirmed
+            )
             assert retries == []
             assert self.effects(ledger) == 1
         finally:
@@ -1270,8 +1479,22 @@ class TestExecutionGuarantees:
                 resolved_by="ops",
                 reason="the payment provider has no refund R-1",
             )
-            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
-            assert policy.execute("refund", CRASH_ARGUMENTS, refund) == "refunded"
+            assert (
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=refund
+                    )
+                )
+                == "refunded"
+            )
+            assert (
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=CRASH_ARGUMENTS, operation=refund
+                    )
+                )
+                == "refunded"
+            )
             assert runs == ["refund"]
             assert self.effects(ledger) == 0
         finally:
@@ -1283,7 +1506,11 @@ class TestExecutionGuarantees:
         policy = manager(barrier_store)
         arguments = {"request_id": "big", "amount": 500}
         with pytest.raises(ApprovalRequired) as pending:
-            policy.execute("refund", arguments, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "never"
+                )
+            )
         action_id = pending.value.action.action_id
         barrier_store.decide(action_id, Decision.APPROVE, decided_by="alice")
         runs: list[str] = []
@@ -1293,7 +1520,11 @@ class TestExecutionGuarantees:
             raise TimeoutError("the provider did not answer")
 
         with pytest.raises(ActionOutcomeUnknown):
-            policy.execute("refund", arguments, lost)
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lost
+                )
+            )
         barrier_store.reconcile(
             action_id,
             RuntimeReconciliation.NOT_COMMITTED,
@@ -1301,12 +1532,30 @@ class TestExecutionGuarantees:
             reason="the provider has no refund",
         )
         with pytest.raises(ApprovalRequired) as again:
-            policy.execute("refund", arguments, lambda: "never")
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "never"
+                )
+            )
         assert again.value.action.action_id == action_id
         assert runs == ["refund"]
         barrier_store.decide(action_id, Decision.APPROVE, decided_by="bob")
-        assert policy.execute("refund", arguments, lambda: "paid") == "paid"
-        assert policy.execute("refund", arguments, lambda: "again") == "paid"
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "paid"
+                )
+            )
+            == "paid"
+        )
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund", arguments=arguments, operation=lambda: "again"
+                )
+            )
+            == "paid"
+        )
 
     LEASED: ClassVar[dict[str, Any]] = {"request_id": "slow", "amount": 1}
 
@@ -1330,11 +1579,24 @@ class TestExecutionGuarantees:
                 return "refunded"
 
             with ThreadPoolExecutor(1) as pool:
-                running = pool.submit(policy.execute, "refund", self.LEASED, slow)
+                running = pool.submit(
+                    policy.execute,
+                    PolicyExecutionRequest(
+                        tool_name="refund",
+                        arguments=self.LEASED,
+                        operation=slow,
+                    ),
+                )
                 assert started.wait(10)
                 time.sleep(0.3)
                 with pytest.raises(ActionOutcomeUnknown):
-                    policy.execute("refund", self.LEASED, lambda: runs.append("dup"))
+                    policy.execute(
+                        PolicyExecutionRequest(
+                            tool_name="refund",
+                            arguments=self.LEASED,
+                            operation=lambda: runs.append("dup"),
+                        )
+                    )
                 with pytest.raises(ActionOutcomeUnknown) as unknown:
                     running.result(timeout=10)
             action = store.get_action(unknown.value.action.action_id)
@@ -1363,12 +1625,20 @@ class TestExecutionGuarantees:
                 return "refunded twice"
 
             running = asyncio.ensure_future(
-                policy.aexecute("refund", self.LEASED, slow)
+                policy.aexecute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=self.LEASED, operation=slow
+                    )
+                )
             )
             await asyncio.wait_for(started.wait(), 10)
             await asyncio.sleep(0.3)
             with pytest.raises(ActionOutcomeUnknown):
-                await policy.aexecute("refund", self.LEASED, duplicate)
+                await policy.aexecute(
+                    PolicyExecutionRequest(
+                        tool_name="refund", arguments=self.LEASED, operation=duplicate
+                    )
+                )
             with pytest.raises(ActionOutcomeUnknown) as unknown:
                 await running
             action = store.get_action(unknown.value.action.action_id)
@@ -1391,10 +1661,23 @@ class TestExecutionGuarantees:
             return run
 
         assert (
-            policy.execute("refund", {"request_id": "k", "amount": 1}, refund(1)) == 1
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "k", "amount": 1},
+                    operation=refund(1),
+                )
+            )
+            == 1
         )
         with pytest.raises(ActionBindingError):
-            policy.execute("refund", {"request_id": "k", "amount": 2}, refund(2))
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="refund",
+                    arguments={"request_id": "k", "amount": 2},
+                    operation=refund(2),
+                )
+            )
         assert runs == [1]
 
 
@@ -1757,11 +2040,21 @@ class TestArgumentValidation:
     ) -> None:
         agent = self.governed(barrier_store, model, calls("refund", {}), [refund])
         with pytest.raises(ApprovalRequired):
-            agent.execute_capability("refund", {"request_id": "r-7", "amount": "500"})
+            agent.execute_capability(
+                CapabilityExecutionRequest(
+                    name="refund", input={"request_id": "r-7", "amount": "500"}
+                )
+            )
         with pytest.raises(CapabilityResolutionError, match="invalid arguments"):
-            agent.execute_capability("refund", {"request_id": "r-7", "amount": "x"})
+            agent.execute_capability(
+                CapabilityExecutionRequest(
+                    name="refund", input={"request_id": "r-7", "amount": "x"}
+                )
+            )
         assert agent.execute_capability(
-            "refund", {"request_id": "r-8", "amount": "50"}
+            CapabilityExecutionRequest(
+                name="refund", input={"request_id": "r-8", "amount": "50"}
+            )
         ) == ("refunded 50.0 for r-8")
 
     async def test_async_only_tools_called_synchronously_record_nothing(
@@ -1779,11 +2072,13 @@ class TestArgumentValidation:
         with pytest.raises(ConfigurationError, match=r"tool 'refund'.*ainvoke"):
             agent.invoke("Refund r-9")
         with pytest.raises(CapabilityResolutionError, match="aexecute_capability"):
-            agent.execute_capability("refund", arguments)
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="refund", input=arguments)
+            )
         assert barrier_store.list_actions() == ()
-        assert await agent.aexecute_capability("refund", arguments) == (
-            "refunded 50.0 for r-9"
-        )
+        assert await agent.aexecute_capability(
+            CapabilityExecutionRequest(name="refund", input=arguments)
+        ) == ("refunded 50.0 for r-9")
 
     def test_sync_tool_hook_rejects_async_only_consequential_tools(
         self, barrier_store: SQLiteRuntimeStore
@@ -1826,12 +2121,19 @@ class TestArgumentValidation:
             barrier_store, model, calls("refund", arguments), [refund_tool]
         )
         with pytest.raises(CapabilityResolutionError, match="aexecute_capability"):
-            agent.execute_capability("refund", arguments)
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="refund", input=arguments)
+            )
         with pytest.raises(ConfigurationError, match=r"tool 'refund'.*ainvoke"):
             agent.invoke("Refund r-10")
         assert barrier_store.list_actions() == ()
         assert ran == []
-        assert await agent.aexecute_capability("refund", arguments) == "async r-10"
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="refund", input=arguments)
+            )
+            == "async r-10"
+        )
         assert ran == ["r-10"]
 
     @pytest.mark.parametrize(
@@ -1950,14 +2252,29 @@ class TestArgumentValidation:
                 policy=manager(barrier_store, self.RULES, consequential={}),
             )
         )
-        assert agent.execute_capability("lookup_order", "o-1") == "order o-1 shipped"
-        assert agent.execute_capability("ping") == "pong"
+        assert (
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="lookup_order", input="o-1")
+            )
+            == "order o-1 shipped"
+        )
+        assert (
+            agent.execute_capability(CapabilityExecutionRequest(name="ping")) == "pong"
+        )
         with pytest.raises(CapabilityResolutionError, match="must be an object"):
-            agent.execute_capability("lookup_order", ["o-1"])
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="lookup_order", input=["o-1"])
+            )
         with pytest.raises(CapabilityResolutionError, match="not JSON-compatible"):
-            agent.execute_capability("annotate", {"note": object()})
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="annotate", input={"note": object()})
+            )
         with pytest.raises(CapabilityResolutionError, match="not JSON-compatible"):
-            agent.execute_capability("store_blob", {"payload": object()})
+            agent.execute_capability(
+                CapabilityExecutionRequest(
+                    name="store_blob", input={"payload": object()}
+                )
+            )
         # Capabilities registered after creation are validated when they run.
         agent.capabilities.register(
             CapabilityDescriptor(
@@ -1968,7 +2285,9 @@ class TestArgumentValidation:
             )
         )
         with pytest.raises(CapabilityResolutionError, match="declares no argument"):
-            agent.execute_capability("legacy", {})
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="legacy", input={})
+            )
 
     async def test_async_direct_execution_governs_plain_callables(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
@@ -1990,7 +2309,12 @@ class TestArgumentValidation:
                 policy=policy,
             )
         )
-        assert await agent.aexecute_capability("echo", {"text": "hi"}) == "echo hi"
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="echo", input={"text": "hi"})
+            )
+            == "echo hi"
+        )
 
     def test_tool_validators_shape_the_judged_arguments(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
@@ -2043,9 +2367,11 @@ class TestArgumentValidation:
             [CHARGE],
         )
         assert agent.invoke("Charge 5 dollars").text == "final: charged 500 cents"
-        assert agent.execute_capability("charge", {"order_id": "o-2", "amount": 7}) == (
-            "charged 700 cents"
-        )
+        assert agent.execute_capability(
+            CapabilityExecutionRequest(
+                name="charge", input={"order_id": "o-2", "amount": 7}
+            )
+        ) == ("charged 700 cents")
         assert executed == ["o-1:500", "o-2:700"]
         judged = sorted(
             dict(action.arguments)["amount"] for action in barrier_store.list_actions()
@@ -2062,9 +2388,9 @@ class TestArgumentValidation:
             [OrderLookup()],
         )
         assert agent.invoke("Find o-1").text == "final: order o-1 x3"
-        assert agent.execute_capability("find_order", {"order_id": "o-2"}) == (
-            "order o-2 x1"
-        )
+        assert agent.execute_capability(
+            CapabilityExecutionRequest(name="find_order", input={"order_id": "o-2"})
+        ) == ("order o-2 x1")
 
     async def test_async_calls_are_validated(
         self, barrier_store: SQLiteRuntimeStore, model: Callable[..., ScriptedChatModel]
@@ -2085,7 +2411,9 @@ class TestArgumentValidation:
         answer = await agent.ainvoke("Refund 50 for r-5")
         assert answer.text == "final: refunded 50.0 for r-5"
         assert await agent.aexecute_capability(
-            "refund", {"request_id": "r-6", "amount": "40"}
+            CapabilityExecutionRequest(
+                name="refund", input={"request_id": "r-6", "amount": "40"}
+            )
         ) == ("refunded 40.0 for r-6")
         assert executed == ["r-5", "r-6"]
 
@@ -2195,14 +2523,30 @@ class TestConcurrentDuplicates:
 
         wire = {"transfer_id": "TX-9"}
         with ThreadPoolExecutor(max_workers=1) as pool:
-            first = pool.submit(policy.execute, "send_wire", wire, send)
+            first = pool.submit(
+                policy.execute,
+                PolicyExecutionRequest(
+                    tool_name="send_wire", arguments=wire, operation=send
+                ),
+            )
             assert started.wait(5)
             # Applications decide how to answer a request already in progress.
             with pytest.raises(ActionInProgress):
-                policy.execute("send_wire", wire, send)
+                policy.execute(
+                    PolicyExecutionRequest(
+                        tool_name="send_wire", arguments=wire, operation=send
+                    )
+                )
             release.set()
             assert first.result(5) == "wire TX-9 sent"
-        assert policy.execute("send_wire", wire, send) == "wire TX-9 sent"
+        assert (
+            policy.execute(
+                PolicyExecutionRequest(
+                    tool_name="send_wire", arguments=wire, operation=send
+                )
+            )
+            == "wire TX-9 sent"
+        )
 
     def test_policy_middleware_requires_an_agloom_run(
         self, barrier_store: SQLiteRuntimeStore
@@ -2311,7 +2655,11 @@ class ApprovalMachine(RuleBasedStateMachine):
             return key
 
         return self.policy.execute(
-            "refund", {"request_id": key, "amount": 500}, operation
+            PolicyExecutionRequest(
+                tool_name="refund",
+                arguments={"request_id": key, "amount": 500},
+                operation=operation,
+            )
         )
 
     @rule(target=pending)
@@ -2426,5 +2774,8 @@ class TestAsyncEnforcement:
             Decision.REJECT,
             decided_by="bob",
         )
-        assert "was not executed" in (await rejecting.aresume(config)).text
+        assert (
+            "was not executed"
+            in (await rejecting.aresume(ResumeRequest(config=config))).text
+        )
         assert executed == []

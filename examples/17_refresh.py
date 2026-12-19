@@ -33,6 +33,7 @@ from agloom import (
     EventName,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -114,8 +115,10 @@ async def main() -> None:
             )
         )
         result = await agent.ainvoke_loop(
-            "Look up the returns policy: how many days do customers have to "
-            "return a product?"
+            LoopInvocationRequest(
+                input="Look up the returns policy: how many days do customers have to "
+                "return a product?"
+            )
         )
 
     state = result.state

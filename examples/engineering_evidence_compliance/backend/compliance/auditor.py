@@ -28,9 +28,15 @@ from feedback_manager import (
 from langchain_core.language_models import BaseChatModel
 from mcp_capability_router import MCPCapabilityRouterError
 from opentelemetry.metrics import Counter
-from xstructured import ParseError, RepairConfig
+from xstructured import ParseError, ParserRequest, RepairConfig
 
-from agloom import Agent, AgloomError, PolicyViolationError
+from agloom import (
+    Agent,
+    AgloomError,
+    CapabilityExecutionRequest,
+    PolicyViolationError,
+    StructuredOutputConfig,
+)
 
 from ..auth import Principal
 from ..common import ApiError, recorded_at, text
@@ -111,9 +117,11 @@ class Auditor:
     ) -> None:
         self._agent = agent
         self._structured = agent.with_structured_output(
-            AuditReport,
-            repair=model,
-            repair_config=RepairConfig(max_attempts=1),
+            StructuredOutputConfig(
+                parser=ParserRequest(target=AuditReport),
+                repair=model,
+                repair_config=RepairConfig(max_attempts=1),
+            )
         )
         self._policies = policies
         self._audits = audits
@@ -290,7 +298,12 @@ class Auditor:
             The surface checks and the page observation. An unreachable page
             is reported as unavailable so the model can answer needs_review.
         """
-        execute = self._agent.aexecute_capability
+
+        async def execute(name: str, input: object = None) -> Any:
+            return await self._agent.aexecute_capability(
+                CapabilityExecutionRequest(name=name, input=input)
+            )
+
         try:
             directories = text(
                 await execute(f"{FILESYSTEM}__list_allowed_directories", {})
@@ -346,7 +359,9 @@ class Auditor:
 
     async def _publish(self, arguments: dict[str, Any]) -> ComplianceRecord:
         try:
-            receipt = await self._agent.aexecute_capability(RECORD_AUDIT, arguments)
+            receipt = await self._agent.aexecute_capability(
+                CapabilityExecutionRequest(name=RECORD_AUDIT, input=arguments)
+            )
         except ApprovalRequired as pending:
             return _record_state("awaiting_approval", pending.action)
         except ApprovalExpired as expired:

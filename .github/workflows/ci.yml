@@ -31,6 +31,20 @@ jobs:
       - run: uv run ruff format --check src tests examples benchmarks scripts
       - run: uv run pyrefly check
 
+  dead-code:
+    name: Python dead-code analysis
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+          python-version: "3.14"
+          enable-cache: true
+      - run: uv run --no-project --python 3.14 --with vulture==2.16 python scripts/check_dead_code.py
+
   test:
     name: Test on Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
@@ -65,7 +79,72 @@ jobs:
           enable-cache: true
       # Audits every runtime dependency, including optional extras, pinned by uv.lock.
       - run: uv export --locked --all-extras --no-default-groups --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
-      - run: uvx pip-audit --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+      - run: uvx --python 3.14 pip-audit@2.10.1 --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
+  security-apps-python:
+    name: Python dependency audit (${{ matrix.app }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        app:
+          - a2ui_support_desk
+          - agui_incident_console
+          - engineering_evidence_compliance
+          - enterprise_agent_workbench
+          - openui_agui_analytics
+          - openui_analytics_studio
+          - project_engineering_studio
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.app }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"
+          python-version: "3.14"
+          enable-cache: true
+      - name: Export locked dependencies
+        # Omit editable local packages, not their third-party dependencies.
+        run: |
+          test -f uv.lock
+          uv export --locked --all-extras --all-groups --no-emit-local \
+            --format requirements-txt -o "$RUNNER_TEMP/requirements.txt"
+      - run: uvx --python 3.14 pip-audit@2.10.1 --strict --disable-pip --require-hashes -r "$RUNNER_TEMP/requirements.txt"
+
+  security-apps-npm:
+    name: npm dependency audit (${{ matrix.package }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package:
+          - a2ui_support_desk/frontend
+          - agui_incident_console/frontend
+          - engineering_evidence_compliance/frontend
+          - enterprise_agent_workbench/frontend
+          - openui_agui_analytics/frontend
+          - openui_analytics_studio/frontend
+          - project_engineering_studio/browser-service
+          - project_engineering_studio/frontend
+    defaults:
+      run:
+        working-directory: examples/${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "24"
+      - name: Validate manifest and lockfile agree
+        run: |
+          test -f package-lock.json
+          npm ci --dry-run --ignore-scripts --no-audit --no-fund
+      - run: npm audit --audit-level=moderate
 
   package:
     name: Build and smoke-test the package
@@ -89,7 +168,6 @@ jobs:
           uv pip install --python "$RUNNER_TEMP/wheel" dist/*.whl
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/wheel/bin/python" "$GITHUB_WORKSPACE/scripts/check_installed.py" "$version"
-
   docs:
     name: Documentation
     runs-on: ubuntu-latest

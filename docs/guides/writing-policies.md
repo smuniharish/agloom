@@ -225,7 +225,7 @@ interrupt value has the `action_id`. Reviewers decide in agentbarrier:
     except ExecutionPaused as paused:
         action_id = paused.interrupts[0].value["action_id"]
         policy.store.decide(action_id, Decision.APPROVE, decided_by="alice")
-        answer = agent.resume(config)
+        answer = agent.resume(ResumeRequest(config=config))
     ```
 
 === "CLI"
@@ -242,7 +242,7 @@ interrupt value has the `action_id`. Reviewers decide in agentbarrier:
     (`agentbarrier api`), a review dashboard (`agentbarrier dashboard`), and a
     Slack integration (`agentbarrier slack`) that decide the same actions.
 
-After the decision, `agent.resume(config)` executes an approved call exactly
+After the decision, `agent.resume(ResumeRequest(config=config))` executes an approved call exactly
 once; a rejected or expired request fails closed. Set `approval_ttl_seconds`
 on approval rules so stale requests expire. For PostgreSQL stores, the CLI
 reads the connection string from an environment variable you name:
@@ -309,8 +309,8 @@ not enforcement. Prefer a local tool whenever the action needs argument
 checks, approvals, idempotent execution, or an exact call limit.
 
 To run application code outside a tool call under the same rules, use
-`policy.execute(tool_name, arguments, operation)` (or `aexecute`), or
-`agent.execute_capability(name, input)` for a registered capability.
+`policy.execute(PolicyExecutionRequest(tool_name=tool_name, arguments=arguments, operation=operation))` (or `aexecute`), or
+`agent.execute_capability(CapabilityExecutionRequest(name=name, input=input))` for a registered capability.
 
 ## Test the rules
 

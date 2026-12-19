@@ -16,6 +16,23 @@ every field and its default.
     options:
       merge_init_into_class: false
 
+## Operation inputs
+
+Pass one request to Agloom-owned agent operations. The asynchronous methods
+take the same request types. Existing positional and keyword forms still work
+and emit `DeprecationWarning`. LangChain's `invoke`, `ainvoke`, `stream`,
+`astream`, and other `Runnable` methods retain their framework signatures.
+
+::: agloom.ResumeRequest
+
+::: agloom.LoopInvocationRequest
+
+::: agloom.CapabilityRouteRequest
+
+::: agloom.CapabilityExecutionRequest
+
+::: agloom.StructuredOutputConfig
+
 ::: agloom.BREAKPOINT_INTERRUPT
 
 The `type` of the interrupt reported when a run stops at a

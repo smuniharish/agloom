@@ -29,14 +29,16 @@ from langgraph.errors import GraphDrained
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Command
 from pydantic import BaseModel, ValidationError
-from xstructured import EnvelopeSpec, ParserConfig
+from xstructured import EnvelopeSpec, ParserConfig, ParserRequest
 
 from agloom import (
     AgentConfig,
     AgentEvent,
     CancellationError,
     CapabilityConfig,
+    CapabilityExecutionRequest,
     CapabilityResolutionError,
+    CapabilityRouteRequest,
     CheckpointConfig,
     CompilationError,
     ConfigurationError,
@@ -51,6 +53,7 @@ from agloom import (
     LoopDecision,
     LoopEvaluation,
     LoopEvaluationError,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopStateError,
     LoopTerminationReason,
@@ -59,6 +62,8 @@ from agloom import (
     PipelineStage,
     PolicyManager,
     RecursionLimitError,
+    ResumeRequest,
+    StructuredOutputConfig,
     TopologyConfig,
     TopologyName,
     TopologySelectionError,
@@ -449,7 +454,9 @@ class TestExecution:
         with pytest.raises(ConfigurationError, match="not authorized"):
             agent.invoke("hi", {"configurable": {"thread_id": "other"}})
         with pytest.raises(ConfigurationError, match="nothing to resume"):
-            agent.resume({"configurable": {"thread_id": "allowed"}})
+            agent.resume(
+                ResumeRequest(config={"configurable": {"thread_id": "allowed"}})
+            )
         no_saver = create_agent(AgentConfig(model=model(echo)))
         with pytest.raises(
             ConfigurationError, match="requires a configured checkpointer"
@@ -686,7 +693,9 @@ class TestStructuredOutput:
     def test_all_input_shapes(self, model: Callable[..., ScriptedChatModel]) -> None:
         structured = create_agent(
             AgentConfig(model=model(self.responder))
-        ).with_structured_output(Ticket)
+        ).with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=Ticket))
+        )
         for value in (
             "Users cannot log in",
             [HumanMessage(content="Users cannot log in")],
@@ -699,9 +708,15 @@ class TestStructuredOutput:
         self, model: Callable[..., ScriptedChatModel]
     ) -> None:
         agent = create_agent(AgentConfig(model=model(self.responder)))
-        structured = agent.with_structured_output(Ticket)
+        structured = agent.with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=Ticket))
+        )
         assert (await structured.ainvoke("x")).structured.title == "Login fails"
-        manual = agent.with_structured_output(Ticket, inject_instructions=False)
+        manual = agent.with_structured_output(
+            StructuredOutputConfig(
+                parser=ParserRequest(target=Ticket), inject_instructions=False
+            )
+        )
         prompt = f"Users cannot log in\n\n{manual.instructions}"
         assert manual.invoke(prompt).structured.title == "Login fails"
 
@@ -716,13 +731,17 @@ class TestStructuredOutput:
 
         agent = create_agent(AgentConfig(model=model(respond)))
         structured = agent.with_structured_output(
-            Ticket,
-            envelope=EnvelopeSpec("<tickets>", "</tickets>"),
-            multiple=True,
-            parser_config=ParserConfig(max_input_chars=1_000),
-            repair=RunnableLambda(
-                lambda _: '<tickets>[{"title":"Login fails"}]</tickets>'
-            ),
+            StructuredOutputConfig(
+                parser=ParserRequest(
+                    target=Ticket,
+                    envelope=EnvelopeSpec("<tickets>", "</tickets>"),
+                    multiple=True,
+                    config=ParserConfig(max_input_chars=1_000),
+                ),
+                repair=RunnableLambda(
+                    lambda _: '<tickets>[{"title":"Login fails"}]</tickets>'
+                ),
+            )
         )
 
         result = structured.invoke("Users cannot log in")
@@ -764,7 +783,7 @@ class TestCapabilities:
                 ),
             )
         )
-        assert agent.route_capabilities("x").names == (
+        assert agent.route_capabilities(CapabilityRouteRequest(task="x")).names == (
             "lookup",
             "invoker",
             "plain",
@@ -774,20 +793,33 @@ class TestCapabilities:
             "inert",
         )
         assert (
-            agent.execute_capability("lookup", {"order_id": "9"}) == "order 9 shipped"
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="lookup", input={"order_id": "9"})
+            )
+            == "order 9 shipped"
         )
-        assert agent.execute_capability("invoker", 1) == "invoked 1"
-        assert agent.execute_capability("plain", 2) == "called 2"
+        assert (
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="invoker", input=1)
+            )
+            == "invoked 1"
+        )
+        assert (
+            agent.execute_capability(CapabilityExecutionRequest(name="plain", input=2))
+            == "called 2"
+        )
         with pytest.raises(CapabilityResolutionError, match="asynchronous"):
-            agent.execute_capability("async_only")
+            agent.execute_capability(CapabilityExecutionRequest(name="async_only"))
         with pytest.raises(CapabilityResolutionError, match="asynchronous"):
-            agent.execute_capability("async_invoker")
+            agent.execute_capability(CapabilityExecutionRequest(name="async_invoker"))
         with pytest.raises(CapabilityResolutionError, match="asynchronous"):
-            agent.execute_capability("late_coroutine", 1)
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="late_coroutine", input=1)
+            )
         with pytest.raises(CapabilityResolutionError, match="not executable"):
-            agent.execute_capability("inert")
+            agent.execute_capability(CapabilityExecutionRequest(name="inert"))
         with pytest.raises(CapabilityResolutionError, match="not registered"):
-            agent.execute_capability("missing")
+            agent.execute_capability(CapabilityExecutionRequest(name="missing"))
 
     async def test_async_execution(
         self, model: Callable[..., ScriptedChatModel]
@@ -827,18 +859,40 @@ class TestCapabilities:
                 ),
             )
         )
-        assert (await agent.aroute_capabilities("x")).names[0] == "lookup"
-        assert await agent.aexecute_capability("lookup", {"order_id": "3"}) == (
-            "order 3 shipped"
+        assert (
+            await agent.aroute_capabilities(CapabilityRouteRequest(task="x"))
+        ).names[0] == "lookup"
+        assert await agent.aexecute_capability(
+            CapabilityExecutionRequest(name="lookup", input={"order_id": "3"})
+        ) == ("order 3 shipped")
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="async_service", input=1)
+            )
+            == "async 1"
         )
-        assert await agent.aexecute_capability("async_service", 1) == "async 1"
-        assert await agent.aexecute_capability("sync_service", 2) == "sync 2"
-        assert await agent.aexecute_capability("coroutine", 3) == "coroutine 3"
-        assert await agent.aexecute_capability("sync_function", 4) == "function 4"
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="sync_service", input=2)
+            )
+            == "sync 2"
+        )
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="coroutine", input=3)
+            )
+            == "coroutine 3"
+        )
+        assert (
+            await agent.aexecute_capability(
+                CapabilityExecutionRequest(name="sync_function", input=4)
+            )
+            == "function 4"
+        )
         with pytest.raises(CapabilityResolutionError, match="not executable"):
-            await agent.aexecute_capability("inert")
+            await agent.aexecute_capability(CapabilityExecutionRequest(name="inert"))
         with pytest.raises(CapabilityResolutionError, match="not registered"):
-            await agent.aexecute_capability("missing")
+            await agent.aexecute_capability(CapabilityExecutionRequest(name="missing"))
 
 
 class TestMiddlewareIntegration:
@@ -1125,7 +1179,10 @@ class TestPinnedPlans:
         with pytest.raises(ExecutionPaused) as paused:
             agent.invoke("Export the data", config)
         self.approve(barrier_store, paused.value.interrupts[0].value)
-        assert agent.resume(config).text == "final: exported to s3://bucket"
+        assert (
+            agent.resume(ResumeRequest(config=config)).text
+            == "final: exported to s3://bucket"
+        )
         assert exported == ["s3://bucket"]
 
     def test_resumed_children_keep_their_topology(
@@ -1152,7 +1209,7 @@ class TestPinnedPlans:
         with pytest.raises(ExecutionPaused) as paused:
             agent.invoke("Export the data", config)
         self.approve(barrier_store, paused.value.interrupts[0].value)
-        assert agent.resume(config).text == "combined"
+        assert agent.resume(ResumeRequest(config=config)).text == "combined"
         assert exported == ["s3://bucket"]
 
     async def test_async_resumed_children_keep_their_topology(
@@ -1179,7 +1236,7 @@ class TestPinnedPlans:
         with pytest.raises(ExecutionPaused) as paused:
             await agent.ainvoke("Export the data", config)
         self.approve(barrier_store, paused.value.interrupts[0].value)
-        assert (await agent.aresume(config)).text == "combined"
+        assert (await agent.aresume(ResumeRequest(config=config))).text == "combined"
         assert exported == ["s3://bucket"]
 
     def test_pauses_inside_an_enclosing_graph(
@@ -1515,7 +1572,7 @@ class TestEdgeCases:
                 ),
             )
         )
-        stopped = fixed.invoke_loop("go")
+        stopped = fixed.invoke_loop(LoopInvocationRequest(input="go"))
         assert (
             stopped.state.termination_reason is LoopTerminationReason.POLICY_VIOLATION
         )
@@ -1544,7 +1601,7 @@ class TestEdgeCases:
                 ),
             )
         )
-        result = forbidden.invoke_loop("go")
+        result = forbidden.invoke_loop(LoopInvocationRequest(input="go"))
         assert result.state.termination_reason is LoopTerminationReason.POLICY_VIOLATION
         assert result.state.iteration == 1
         allow_list = create_agent(
@@ -1686,7 +1743,9 @@ class TestEdgeCases:
     ) -> None:
         structured = create_agent(
             AgentConfig(model=model(echo))
-        ).with_structured_output(Ticket)
+        ).with_structured_output(
+            StructuredOutputConfig(parser=ParserRequest(target=Ticket))
+        )
         with pytest.raises(ConfigurationError):
             structured.invoke({"other": 1})
         with pytest.raises(ConfigurationError):
@@ -1720,8 +1779,18 @@ class TestEdgeCases:
                 policy=policy,
             )
         )
-        assert agent.execute_capability("notify", {"id": "n-1"}) == "sent"
-        assert agent.execute_capability("notify", {"id": "n-1"}) == "sent"
+        assert (
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="notify", input={"id": "n-1"})
+            )
+            == "sent"
+        )
+        assert (
+            agent.execute_capability(
+                CapabilityExecutionRequest(name="notify", input={"id": "n-1"})
+            )
+            == "sent"
+        )
         assert calls == [{"id": "n-1"}]
         assert agent.policy is policy
 
@@ -1787,7 +1856,7 @@ class TestEdgeCases:
             barrier_store.decide(
                 pending.value["action_id"], Decision.APPROVE, decided_by="ops"
             )
-        assert agent.resume(config).text == "both refunded"
+        assert agent.resume(ResumeRequest(config=config)).text == "both refunded"
         assert sorted(refunded) == ["r-a", "r-b"]
 
 

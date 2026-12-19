@@ -24,7 +24,7 @@ from backend.changes.governance import (
 )
 from backend.changes.mcp_servers import EVERYTHING, FILESYSTEM, PLAYWRIGHT
 
-from agloom import PolicyManager
+from agloom import PolicyExecutionRequest, PolicyManager
 
 TARGET = "http://target-site"
 POLICY = runtime_policy(target_site_url=TARGET, approval_ttl_seconds=600)
@@ -129,8 +129,16 @@ async def test_no_go_is_published_exactly_once_and_replayed(
         published.append("inv-1")
         return {"recorded_at": "2026-10-06T00:00:00+00:00"}
 
-    first = await manager.aexecute(RELEASE_DECISION, decision("no_go"), publish)
-    second = await manager.aexecute(RELEASE_DECISION, decision("no_go"), publish)
+    first = await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RELEASE_DECISION, arguments=decision("no_go"), operation=publish
+        )
+    )
+    second = await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RELEASE_DECISION, arguments=decision("no_go"), operation=publish
+        )
+    )
 
     assert first == second
     assert published == ["inv-1"]
@@ -144,14 +152,32 @@ async def test_go_waits_for_approval_then_runs_once(manager: PolicyManager) -> N
         return {"recorded_at": "2026-10-06T00:00:00+00:00"}
 
     with pytest.raises(ApprovalRequired) as pending:
-        await manager.aexecute(RELEASE_DECISION, decision("go", "inv-2"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION,
+                arguments=decision("go", "inv-2"),
+                operation=publish,
+            )
+        )
     assert published == []
 
     manager.store.decide(
         pending.value.action.action_id, Decision.APPROVE, decided_by="release-manager"
     )
-    await manager.aexecute(RELEASE_DECISION, decision("go", "inv-2"), publish)
-    await manager.aexecute(RELEASE_DECISION, decision("go", "inv-2"), publish)
+    await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RELEASE_DECISION,
+            arguments=decision("go", "inv-2"),
+            operation=publish,
+        )
+    )
+    await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RELEASE_DECISION,
+            arguments=decision("go", "inv-2"),
+            operation=publish,
+        )
+    )
 
     assert published == ["inv-2"]
 
@@ -161,13 +187,25 @@ async def test_rejected_go_never_runs(manager: PolicyManager) -> None:
         raise AssertionError("a rejected decision must not be published")
 
     with pytest.raises(ApprovalRequired) as pending:
-        await manager.aexecute(RELEASE_DECISION, decision("go", "inv-3"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION,
+                arguments=decision("go", "inv-3"),
+                operation=publish,
+            )
+        )
     manager.store.decide(
         pending.value.action.action_id, Decision.REJECT, decided_by="release-manager"
     )
 
     with pytest.raises(ApprovalRejected):
-        await manager.aexecute(RELEASE_DECISION, decision("go", "inv-3"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION,
+                arguments=decision("go", "inv-3"),
+                operation=publish,
+            )
+        )
 
 
 async def test_failed_publication_fails_closed_until_reconciled(
@@ -181,10 +219,22 @@ async def test_failed_publication_fails_closed_until_reconciled(
         raise ConnectionError("release register unavailable")
 
     with pytest.raises(ActionOutcomeUnknown) as failed:
-        await manager.aexecute(RELEASE_DECISION, decision("no_go", "inv-4"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION,
+                arguments=decision("no_go", "inv-4"),
+                operation=publish,
+            )
+        )
     assert isinstance(failed.value.__cause__, ConnectionError)
     with pytest.raises(ActionOutcomeUnknown) as unknown:
-        await manager.aexecute(RELEASE_DECISION, decision("no_go", "inv-4"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RELEASE_DECISION,
+                arguments=decision("no_go", "inv-4"),
+                operation=publish,
+            )
+        )
     assert unknown.value.action.action_id == failed.value.action.action_id
     manager.store.reconcile(
         unknown.value.action.action_id,
@@ -194,7 +244,11 @@ async def test_failed_publication_fails_closed_until_reconciled(
         result=receipt,
     )
     replayed = await manager.aexecute(
-        RELEASE_DECISION, decision("no_go", "inv-4"), publish
+        PolicyExecutionRequest(
+            tool_name=RELEASE_DECISION,
+            arguments=decision("no_go", "inv-4"),
+            operation=publish,
+        )
     )
 
     assert replayed == receipt

@@ -3,7 +3,7 @@
 With `LoopPolicy(allow_human_intervention=True)` and a checkpointer, an
 iteration that needs a human pauses the loop durably (an interrupt of type
 `LOOP_INTERRUPT`); `invoke_loop` returns the pause as data. The reviewer's
-answer, passed to `agent.resume(config, "...")`, becomes feedback for the next
+answer, passed in `ResumeRequest.value`, becomes feedback for the next
 iteration. Here a risk rule (a `LoopObserver`) requires finance sign-off for
 refunds above $500.
 
@@ -24,9 +24,11 @@ from agloom import (
     DefaultLoopObserver,
     EventName,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     ObservabilityConfig,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -74,9 +76,11 @@ def main() -> None:
     config = {"configurable": {"thread_id": "refund-A-2002"}}
 
     paused = agent.invoke_loop(
-        "Order A-2002 ($640) arrived broken. Draft a full refund and tell the "
-        "customer what happens next.",
-        config,
+        LoopInvocationRequest(
+            input="Order A-2002 ($640) arrived broken. Draft a full refund and "
+            "tell the customer what happens next.",
+            config=config,
+        )
     )
     request = paused.interrupts[0].value
     assert paused.paused
@@ -85,9 +89,11 @@ def main() -> None:
     print(f"Paused at iteration {request['iteration']}: {request['reason']}")
 
     answer = agent.resume(
-        config,
-        "Finance approved the $640 refund under authorization FIN-7731. Confirm "
-        "it to the customer and cite the authorization.",
+        ResumeRequest(
+            config=config,
+            value="Finance approved the $640 refund under authorization FIN-7731. "
+            "Confirm it to the customer and cite the authorization.",
+        )
     )
     print(verified_text(answer, "FIN-7731"))
     completed = [e for e in events if e.name == EventName.LOOP_COMPLETED]

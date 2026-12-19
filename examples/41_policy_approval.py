@@ -32,9 +32,11 @@ from agloom import (
     APPROVAL_INTERRUPT,
     Agent,
     AgentConfig,
+    CapabilityExecutionRequest,
     CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -103,11 +105,15 @@ def main() -> None:
         )
         print(f"Awaiting approval: {approval['tool']} {approval['arguments']}")
         store.decide(approval["action_id"], Decision.APPROVE, decided_by="alice")
-        answer = agent.resume({"configurable": {"thread_id": "refund-R-1"}})
+        answer = agent.resume(
+            ResumeRequest(config={"configurable": {"thread_id": "refund-R-1"}})
+        )
         print(verified_text(answer, "R-1"))
         assert refunds == ["R-1"], refunds
 
-        replayed = agent.execute_capability("refund", approval["arguments"])
+        replayed = agent.execute_capability(
+            CapabilityExecutionRequest(name="refund", input=approval["arguments"])
+        )
         assert refunds == ["R-1"], "a repeated approved action is replayed"
         print(f"Replayed without a second refund: {replayed['content']}")
 
@@ -121,7 +127,9 @@ def main() -> None:
             reason="Duplicate claim",
         )
         try:
-            agent.resume({"configurable": {"thread_id": "refund-R-2"}})
+            agent.resume(
+                ResumeRequest(config={"configurable": {"thread_id": "refund-R-2"}})
+            )
         except ApprovalRejected as rejected:
             print(f"Rejected, never executed: {rejected}")
         else:

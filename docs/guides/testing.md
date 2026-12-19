@@ -197,6 +197,8 @@ Use `InMemorySaver`, a permissive authorizer, and an agentbarrier
 `SQLiteRuntimeStore` in a temporary directory:
 
 ```python
+from agloom import ResumeRequest
+
 from agentbarrier import Decision
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -246,7 +248,7 @@ def test_refund_waits_for_approval(tmp_path):
     assert refunds == []
 
     policy.store.decide(approval["action_id"], Decision.APPROVE, decided_by="test")
-    assert agent.resume(config).content == "Refunded."
+    assert agent.resume(ResumeRequest(config=config)).content == "Refunded."
     assert refunds == ["A-1"]
 ```
 

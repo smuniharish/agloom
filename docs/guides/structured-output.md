@@ -2,8 +2,8 @@
 
 This guide shows how to get a validated object from an agent, together with
 the prose answer, whatever execution mode or topology runs the request.
-`agent.with_structured_output(schema)` is powered by
-[xstructured](https://pypi.org/project/xstructured/), which ships with Agloom.
+`agent.with_structured_output` takes a `StructuredOutputConfig` and delegates
+validation to [xstructured](https://pypi.org/project/xstructured/).
 
 **Goal:** typed data your application can consume directly.
 
@@ -17,6 +17,9 @@ the prose answer, whatever execution mode or topology runs the request.
 
 ```python
 from pydantic import BaseModel
+from xstructured import ParserRequest
+
+from agloom import StructuredOutputConfig
 
 
 class OrderReport(BaseModel):
@@ -25,7 +28,9 @@ class OrderReport(BaseModel):
     delivery_date: str | None = None
 
 
-structured = agent.with_structured_output(OrderReport)
+structured = agent.with_structured_output(
+    StructuredOutputConfig(parser=ParserRequest(target=OrderReport))
+)
 result = structured.invoke("Report the status of order A-1002.")
 print(result.structured)
 ```
@@ -58,12 +63,17 @@ result = await structured.ainvoke([HumanMessage("Report the status of order A-10
 
 ## Tune validation and repair
 
-Use keyword arguments such as `parser_config` and `envelope` to configure
-XStructured validation. To let a model repair answers that fail validation,
-pass it as `repair`:
+Set `config` or `envelope` on `ParserRequest` to tune validation. To let a
+model repair answers that fail validation, set `StructuredOutputConfig.repair`:
 
 ```python
-structured = agent.with_structured_output(OrderReport, repair=model)
+from xstructured import ParserRequest
+
+from agloom import StructuredOutputConfig
+
+structured = agent.with_structured_output(
+    StructuredOutputConfig(parser=ParserRequest(target=OrderReport), repair=model)
+)
 ```
 
 By default the schema instructions are appended to the latest user message.

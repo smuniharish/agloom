@@ -22,6 +22,7 @@ from langgraph.checkpoint.sqlite.aio import AsyncSqliteSaver
 from agloom import (
     AgentConfig,
     CheckpointConfig,
+    ResumeRequest,
     TopologyConfig,
     WorkerSpec,
     create_agent,
@@ -83,7 +84,7 @@ def run_sync(mode: str, directory: Path) -> None:
         if mode == "crash":
             agent.invoke("Answer it", THREAD)
         else:
-            print(agent.resume(THREAD).text)
+            print(agent.resume(ResumeRequest(config=THREAD)).text)
 
 
 async def run_async(mode: str, directory: Path) -> None:
@@ -93,7 +94,7 @@ async def run_async(mode: str, directory: Path) -> None:
         if mode == "crash":
             await agent.ainvoke("Answer it", THREAD)
         else:
-            print((await agent.aresume(THREAD)).text)
+            print((await agent.aresume(ResumeRequest(config=THREAD))).text)
 
 
 if __name__ == "__main__":

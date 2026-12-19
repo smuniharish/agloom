@@ -7,6 +7,7 @@ from typing import Any
 
 from langchain.agents.middleware import AgentMiddleware, ModelRequest
 from langchain_core.messages import SystemMessage
+from pydantic import Field
 from skill_manager.api import SkillManager
 from skill_manager.requests import (
     BuildBundleRequest,
@@ -15,7 +16,7 @@ from skill_manager.requests import (
 )
 
 from agloom._asynchrony import async_only
-from agloom.errors import ConfigurationError
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import (
     BoundedCache,
     latest_human_text,
@@ -23,6 +24,15 @@ from agloom.integrations._shared import (
 )
 
 _HEADER = "## Skills\nFollow these skill instructions when they apply:"
+
+
+class SkillsMiddlewareConfig(IntegrationConfig):
+    """Skill manager, discovery limits, filters, and bundle cache settings."""
+
+    manager: SkillManager
+    top_k: int = Field(default=3, ge=1)
+    filters: SkillDiscoveryFilters | None = None
+    cache_size: int = Field(default=128, ge=1)
 
 
 class SkillsMiddleware(AgentMiddleware):
@@ -42,30 +52,16 @@ class SkillsMiddleware(AgentMiddleware):
     skills but is never copied into the system message.
 
     Args:
-        manager: The skill manager to discover skills in.
-        top_k: Maximum number of skills discovered per request.
-        filters: Optional discovery filters, such as a required tag.
-        cache_size: Number of request texts whose bundles are cached.
-
-    Raises:
-        ConfigurationError: If `top_k` or `cache_size` is not positive.
+        config: Skill discovery and cache configuration.
     """
 
-    def __init__(
-        self,
-        manager: SkillManager,
-        *,
-        top_k: int = 3,
-        filters: SkillDiscoveryFilters | None = None,
-        cache_size: int = 128,
-    ) -> None:
+    @config_compat(SkillsMiddlewareConfig, "manager", method=True)
+    def __init__(self, config: SkillsMiddlewareConfig) -> None:
         super().__init__()
-        if top_k < 1:
-            raise ConfigurationError("top_k must be at least 1")
-        self._manager = manager
-        self._top_k = top_k
-        self._filters = filters or SkillDiscoveryFilters()
-        self._cache: BoundedCache[tuple[str, ...]] = BoundedCache(cache_size)
+        self._manager = config.manager
+        self._top_k = config.top_k
+        self._filters = config.filters or SkillDiscoveryFilters()
+        self._cache: BoundedCache[tuple[str, ...]] = BoundedCache(config.cache_size)
 
     @property
     def name(self) -> str:

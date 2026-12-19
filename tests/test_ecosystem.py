@@ -3,22 +3,31 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
+import subprocess
+import sys
 from collections.abc import Callable
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, get_type_hints
 
 import pytest
 from behaviorweave import BehaviorEngine, InterventionType, PolicyRule
 from behaviorweave.integrations.langchain import BehaviorWeaveMiddleware
 from contextsage import AnalysisConfig, ParsingOptions
 from contextsage.integrations.langchain import IntelligentSummarizationMiddleware
-from isolattice import SandboxCapabilityError, SandboxError, SandboxTimeoutError
+from isolattice import (
+    SandboxCapabilityError,
+    SandboxError,
+    SandboxPolicy,
+    SandboxTimeoutError,
+)
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.tools import tool
 from langgraph.types import Command
 from parsefabric import ParseEngine, ParseError
 from parsefabric.builtins import ApplicationLogParser
+from pydantic import ValidationError
 from resourcera import (
     AdmissionRejectedError,
     AdmissionRequest,
@@ -52,6 +61,7 @@ from agloom import (
     CapabilitySelection,
     ConfigurationError,
     ExecutionError,
+    LoopInvocationRequest,
     LoopTerminationReason,
     ResourceAdmissionMiddleware,
     RetrievalLoomCapabilityRouter,
@@ -66,6 +76,16 @@ from agloom import (
     sandbox_tool,
 )
 from agloom._asynchrony import runs_only_asynchronously
+from agloom.integrations import (
+    BehaviorMiddlewareConfig,
+    ContextMiddlewareConfig,
+    ResourceAdmissionConfig,
+    RetrievalLoomRouterConfig,
+    SandboxToolConfig,
+    SkillsMiddlewareConfig,
+    SufficiencyMiddlewareConfig,
+    ToolOutputParsingConfig,
+)
 from agloom.integrations._shared import BoundedCache, latest_human_text
 from agloom.integrations.sufficiency import _clarification
 from helpers import Call, ScriptedChatModel, tool_call
@@ -81,6 +101,8 @@ async def _final(_: Any) -> Any:
 
 
 def test_integrations_are_exported_lazily() -> None:
+    assert set(integrations.__all__) == set(integrations.MODULES)
+    assert set(integrations.__all__) <= set(dir(integrations))
     assert agloom.SkillsMiddleware is integrations.SkillsMiddleware
     assert set(integrations.__all__) <= set(agloom.__all__)
     with pytest.raises(AttributeError):
@@ -89,9 +111,127 @@ def test_integrations_are_exported_lazily() -> None:
         _ = integrations.missing_name  # type: ignore[attr-defined]
 
 
+def test_integration_dir_does_not_load_ecosystem_dependencies() -> None:
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            """
+import sys
+from agloom import integrations
+
+assert not any(name.startswith("agloom.integrations.") for name in sys.modules)
+before = sys.modules.copy()
+assert set(integrations.__all__) <= set(dir(integrations))
+assert sys.modules == before
+for name in integrations.__all__:
+    assert name not in vars(integrations)
+from agloom.integrations import SkillsMiddleware, SkillsMiddlewareConfig
+assert vars(integrations)["SkillsMiddleware"] is SkillsMiddleware
+assert vars(integrations)["SkillsMiddlewareConfig"] is SkillsMiddlewareConfig
+""",
+        ],
+        check=True,
+    )
+
+
+@pytest.mark.parametrize(
+    ("operation", "config_type", "required_field"),
+    [
+        (behavior_middleware, BehaviorMiddlewareConfig, "engine"),
+        (context_middleware, ContextMiddlewareConfig, "model"),
+        (ResourceAdmissionMiddleware, ResourceAdmissionConfig, "manager"),
+        (RetrievalLoomCapabilityRouter, RetrievalLoomRouterConfig, "engine"),
+        (sandbox_tool, SandboxToolConfig, "sandbox"),
+        (SkillsMiddleware, SkillsMiddlewareConfig, "manager"),
+        (SufficiencyMiddleware, SufficiencyMiddlewareConfig, "engine"),
+        (ToolOutputParsingMiddleware, ToolOutputParsingConfig, "parsers"),
+    ],
+)
+def test_integration_config_contract(
+    operation: Any, config_type: Any, required_field: str
+) -> None:
+    assert list(inspect.signature(operation).parameters) == ["config"]
+    target = operation.__init__ if isinstance(operation, type) else operation
+    assert get_type_hints(target)["config"] is config_type
+    with pytest.raises(ValidationError, match=required_field):
+        config_type()
+    with pytest.raises(ValidationError, match="not supported"):
+        config_type.model_validate({required_field: object(), "not supported": True})
+
+
+def test_integration_legacy_forms_warn_and_delegate(
+    model: Callable[..., ScriptedChatModel],
+) -> None:
+    scripted = model(lambda _: "summary")
+    engine = BehaviorEngine()
+    with pytest.warns(DeprecationWarning, match="ContextMiddlewareConfig") as caught:
+        summarizer = context_middleware(model=scripted, trigger=("messages", 2))
+    assert caught[0].filename == __file__
+    assert isinstance(summarizer, IntelligentSummarizationMiddleware)
+    with pytest.warns(DeprecationWarning, match="ContextMiddlewareConfig"):
+        assert isinstance(
+            context_middleware(scripted), IntelligentSummarizationMiddleware
+        )
+    with pytest.warns(DeprecationWarning, match="BehaviorMiddlewareConfig"):
+        behavior = behavior_middleware(engine, name="custom_behavior", block_on=[])
+    assert behavior.name == "custom_behavior"
+    assert not behavior.block_on
+    with pytest.warns(DeprecationWarning, match="SandboxToolConfig"):
+        runner = sandbox_tool(FakeSandbox(), name="count_lines")
+    assert runner.name == "count_lines"
+    with pytest.warns(DeprecationWarning, match="ResourceAdmissionConfig"):
+        resource = ResourceAdmissionMiddleware(
+            manager=ResourceManager(), tools=WorkloadRequirements(memory="1MiB")
+        )
+    assert resource.name == "agloom_resource_admission"
+    with pytest.warns(DeprecationWarning, match="RetrievalLoomRouterConfig"):
+        router = RetrievalLoomCapabilityRouter(RetrievalEngine(EngineSetup()))
+    assert not router.collections
+    with pytest.warns(DeprecationWarning, match="SkillsMiddlewareConfig"):
+        skills = SkillsMiddleware(SkillManager(), top_k=1)
+    assert skills.name == "agloom_skills"
+    with pytest.warns(DeprecationWarning, match="SufficiencyMiddlewareConfig"):
+        sufficiency = SufficiencyMiddleware(
+            SufficiencyEngine(EngineDependencies(model_call=_final)), cache_size=1
+        )
+    assert sufficiency.name == "agloom_sufficiency"
+    with pytest.warns(DeprecationWarning, match="ToolOutputParsingConfig"):
+        parser = ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})
+    assert parser.name == "agloom_tool_output_parsing"
+    with (
+        pytest.warns(DeprecationWarning, match="SandboxToolConfig"),
+        pytest.raises(ConfigurationError, match="max_output_chars"),
+    ):
+        sandbox_tool(FakeSandbox(), max_output_chars=0)
+    with pytest.raises(TypeError, match="exactly one BehaviorMiddlewareConfig"):
+        behavior_middleware(BehaviorMiddlewareConfig(engine=engine), scope="invalid")
+    with pytest.raises(TypeError, match="exactly one ContextMiddlewareConfig"):
+        context_middleware()
+    assert (
+        behavior_middleware(
+            config=BehaviorMiddlewareConfig(engine=engine, name="typed_behavior")
+        ).name
+        == "typed_behavior"
+    )
+    with pytest.raises(ValidationError, match="on_decision"):
+        BehaviorMiddlewareConfig(engine=engine, on_decision=42)
+    with pytest.raises(ValidationError, match="trigger"):
+        ContextMiddlewareConfig(model=scripted, trigger=("invalid", 1))
+
+
 def test_shared_helpers() -> None:
     assert latest_human_text([AIMessage(content="only ai")]) == ""
     assert latest_human_text([HumanMessage(content=" a "), AIMessage("b")]) == "a"
+
+
+def test_resource_admission_config_rejects_nonpositive_wait_timeout() -> None:
+    with pytest.raises(ValidationError, match="wait_timeout must be positive"):
+        ResourceAdmissionConfig(
+            manager=ResourceManager(),
+            model=WorkloadRequirements(memory="1MiB"),
+            wait_timeout=0,
+        )
 
 
 class TestBoundedCache:
@@ -213,7 +353,7 @@ async def test_skills_are_added_to_the_system_prompt(
     manager = await _skills()
     try:
         scripted = model(lambda call: "ok")
-        middleware = SkillsMiddleware(manager, top_k=1)
+        middleware = SkillsMiddleware(SkillsMiddlewareConfig(manager=manager, top_k=1))
         agent = create_agent(
             AgentConfig(
                 model=scripted,
@@ -260,7 +400,9 @@ async def test_only_registered_skill_instructions_reach_the_system_prompt(
             AgentConfig(
                 model=scripted,
                 tools=[fetch_ticket],
-                middleware=[SkillsMiddleware(manager, top_k=1)],
+                middleware=[
+                    SkillsMiddleware(SkillsMiddlewareConfig(manager=manager, top_k=1))
+                ],
                 topology=TopologyConfig(pattern="react"),
             )
         )
@@ -282,7 +424,7 @@ async def test_only_registered_skill_instructions_reach_the_system_prompt(
 async def test_skills_are_discovered_once_per_request_text() -> None:
     manager = await _skills()
     try:
-        middleware = SkillsMiddleware(manager)
+        middleware = SkillsMiddleware(SkillsMiddlewareConfig(manager=manager))
         calls: list[str] = []
         discover = manager.discover
 
@@ -302,8 +444,8 @@ async def test_skills_are_discovered_once_per_request_text() -> None:
 
 @pytest.mark.parametrize("options", [{"top_k": 0}, {"cache_size": 0}])
 def test_skills_options_are_validated(options: dict[str, int]) -> None:
-    with pytest.raises(ConfigurationError):
-        SkillsMiddleware(SkillManager(), **options)
+    with pytest.raises(ValidationError):
+        SkillsMiddlewareConfig(manager=SkillManager(), **options)
 
 
 # isolattice
@@ -350,8 +492,8 @@ async def test_sandbox_tool_runs_commands_in_fresh_instances(
     model: Callable[..., ScriptedChatModel],
 ) -> None:
     sandbox = FakeSandbox()
-    policy = object()
-    run = sandbox_tool(sandbox, policy=policy, cwd="/work")  # type: ignore[arg-type]
+    policy = SandboxPolicy()
+    run = sandbox_tool(SandboxToolConfig(sandbox=sandbox, policy=policy, cwd="/work"))
 
     def respond(call: Call) -> Any:
         if call.last.type == "tool":
@@ -377,7 +519,9 @@ async def test_sandbox_tool_runs_commands_in_fresh_instances(
 
 
 async def test_sandbox_tool_limits_output() -> None:
-    run = sandbox_tool(FakeSandbox(stdout=b"abcdef"), max_output_chars=3)  # type: ignore[arg-type]
+    run = sandbox_tool(
+        SandboxToolConfig(sandbox=FakeSandbox(stdout=b"abcdef"), max_output_chars=3)  # type: ignore[arg-type]
+    )
     result = json.loads(await run.ainvoke({"argv": ["echo"], "time_limit": 5}))
     assert result == {
         "exit_code": 0,
@@ -396,16 +540,20 @@ async def test_sandbox_tool_limits_output() -> None:
     ],
 )
 async def test_sandbox_failures_are_tool_errors(error: Exception, message: str) -> None:
-    run = sandbox_tool(FakeSandbox(error=error))  # type: ignore[arg-type]
+    run = sandbox_tool(SandboxToolConfig(sandbox=FakeSandbox(error=error)))  # type: ignore[arg-type]
     assert await run.ainvoke({"argv": ["sleep", "9"]}) == message
 
 
 async def test_sandbox_without_isolation_is_a_configuration_error() -> None:
-    run = sandbox_tool(FakeSandbox(error=SandboxCapabilityError("no network policy")))  # type: ignore[arg-type]
+    run = sandbox_tool(
+        SandboxToolConfig(
+            sandbox=FakeSandbox(error=SandboxCapabilityError("no network policy")),  # type: ignore[arg-type]
+        )
+    )
     with pytest.raises(ConfigurationError, match="no network policy"):
         await run.ainvoke({"argv": ["true"]})
-    with pytest.raises(ConfigurationError):
-        sandbox_tool(FakeSandbox(), max_output_chars=0)  # type: ignore[arg-type]
+    with pytest.raises(ValidationError, match="max_output_chars"):
+        SandboxToolConfig(sandbox=FakeSandbox(), max_output_chars=0)  # type: ignore[arg-type]
 
 
 # retrievalloom
@@ -435,7 +583,9 @@ class NoEmail(CapabilityFilter):
 
 async def test_retrievalloom_routes_capabilities() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_results=2)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_results=2)
+        )
         ingested: list[Any] = []
         ingest = engine.ingest
 
@@ -452,7 +602,9 @@ async def test_retrievalloom_routes_capabilities() -> None:
         unmatched = await router.aroute("zzz qqq", CATALOG)
         assert unmatched.names == ("search_orders", "send_email")
         assert (await router.aroute("  ", CATALOG)).names == unmatched.names
-        filtered = RetrievalLoomCapabilityRouter(engine, capability_filter=NoEmail())
+        filtered = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, capability_filter=NoEmail())
+        )
         assert "send_email" not in (await filtered.aroute("mail", CATALOG)).names
         assert (await router.aroute("anything", ())).names == ()
 
@@ -464,10 +616,10 @@ async def test_retrievalloom_routes_capabilities() -> None:
         assert (await router.aroute("orders", CATALOG)).names == ("search_orders",)
         with pytest.raises(ConfigurationError, match="asynchronous"):
             router.route("find order 42", CATALOG)
-    with pytest.raises(ConfigurationError):
-        RetrievalLoomCapabilityRouter(engine, max_results=0)
-    with pytest.raises(ConfigurationError, match="max_catalogs"):
-        RetrievalLoomCapabilityRouter(engine, max_catalogs=0)
+    with pytest.raises(ValidationError, match="max_results"):
+        RetrievalLoomRouterConfig(engine=engine, max_results=0)
+    with pytest.raises(ValidationError, match="max_catalogs"):
+        RetrievalLoomRouterConfig(engine=engine, max_catalogs=0)
 
 
 def _catalog(version: int) -> tuple[CapabilityDescriptor, ...]:
@@ -483,7 +635,9 @@ async def _active(engine: RetrievalEngine, scope: Any) -> int:
 
 async def test_retrievalloom_router_bounds_and_purges_catalog_collections() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=2)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=2)
+        )
         scopes = []
         for version in range(4):
             selection = await router.aroute("customer orders", _catalog(version))
@@ -521,7 +675,9 @@ async def _start_close(router: RetrievalLoomCapabilityRouter) -> asyncio.Task[No
 
 async def test_retrievalloom_router_never_purges_a_collection_in_use() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=1)
+        )
         retrieve, ingest = engine.retrieve, engine.ingest
         entered, release = asyncio.Event(), asyncio.Event()
         indexed: list[Any] = []
@@ -559,7 +715,9 @@ async def test_retrievalloom_router_never_purges_a_collection_in_use() -> None:
 
 async def test_retrievalloom_shutdown_drains_concurrent_leases_and_closers() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=1)
+        )
         retrieve, purge = engine.retrieve, engine.purge
         entered: asyncio.Queue[Any] = asyncio.Queue()
         release = asyncio.Event()
@@ -607,7 +765,9 @@ async def test_retrievalloom_shutdown_drains_concurrent_leases_and_closers() -> 
 
 async def test_retrievalloom_shutdown_waits_for_in_progress_eviction() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=1)
+        )
         await router.aroute("customer orders", _catalog(0))
         evicted = router.collections[0]
         entered, release = asyncio.Event(), asyncio.Event()
@@ -637,8 +797,8 @@ async def test_retrievalloom_shutdown_waits_for_in_progress_eviction() -> None:
 
 async def test_retrievalloom_shutdown_leaves_other_routers_collections_intact() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        first = RetrievalLoomCapabilityRouter(engine)
-        second = RetrievalLoomCapabilityRouter(engine)
+        first = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
+        second = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
         for router in (first, second):
             await router.aroute("customer orders", CATALOG)
         kept = second.collections[0]
@@ -649,7 +809,7 @@ async def test_retrievalloom_shutdown_leaves_other_routers_collections_intact() 
 
 async def test_retrievalloom_cancelled_shutdown_can_be_taken_over() -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine)
+        router = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
         await router.aroute("customer orders", CATALOG)
         kept = router.collections[0]
         purge = engine.purge
@@ -678,7 +838,9 @@ async def test_retrievalloom_router_indexes_concurrent_requests_once_per_catalog
     None
 ):
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=1)
+        )
         ingest = engine.ingest
         entered, finish = asyncio.Event(), asyncio.Event()
         calls = 0
@@ -737,7 +899,7 @@ async def test_retrievalloom_router_does_not_cache_partial_ingestion(
         _capability("weather.get", "City forecast. " * 40),
     )
     async with RetrievalEngine(setup) as engine:
-        router = RetrievalLoomCapabilityRouter(engine)
+        router = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
         ingest = engine.ingest
         rejected: list[tuple[str, ...]] = []
 
@@ -766,7 +928,7 @@ async def test_retrievalloom_waiter_can_retry_if_the_catalog_ingest_stops(
     cancel_owner: bool,
 ) -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine)
+        router = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
         ingest = engine.ingest
         entered, finish = asyncio.Event(), asyncio.Event()
         calls = 0
@@ -806,7 +968,9 @@ async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures(
     caplog: pytest.LogCaptureFixture,
 ) -> None:
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine, max_catalogs=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_catalogs=1)
+        )
         ingest, purge = engine.ingest, engine.purge
         failures = {"ingest": 1, "purge": 2}
 
@@ -841,7 +1005,7 @@ async def test_retrievalloom_router_recovers_from_ingest_and_purge_failures(
         assert await _active(engine, first) == 0
 
     async with RetrievalEngine(EngineSetup()) as engine:
-        router = RetrievalLoomCapabilityRouter(engine)
+        router = RetrievalLoomCapabilityRouter(RetrievalLoomRouterConfig(engine=engine))
         purge = engine.purge
         cancelled = {"purge": True}
 
@@ -882,7 +1046,9 @@ async def test_retrievalloom_router_selects_agent_tools(
                 tools=[search_orders, send_email],
                 topology=TopologyConfig(pattern="react"),
                 capabilities=CapabilityConfig(
-                    router=RetrievalLoomCapabilityRouter(engine, max_results=1)
+                    router=RetrievalLoomCapabilityRouter(
+                        RetrievalLoomRouterConfig(engine=engine, max_results=1)
+                    )
                 ),
             )
         )
@@ -927,7 +1093,11 @@ async def test_sufficiency_asks_for_missing_information(
             model=scripted,
             middleware=[
                 SufficiencyMiddleware(
-                    SufficiencyEngine(EngineDependencies(model_call=model_call))
+                    SufficiencyMiddlewareConfig(
+                        engine=SufficiencyEngine(
+                            EngineDependencies(model_call=model_call)
+                        )
+                    )
                 )
             ],
             topology=TopologyConfig(pattern="react"),
@@ -947,12 +1117,12 @@ async def test_sufficiency_asks_for_missing_information(
 
 async def test_sufficiency_ignores_requests_without_user_text() -> None:
     engine = SufficiencyEngine(EngineDependencies(model_call=_assess))
-    middleware = SufficiencyMiddleware(engine)
+    middleware = SufficiencyMiddleware(SufficiencyMiddlewareConfig(engine=engine))
     assert await middleware.abefore_agent({"messages": []}, None) is None
     with pytest.raises(ConfigurationError, match="SufficiencyMiddleware"):
         middleware.before_agent({"messages": []}, None)
-    with pytest.raises(ConfigurationError):
-        SufficiencyMiddleware(engine, cache_size=0)
+    with pytest.raises(ValidationError, match="cache_size"):
+        SufficiencyMiddlewareConfig(engine=engine, cache_size=0)
 
 
 def test_clarification_falls_back_to_requirements_and_reason() -> None:
@@ -991,7 +1161,11 @@ async def test_resource_admission_governs_calls(
                 model=model(_lookup_then_answer),
                 tools=[lookup],
                 middleware=[
-                    ResourceAdmissionMiddleware(manager, model=small, tools=small)
+                    ResourceAdmissionMiddleware(
+                        ResourceAdmissionConfig(
+                            manager=manager, model=small, tools=small
+                        )
+                    )
                 ],
                 topology=TopologyConfig(pattern="react"),
             )
@@ -1011,7 +1185,9 @@ async def test_resource_admission_rejections(
                 model=model(_lookup_then_answer),
                 tools=[lookup],
                 middleware=[
-                    ResourceAdmissionMiddleware(manager, tools=huge, wait=False)
+                    ResourceAdmissionMiddleware(
+                        ResourceAdmissionConfig(manager=manager, tools=huge, wait=False)
+                    )
                 ],
                 topology=TopologyConfig(pattern="react"),
             )
@@ -1024,7 +1200,9 @@ async def test_resource_admission_rejections(
                 tools=[lookup],
                 middleware=[
                     ResourceAdmissionMiddleware(
-                        manager, model=huge, wait=True, wait_timeout=0.05
+                        ResourceAdmissionConfig(
+                            manager=manager, model=huge, wait=True, wait_timeout=0.05
+                        )
                     )
                 ],
                 topology=TopologyConfig(pattern="react"),
@@ -1032,15 +1210,19 @@ async def test_resource_admission_rejections(
         )
         with pytest.raises(ExecutionError, match="not admitted"):
             await model_only.ainvoke("Look up a.")
-    with pytest.raises(ConfigurationError):
-        ResourceAdmissionMiddleware(manager)
+    with pytest.raises(ValidationError, match="needs model or tools"):
+        ResourceAdmissionConfig(manager=manager)
 
 
 async def test_ungoverned_calls_pass_through() -> None:
     async with ResourceManager() as manager:
         small = WorkloadRequirements(memory="1MiB")
-        tools_only = ResourceAdmissionMiddleware(manager, tools=small)
-        model_only = ResourceAdmissionMiddleware(manager, model=small)
+        tools_only = ResourceAdmissionMiddleware(
+            ResourceAdmissionConfig(manager=manager, tools=small)
+        )
+        model_only = ResourceAdmissionMiddleware(
+            ResourceAdmissionConfig(manager=manager, model=small)
+        )
         request: Any = SimpleNamespace()
         assert tools_only.wrap_model_call(request, lambda _: "m") == "m"
         assert model_only.wrap_tool_call(request, lambda _: "t") == "t"  # type: ignore[arg-type,return-value]
@@ -1063,7 +1245,9 @@ async def test_downstream_admission_errors_are_not_reported_as_admission() -> No
                 pytest.fail("a petabyte must not be admitted")
         except AdmissionRejectedError as error:
             downstream = error
-        middleware = ResourceAdmissionMiddleware(manager, model=small, tools=small)
+        middleware = ResourceAdmissionMiddleware(
+            ResourceAdmissionConfig(manager=manager, model=small, tools=small)
+        )
         handled: list[str] = []
 
         async def failing(request: Any) -> Any:
@@ -1104,7 +1288,11 @@ async def test_tool_output_is_parsed(
             model=scripted,
             tools=[read_log],
             middleware=[
-                ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})
+                ToolOutputParsingMiddleware(
+                    ToolOutputParsingConfig(
+                        parsers={"read_log": ApplicationLogParser()}
+                    )
+                )
             ],
             topology=TopologyConfig(pattern="react"),
         )
@@ -1119,7 +1307,9 @@ async def test_tool_output_is_parsed(
     assert message.artifact.parser_name == "application-log"
     with pytest.raises(ConfigurationError, match="asynchronous"):
         agent.invoke("Why did checkout fail?")
-    parsing = ToolOutputParsingMiddleware({"read_log": ApplicationLogParser()})
+    parsing = ToolOutputParsingMiddleware(
+        ToolOutputParsingConfig(parsers={"read_log": ApplicationLogParser()})
+    )
     other: Any = SimpleNamespace(tool_call={"name": "other"})
     assert parsing.wrap_tool_call(other, lambda _: "raw") == "raw"  # type: ignore[arg-type,return-value]
     with pytest.raises(ConfigurationError, match="ToolOutputParsingMiddleware"):
@@ -1155,7 +1345,9 @@ class SlowLogParser(ApplicationLogParser):
 async def test_parser_bugs_and_timeouts_leave_the_output_unchanged(
     parser: ApplicationLogParser, engine: ParseEngine, note: str
 ) -> None:
-    middleware = ToolOutputParsingMiddleware({"read_log": parser}, engine=engine)
+    middleware = ToolOutputParsingMiddleware(
+        ToolOutputParsingConfig(parsers={"read_log": parser}, engine=engine)
+    )
     output = ToolMessage(content="raw", tool_call_id="call-1", name="read_log")
 
     async def handler(_: Any) -> Any:
@@ -1172,8 +1364,9 @@ def _tool_request(name: str) -> Any:
 
 async def test_parsing_passes_through_and_survives_failures() -> None:
     middleware = ToolOutputParsingMiddleware(
-        {"read_log": ApplicationLogParser()},
-        engine=FailingEngine(),  # type: ignore[arg-type]
+        ToolOutputParsingConfig(
+            parsers={"read_log": ApplicationLogParser()}, engine=FailingEngine()
+        )
     )
     output = ToolMessage(content="raw", tool_call_id="call-1", name="read_log")
 
@@ -1206,8 +1399,8 @@ async def test_parsing_passes_through_and_survives_failures() -> None:
         is output
     )
     assert middleware.wrap_tool_call(_tool_request("other"), lambda _: output) is output
-    with pytest.raises(ConfigurationError):
-        ToolOutputParsingMiddleware({})
+    with pytest.raises(ValidationError, match="parsers"):
+        ToolOutputParsingConfig(parsers={})
 
 
 # contextsage and behaviorweave
@@ -1228,10 +1421,12 @@ def test_context_middleware_summarizes_long_conversations(
         conversation.append(AIMessage(content=f"Answer {index} about B-200."))
     conversation.append(HumanMessage(content="Summarize the status."))
     middleware = context_middleware(
-        scripted,
-        trigger=("messages", 6),
-        keep=("messages", 2),
-        analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        ContextMiddlewareConfig(
+            model=scripted,
+            trigger=("messages", 6),
+            keep=("messages", 2),
+            analysis=AnalysisConfig(parsing=ParsingOptions(code_detector=None)),
+        )
     )
     assert isinstance(middleware, IntelligentSummarizationMiddleware)
     agent = create_agent(
@@ -1268,9 +1463,11 @@ def test_behavior_middleware_feeds_the_loop(
         return tool_call("lookup", {"key": "a"})
 
     middleware = behavior_middleware(
-        engine,
-        scope="tests",
-        on_decision=(lambda d, e: decisions.append(d)) if hooked else None,
+        BehaviorMiddlewareConfig(
+            engine=engine,
+            scope="tests",
+            on_decision=(lambda d, e: decisions.append(d)) if hooked else None,
+        )
     )
     assert isinstance(middleware, BehaviorWeaveMiddleware)
     agent = create_agent(
@@ -1281,7 +1478,7 @@ def test_behavior_middleware_feeds_the_loop(
             topology=TopologyConfig(pattern="react"),
         )
     )
-    result = agent.invoke_loop("Look up a")
+    result = agent.invoke_loop(LoopInvocationRequest(input="Look up a"))
     assert (
         result.state.termination_reason is LoopTerminationReason.BEHAVIOR_INTERVENTION
     )

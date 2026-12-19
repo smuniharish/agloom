@@ -21,6 +21,7 @@ from agloom import (
     EventName,
     ExecutionLimits,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     ObservabilityConfig,
@@ -58,8 +59,10 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Prepare one independent summary per sales region (north, south, and "
-        "west): its Q3 revenue and its growth."
+        LoopInvocationRequest(
+            input="Prepare one independent summary per sales region (north, south, and "
+            "west): its Q3 revenue and its growth."
+        )
     )
 
     children = [

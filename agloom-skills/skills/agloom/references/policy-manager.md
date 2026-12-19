@@ -105,6 +105,8 @@ the model.
 With a checkpointer, an approval pauses the run:
 
 ```python
+from agloom import ResumeRequest
+
 from agentbarrier import Decision
 from agloom import APPROVAL_INTERRUPT, ExecutionPaused
 
@@ -114,7 +116,7 @@ except ExecutionPaused as paused:
     request = paused.interrupts[0].value
     assert request["type"] == APPROVAL_INTERRUPT
     store.decide(request["action_id"], Decision.APPROVE, decided_by="alice")
-    answer = agent.resume(config)   # runs the approved call at most once
+    answer = agent.resume(ResumeRequest(config=config))   # runs the approved call at most once
 ```
 
 The payload also carries `tool`, `arguments`, `policy_rule`, `namespace`,
@@ -139,6 +141,8 @@ With a checkpointer, the run pauses with a `RECONCILIATION_INTERRUPT` payload
 reconciliation, resuming retries the call:
 
 ```python
+from agloom import ResumeRequest
+
 from agentbarrier.runtime import RuntimeReconciliation
 from agloom import RECONCILIATION_INTERRUPT, ExecutionPaused
 
@@ -150,7 +154,7 @@ except ExecutionPaused as paused:
     store.reconcile(request["action_id"], RuntimeReconciliation.COMMITTED,
                     resolved_by="alice", reason="confirmed with the vendor",
                     result={"content": "PO-881 created", "po": "PO-881"})
-    answer = agent.resume(config)
+    answer = agent.resume(ResumeRequest(config=config))
 ```
 
 - **Committed:** the operator's result is replayed to the model in full:
@@ -166,9 +170,9 @@ chained from the tool's error; its `.action` identifies the action.
 
 ## Other entry points
 
-- `agent.execute_capability(name, input)` and `aexecute_capability` run a
+- `agent.execute_capability(CapabilityExecutionRequest(name=name, input=input))` and `aexecute_capability` run a
   registered capability directly under the same policy.
-- `policy.execute(tool, arguments, operation)` and `aexecute` run any
+- `policy.execute(PolicyExecutionRequest(tool_name=tool, arguments=arguments, operation=operation))` and `aexecute` run any
   application operation under the policy, outside an agent.
 - MCP tools are named `<server_id>__<tool>`, so rules can target them, for
   example `tool="github__*"`. Names needing sanitizing get a digest suffix;

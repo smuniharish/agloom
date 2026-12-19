@@ -20,6 +20,7 @@ from agloom import (
     AgentConfig,
     DefaultLoopEvaluator,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     TopologyConfig,
@@ -66,7 +67,10 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Fetch the latest invoices of customers C-100 and C-200 and summarize them."
+        LoopInvocationRequest(
+            input="Fetch the latest invoices of customers C-100 and C-200 "
+            "and summarize them."
+        )
     )
 
     state = result.state

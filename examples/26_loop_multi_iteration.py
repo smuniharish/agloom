@@ -18,6 +18,7 @@ from agloom import (
     EventName,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     ModelLoopEvaluator,
@@ -67,8 +68,10 @@ def main() -> None:
     )
 
     result = agent.invoke_loop(
-        "Confirm that release v2.4 is live in every region. Check the rollout "
-        "status once per attempt and report it."
+        LoopInvocationRequest(
+            input="Confirm that release v2.4 is live in every region. "
+            "Check the rollout status once per attempt and report it."
+        )
     )
 
     state = result.state

@@ -32,6 +32,7 @@ from agloom import (
     DefaultLoopObserver,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -103,7 +104,9 @@ async def main() -> None:
                 refresh=engine,
             )
         )
-        result = await agent.ainvoke_loop("How much does the pro plan cost?")
+        result = await agent.ainvoke_loop(
+            LoopInvocationRequest(input="How much does the pro plan cost?")
+        )
 
     state = result.state
     actions = [entry.decision.action for entry in state.history]

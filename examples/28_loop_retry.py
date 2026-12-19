@@ -15,6 +15,7 @@ from agloom import (
     AgentConfig,
     LoopAction,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     ModelLoopEvaluator,
@@ -49,7 +50,9 @@ def main() -> None:
         )
     )
 
-    result = agent.invoke_loop("What is the current EUR to USD exchange rate?")
+    result = agent.invoke_loop(
+        LoopInvocationRequest(input="What is the current EUR to USD exchange rate?")
+    )
 
     state = result.state
     failed, recovered = state.history[0], state.history[1]

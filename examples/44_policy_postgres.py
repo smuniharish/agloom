@@ -12,7 +12,7 @@ own schema.
 * When a consequential tool fails, its outcome is unknown: did the bank book
   the wire before the connection failed? The run pauses with a
   `RECONCILIATION_INTERRUPT` until an operator checks with the bank and
-  reconciles the action through their own connection. `agent.resume(config)`
+  reconciles the action through their own connection. The resumed agent
   then retries the call. A committed action replays the operator's evidence
   to the model; one that was not committed runs once more. Because the
   operator reconciles from the bank's records, the bank books the wire once
@@ -54,6 +54,7 @@ from agloom import (
     CheckpointConfig,
     ExecutionPaused,
     PolicyManager,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -116,7 +117,7 @@ def approve_a_large_wire(
         assert approved.status == RuntimeStatus.APPROVED
         assert approved.decided_by == "treasury"
 
-    answer = agent.resume(config)
+    answer = agent.resume(ResumeRequest(config=config))
     print(verified_text(answer, transfer_id))
     assert wires.count(transfer_id) == 1, wires
     receipts = store.receipts(action_id=action_id)
@@ -160,7 +161,7 @@ def reconcile_an_unknown_outcome(
                 reason="The bank has no record of the wire.",
             )
 
-    answer = agent.resume(config)
+    answer = agent.resume(ResumeRequest(config=config))
     print(verified_text(answer, STATEMENT if booked else transfer_id))
     assert wires.count(transfer_id) == 1, wires
 

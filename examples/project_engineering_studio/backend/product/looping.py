@@ -77,21 +77,27 @@ class ValidationLoopObserver(DefaultLoopObserver):
                     "message": _message(passed, total, released),
                 }
             )
-        return base.model_copy(
-            update={
-                "objective_progress": progress,
-                "objective_complete": complete,
-                "validation_passed": complete,
-                "quality": rate,
-                "retryable": error is not None or not complete,
-                "metadata": {
-                    **base.metadata,
-                    "acceptance_criteria": total,
-                    "passed_criteria": passed,
-                    "validation_pass_rate": rate,
-                    "release_published": released,
-                },
-            }
+        update: dict[str, Any] = {
+            "retryable": error is not None or not complete,
+            "metadata": {
+                **base.metadata,
+                "acceptance_criteria": total,
+                "passed_criteria": passed,
+                "validation_pass_rate": rate,
+                "release_published": released,
+            },
+        }
+        if base.success:
+            # A failed iteration keeps its evidence but measures nothing, so the
+            # loop reports the original error instead of a progress claim.
+            update.update(
+                objective_progress=progress,
+                objective_complete=complete,
+                validation_passed=complete,
+                quality=rate,
+            )
+        return LoopObservation.model_validate(
+            {**base.model_dump(), "result": base.result, **update}
         )
 
 

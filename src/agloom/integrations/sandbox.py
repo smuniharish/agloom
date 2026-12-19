@@ -3,13 +3,13 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from isolattice import (
     ExecutionRequest,
-    Sandbox,
     SandboxCapabilityError,
     SandboxError,
+    SandboxInstance,
     SandboxPolicy,
     SandboxTimeoutError,
 )
@@ -18,6 +18,7 @@ from pydantic import BaseModel, Field
 
 from agloom._asynchrony import async_only
 from agloom.errors import ConfigurationError
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import sync_unsupported
 
 _DESCRIPTION = (
@@ -41,15 +42,26 @@ class SandboxCommand(BaseModel):
     )
 
 
-def sandbox_tool(
-    sandbox: Sandbox,
-    *,
-    policy: SandboxPolicy | None = None,
-    name: str = "run_in_sandbox",
-    description: str = _DESCRIPTION,
-    cwd: str = "/",
-    max_output_chars: int = 8_000,
-) -> BaseTool:
+@runtime_checkable
+class _SandboxFactory(Protocol):
+    async def create(
+        self, *, policy: SandboxPolicy | None = None
+    ) -> SandboxInstance: ...
+
+
+class SandboxToolConfig(IntegrationConfig):
+    """Sandbox and the generated tool's policy, metadata, and limits."""
+
+    sandbox: _SandboxFactory
+    policy: SandboxPolicy | None = None
+    name: str = "run_in_sandbox"
+    description: str = _DESCRIPTION
+    cwd: str = "/"
+    max_output_chars: int = Field(default=8_000, ge=1)
+
+
+@config_compat(SandboxToolConfig, "sandbox")
+def sandbox_tool(config: SandboxToolConfig) -> BaseTool:
     """Return a tool that runs commands in a fresh isolattice sandbox instance.
 
     Every call creates a sandbox instance with `policy`, runs one command, and
@@ -67,22 +79,12 @@ def sandbox_tool(
     asynchronous: run the agent with `ainvoke`, `astream`, or `ainvoke_loop`.
 
     Args:
-        sandbox: The sandbox that creates isolated instances.
-        policy: The policy of every instance; the sandbox default if omitted.
-        name: The tool name.
-        description: The tool description shown to the model.
-        cwd: The working directory of the command inside the sandbox.
-        max_output_chars: Maximum characters of each output stream returned.
-
-    Raises:
-        ConfigurationError: If `max_output_chars` is not positive.
+        config: The sandbox, its policy, and the tool's metadata and limits.
     """
-    if max_output_chars < 1:
-        raise ConfigurationError("max_output_chars must be positive")
 
     @async_only
     def run_sync(**_: Any) -> str:
-        raise sync_unsupported(f"the {name} sandbox tool")
+        raise sync_unsupported(f"the {config.name} sandbox tool")
 
     async def run(
         argv: list[str], stdin: str | None = None, time_limit: float | None = None
@@ -90,11 +92,11 @@ def sandbox_tool(
         request = ExecutionRequest(
             argv=tuple(argv),
             stdin=stdin.encode() if stdin is not None else None,
-            cwd=cwd,
+            cwd=config.cwd,
             timeout=time_limit,
         )
         try:
-            async with await sandbox.create(policy=policy) as instance:
+            async with await config.sandbox.create(policy=config.policy) as instance:
                 result = await instance.run(request)
         except SandboxCapabilityError as error:
             raise ConfigurationError(
@@ -106,6 +108,7 @@ def sandbox_tool(
             raise ToolException(f"The sandbox failed: {error}") from error
         stdout = result.stdout.decode(errors="replace")
         stderr = result.stderr.decode(errors="replace")
+        max_output_chars = config.max_output_chars
         return json.dumps(
             {
                 "exit_code": result.exit_code,
@@ -123,8 +126,8 @@ def sandbox_tool(
     return StructuredTool.from_function(
         func=run_sync,
         coroutine=run,
-        name=name,
-        description=description,
+        name=config.name,
+        description=config.description,
         args_schema=SandboxCommand,
         handle_tool_error=True,
     )

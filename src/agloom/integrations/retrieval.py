@@ -13,6 +13,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from uuid import uuid4
 
+from pydantic import Field
 from retrievalloom import (
     DocumentInput,
     IngestionRequest,
@@ -32,9 +33,21 @@ from agloom.capabilities.router import (
     CapabilitySelection,
 )
 from agloom.errors import CapabilityError, ConfigurationError
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import sync_unsupported
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class RetrievalLoomRouterConfig(IntegrationConfig):
+    """Engine, index scope, visibility filter, and capability selection limits."""
+
+    engine: RetrievalEngine
+    tenant_id: str = "agloom"
+    namespace: str = "capabilities"
+    capability_filter: CapabilityFilter | None = None
+    max_results: int = Field(default=20, ge=1)
+    max_catalogs: int = Field(default=8, ge=1)
 
 
 class RetrievalLoomCapabilityRouter(CapabilityRouter):
@@ -68,37 +81,17 @@ class RetrievalLoomCapabilityRouter(CapabilityRouter):
     asynchronous: run the agent with `ainvoke`, `astream`, or `ainvoke_loop`.
 
     Args:
-        engine: An initialized retrievalloom engine.
-        tenant_id: The tenant the capability index belongs to.
-        namespace: The namespace of the capability index.
-        capability_filter: Visibility filter; admits everything by default.
-        max_results: Maximum number of capabilities selected.
-        max_catalogs: Maximum number of catalog collections kept.
-
-    Raises:
-        ConfigurationError: If `max_results` or `max_catalogs` is not positive.
+        config: An initialized engine with routing and catalog settings.
     """
 
-    def __init__(
-        self,
-        engine: RetrievalEngine,
-        *,
-        tenant_id: str = "agloom",
-        namespace: str = "capabilities",
-        capability_filter: CapabilityFilter | None = None,
-        max_results: int = 20,
-        max_catalogs: int = 8,
-    ) -> None:
-        if max_results < 1:
-            raise ConfigurationError("max_results must be at least 1")
-        if max_catalogs < 1:
-            raise ConfigurationError("max_catalogs must be at least 1")
-        self._engine = engine
-        self._tenant_id = tenant_id
-        self._namespace = namespace
-        self._filter = capability_filter or AllowAllCapabilities()
-        self._max_results = max_results
-        self._max_catalogs = max_catalogs
+    @config_compat(RetrievalLoomRouterConfig, "engine", method=True)
+    def __init__(self, config: RetrievalLoomRouterConfig) -> None:
+        self._engine = config.engine
+        self._tenant_id = config.tenant_id
+        self._namespace = config.namespace
+        self._filter = config.capability_filter or AllowAllCapabilities()
+        self._max_results = config.max_results
+        self._max_catalogs = config.max_catalogs
         self._lock = threading.Lock()
         self._catalogs: OrderedDict[str, _Catalog] = OrderedDict()
         self._retired: list[_Catalog] = []

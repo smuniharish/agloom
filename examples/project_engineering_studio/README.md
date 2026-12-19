@@ -264,7 +264,11 @@ Set-Location frontend; npm ci; npm run build
 
 Default tests use scripted chat models, procrastinate's in-memory connector,
 in-memory checkpointers, SQLite agentbarrier stores, and in-process MCP
-servers. `postgres` tests create a private database on `TEST_DATABASE_URL`
+servers. On Windows without long-path support, keep the projects root and any
+custom pytest `--basetemp` path short: run workspaces add two UUID directories
+before the generated files.
+
+`postgres` tests create a private database on `TEST_DATABASE_URL`
 (a role that may create databases) and drop it afterwards; without it they
 start a throwaway `pgvector/pgvector:pg18` container through testcontainers.
 

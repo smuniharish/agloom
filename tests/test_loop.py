@@ -40,6 +40,7 @@ from agloom import (
     LoopDecisionError,
     LoopEvaluation,
     LoopEvaluationError,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPhase,
     LoopPolicy,
@@ -52,6 +53,7 @@ from agloom import (
     ObservabilityConfig,
     PipelineStage,
     ProgressStatus,
+    ResumeRequest,
     TopologyConfig,
     TopologyName,
     behavior_signals,
@@ -1274,7 +1276,7 @@ class TestLoopExecution:
             AgentConfig(
                 model=scripted, observability=ObservabilityConfig(observers=[events])
             )
-        ).invoke_loop("Hi")
+        ).invoke_loop(LoopInvocationRequest(input="Hi"))
         assert result.result.text == "Hello."
         assert result.state.termination_reason is Reason.ONE_SHOT_COMPLETE
         assert result.state.phase is LoopPhase.COMPLETED
@@ -1295,7 +1297,7 @@ class TestLoopExecution:
                 model=scripted, loop=LoopConfig(policy=LoopPolicy(max_iterations=3))
             )
         )
-        result = agent.invoke_loop("Write a note")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Write a note"))
         assert result.result.text == "second draft"
         assert result.state.iteration == 2
         assert result.state.termination_reason is Reason.OBJECTIVE_SATISFIED
@@ -1337,7 +1339,7 @@ class TestLoopExecution:
                 ),
             )
         )
-        result = agent.invoke_loop("Fetch")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Fetch"))
         assert result.state.iteration == 2
         assert result.state.budget.retries == 1
         assert result.state.history[0].decision.action is LoopAction.RETRY
@@ -1362,7 +1364,7 @@ class TestLoopExecution:
                 ),
             )
         )
-        replanned = replanning.invoke_loop("Design")
+        replanned = replanning.invoke_loop(LoopInvocationRequest(input="Design"))
         assert replanned.state.budget.replans == 1
         assert replanned.result.text == "v2"
 
@@ -1375,7 +1377,7 @@ class TestLoopExecution:
                 ),
             )
         )
-        stalled = stalling.invoke_loop("Improve")
+        stalled = stalling.invoke_loop(LoopInvocationRequest(input="Improve"))
         assert stalled.state.termination_reason is Reason.STAGNATION
         assert stalled.state.iteration == 3
 
@@ -1405,13 +1407,20 @@ class TestLoopExecution:
             )
         )
         config = {"configurable": {"thread_id": "human"}}
-        paused = agent.invoke_loop("Draft a plan", config)
+        paused = agent.invoke_loop(
+            LoopInvocationRequest(input="Draft a plan", config=config)
+        )
         assert paused.paused
         assert paused.state.phase is LoopPhase.WAITING
         payload = paused.interrupts[0].value
         assert payload["type"] == LOOP_INTERRUPT
         assert payload["action"] == "human_intervention"
-        assert agent.resume(config, {"feedback": ["Use metric units."]}).text == "final"
+        assert (
+            agent.resume(
+                ResumeRequest(config=config, value={"feedback": ["Use metric units."]})
+            ).text
+            == "final"
+        )
         answers = [c for c in scripted.calls if not c.wants("TaskAnalysis")]
         assert len(answers) == 3
         assert "Use metric units." not in answers[0].prompt
@@ -1433,11 +1442,17 @@ class TestLoopExecution:
             )
         )
         config = {"configurable": {"thread_id": "limit"}}
-        assert agent.invoke_loop("Draft", config).paused
-        assert agent.invoke_loop(None, config).paused
+        assert agent.invoke_loop(
+            LoopInvocationRequest(input="Draft", config=config)
+        ).paused
+        assert agent.invoke_loop(
+            LoopInvocationRequest(input=None, config=config)
+        ).paused
         with pytest.raises(ExecutionPaused):
             agent.invoke(None, config)
-        final = agent.invoke_loop(Command(resume="ok"), config)
+        final = agent.invoke_loop(
+            LoopInvocationRequest(input=Command(resume="ok"), config=config)
+        )
         assert final.state.termination_reason is Reason.ITERATION_LIMIT
 
     def test_human_intervention_without_checkpointer_returns_waiting_state(
@@ -1454,7 +1469,7 @@ class TestLoopExecution:
                 loop=LoopConfig(policy=LoopPolicy(allow_human_intervention=True)),
             )
         )
-        result = agent.invoke_loop("Draft")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Draft"))
         assert result.state.phase is LoopPhase.WAITING
         assert result.state.termination_reason is Reason.HUMAN_INTERVENTION
         assert result.status is ExecutionStatus.TERMINATED
@@ -1487,7 +1502,7 @@ class TestLoopExecution:
                 ),
             )
         )
-        result = agent.invoke_loop("Do it")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Do it"))
         assert result.state.history[0].decision.next_topology is TopologyName.PLANNER
         assert result.state.active_topology is TopologyName.PLANNER
         assert result.result.text == "planned"
@@ -1506,7 +1521,7 @@ class TestLoopExecution:
                 loop=LoopConfig(policy=LoopPolicy(max_tool_calls=0)),
             )
         )
-        result = agent.invoke_loop("Ping")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Ping"))
         assert result.state.termination_reason is Reason.TOOL_CALL_LIMIT
         assert isinstance(result.error, LoopBudgetExceededError)
         with pytest.raises(LoopBudgetExceededError):
@@ -1537,7 +1552,7 @@ class TestLoopExecution:
                 topology=TopologyConfig(pattern="react"),
             )
         )
-        result = agent.invoke_loop("Act")
+        result = agent.invoke_loop(LoopInvocationRequest(input="Act"))
         assert result.state.termination_reason is Reason.BEHAVIOR_INTERVENTION
         assert result.state.history[0].observation.behavior_signals == ("stop",)
 
@@ -1614,7 +1629,9 @@ class TestLoopExecution:
             )
         )
         result = await agent.ainvoke_loop(
-            "Report", {"configurable": {"thread_id": "async-thread"}}
+            LoopInvocationRequest(
+                input="Report", config={"configurable": {"thread_id": "async-thread"}}
+            )
         )
         assert result.result.text == "fresh"
         assert refreshed == [1]
@@ -1649,7 +1666,10 @@ class TestLoopExecution:
                 ),
             )
         )
-        for result in (await agent.ainvoke_loop("Go"), agent.invoke_loop("Go")):
+        for result in (
+            await agent.ainvoke_loop(LoopInvocationRequest(input="Go")),
+            agent.invoke_loop(LoopInvocationRequest(input="Go")),
+        ):
             assert result.state.termination_reason is Reason.POLICY_VIOLATION
             assert result.state.iteration == 1
             assert result.state.decision is not None
@@ -1832,8 +1852,14 @@ class TestLoopEdgeCases:
             )
         )
         config = {"configurable": {"thread_id": "async-human"}}
-        assert (await agent.ainvoke_loop("Draft", config)).paused
-        resumed = await agent.aresume(config, "Use metric units.")
+        assert (
+            await agent.ainvoke_loop(
+                LoopInvocationRequest(input="Draft", config=config)
+            )
+        ).paused
+        resumed = await agent.aresume(
+            ResumeRequest(config=config, value="Use metric units.")
+        )
         assert resumed.text == "final"
 
     def test_empty_results_carry_no_previous_result(self) -> None:
@@ -1903,8 +1929,12 @@ async def test_async_resume_at_the_iteration_limit(
         )
     )
     config = {"configurable": {"thread_id": "async-limit"}}
-    assert (await agent.ainvoke_loop("Draft", config)).paused
-    final = await agent.ainvoke_loop(Command(resume="ok"), config)
+    assert (
+        await agent.ainvoke_loop(LoopInvocationRequest(input="Draft", config=config))
+    ).paused
+    final = await agent.ainvoke_loop(
+        LoopInvocationRequest(input=Command(resume="ok"), config=config)
+    )
     assert final.state.termination_reason is Reason.ITERATION_LIMIT
 
 
@@ -1945,12 +1975,14 @@ def test_budget_survives_pause_and_process_restart(
         )
 
     config: Any = {"configurable": {"thread_id": "budget-restart"}}
-    paused = build().invoke_loop("Ping", config)
+    paused = build().invoke_loop(LoopInvocationRequest(input="Ping", config=config))
     assert paused.paused
     spent = paused.state.budget
     assert (spent.iterations, spent.tool_calls) == (1, 1)
 
-    resumed = build().invoke_loop(Command(resume="continue"), config)
+    resumed = build().invoke_loop(
+        LoopInvocationRequest(input=Command(resume="continue"), config=config)
+    )
     budget = resumed.state.budget
     assert resumed.state.termination_reason is Reason.TOOL_CALL_LIMIT
     assert isinstance(resumed.error, LoopBudgetExceededError)
@@ -1997,10 +2029,14 @@ def test_tool_calls_before_a_pause_inside_an_iteration_are_counted(
     model: Callable[..., ScriptedChatModel], saver: Any
 ) -> None:
     config: Any = {"configurable": {"thread_id": "mid-iteration"}}
-    assert _pausing_tools_agent(model, saver, 5).invoke_loop("Go", config).paused
+    assert (
+        _pausing_tools_agent(model, saver, 5)
+        .invoke_loop(LoopInvocationRequest(input="Go", config=config))
+        .paused
+    )
 
     resumed = _pausing_tools_agent(model, saver, 5).invoke_loop(
-        Command(resume="yes"), config
+        LoopInvocationRequest(input=Command(resume="yes"), config=config)
     )
     assert resumed.result is not None
     assert resumed.result.text == "approved"
@@ -2012,10 +2048,12 @@ async def test_tool_budget_applies_across_a_pause_inside_an_iteration(
 ) -> None:
     config: Any = {"configurable": {"thread_id": "mid-iteration-limit"}}
     agent = _pausing_tools_agent(model, saver, 2)
-    assert (await agent.ainvoke_loop("Go", config)).paused
+    assert (
+        await agent.ainvoke_loop(LoopInvocationRequest(input="Go", config=config))
+    ).paused
 
     resumed = await _pausing_tools_agent(model, saver, 2).ainvoke_loop(
-        Command(resume="yes"), config
+        LoopInvocationRequest(input=Command(resume="yes"), config=config)
     )
     assert isinstance(resumed.error, LoopBudgetExceededError)
     assert resumed.state.termination_reason is Reason.TOOL_CALL_LIMIT
@@ -2036,7 +2074,7 @@ async def test_async_loop_continues_between_iterations(
             loop=LoopConfig(policy=LoopPolicy(max_iterations=3)),
         )
     )
-    result = await agent.ainvoke_loop("Write")
+    result = await agent.ainvoke_loop(LoopInvocationRequest(input="Write"))
     assert result.state.iteration == 2
     assert result.state.history[0].decision.action is LoopAction.CONTINUE
 
@@ -2061,7 +2099,7 @@ def test_topologies_preserve_answer_signals(
             ),
         )
     )
-    result = agent.invoke_loop("go")
+    result = agent.invoke_loop(LoopInvocationRequest(input="go"))
     assert result.state.iteration == 1
     assert result.state.termination_reason is Reason.OBJECTIVE_SATISFIED
 
@@ -2091,13 +2129,18 @@ class TestExecutionStatus:
                 observability=ObservabilityConfig(observers=[events]),
             )
         )
-        assert agent.invoke_loop("Hi").status is ExecutionStatus.COMPLETED
+        assert (
+            agent.invoke_loop(LoopInvocationRequest(input="Hi")).status
+            is ExecutionStatus.COMPLETED
+        )
         assert events.names[-1] == EventName.EXECUTION_COMPLETED
 
     def test_iteration_limit_is_partial_not_completed(
         self, model: Callable[..., ScriptedChatModel], events: EventLog
     ) -> None:
-        result = self._limited(model, events).invoke_loop("Write")
+        result = self._limited(model, events).invoke_loop(
+            LoopInvocationRequest(input="Write")
+        )
         assert result.state.termination_reason is Reason.ITERATION_LIMIT
         assert result.status is ExecutionStatus.PARTIAL
         assert EventName.EXECUTION_COMPLETED not in events.names
@@ -2143,7 +2186,7 @@ class TestExecutionStatus:
                 observability=ObservabilityConfig(observers=[events]),
             )
         )
-        result = await agent.ainvoke_loop("Go")
+        result = await agent.ainvoke_loop(LoopInvocationRequest(input="Go"))
         assert result.error is None
         assert result.status is ExecutionStatus.FAILED
         assert events[-1].payload == {

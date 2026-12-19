@@ -27,6 +27,8 @@ from importlib import metadata
 from pathlib import Path
 from typing import Any
 
+from agloom import CapabilityExecutionRequest, LoopInvocationRequest
+
 SKILL_MAJOR = 3
 MINIMUM_PYTHON = (3, 12)
 # Core dependency ranges of the agloom release this skill describes.
@@ -264,10 +266,19 @@ def check_policy() -> Check:
                 )
             )
             allowed = (
-                agent.execute_capability("lookup_order", {"order_id": "A-1"}) == "A-1"
+                agent.execute_capability(
+                    CapabilityExecutionRequest(
+                        name="lookup_order", input={"order_id": "A-1"}
+                    )
+                )
+                == "A-1"
             )
             try:
-                agent.execute_capability("lookup_order", {"order_id": "B-2"})
+                agent.execute_capability(
+                    CapabilityExecutionRequest(
+                        name="lookup_order", input={"order_id": "B-2"}
+                    )
+                )
                 denied = False
             except PolicyViolationError:
                 denied = True
@@ -308,7 +319,7 @@ def check_loop() -> Check:
             ),
         )
     )
-    state = agent.invoke_loop("Write the report").state
+    state = agent.invoke_loop(LoopInvocationRequest(input="Write the report")).state
     ok = (
         state.termination_reason is LoopTerminationReason.OBJECTIVE_SATISFIED
         and state.iteration == 1

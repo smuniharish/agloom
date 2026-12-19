@@ -54,7 +54,7 @@ areas never share state.
 | Component | Role |
 |---|---|
 | `create_agent(AgentConfig(..., topology=TopologyConfig(pattern="react")))` | Writes the audit. The agent may search the policies with the local `search_policies` tool. |
-| `agent.with_structured_output(AuditReport, repair=model)` | Parses and validates the `AuditReport`, with one repair attempt (xstructured). |
+| `agent.with_structured_output(StructuredOutputConfig(parser=ParserRequest(target=AuditReport), repair=model))` | Parses and validates the `AuditReport`, with one repair attempt (xstructured). |
 | `MCPRuntime` | Runs the Playwright, filesystem, and Everything stdio servers (`compliance-*`), with at most 3 concurrent operations and a 30 s timeout. The servers are discovered at registration. |
 | `DefaultCapabilityRouter` with a local-tools filter | Gives the model no browsing or file tools, because audited pages are untrusted. The application collects that evidence itself. |
 | `IntelligentSummarizationMiddleware` (contextsage) | Summarizes conversations above 100k tokens and keeps the last 8 messages. |
@@ -91,7 +91,7 @@ no privacy notice, so it fails the transport and privacy policies.
 | Component | Role |
 |---|---|
 | `create_agent(AgentConfig(..., topology=TopologyConfig(pattern="react")))` | Investigates with the local `semantic_change_search` tool and the read-only filesystem MCP tools, then answers with an `InvestigationReport`. |
-| `agent.with_structured_output(InvestigationReport, repair=model)` | Parses and validates the report, with one repair attempt. |
+| `agent.with_structured_output(StructuredOutputConfig(parser=ParserRequest(target=InvestigationReport), repair=model))` | Parses and validates the report, with one repair attempt. |
 | `MCPRuntime` | Runs the filesystem, Everything, and Playwright stdio servers (`changes-*`), with a PostgreSQL capability registry, 6 concurrent operations, and a 60 s timeout. |
 | `DefaultCapabilityRouter` | Offers only local and filesystem MCP tools, ranked with Ollama embeddings, the pgvector retriever, and a term-overlap reranker. |
 | `IntelligentSummarizationMiddleware` (contextsage) | Summarizes conversations above 16k tokens and keeps the last 12 messages. |

@@ -28,6 +28,7 @@ from agloom import (
     AgentConfig,
     CheckpointConfig,
     ExecutionPaused,
+    ResumeRequest,
     TopologyConfig,
     create_agent,
 )
@@ -87,7 +88,7 @@ def run_worker(url: str, stage: str, thread: str, checkpoint: str | None) -> Non
         assert snapshot.config["configurable"]["thread_id"] == thread
         assert snapshot.config["configurable"]["checkpoint_id"] == checkpoint
         assert snapshot.next
-        recovered = agent.resume(config).text
+        recovered = agent.resume(ResumeRequest(config=config)).text
         assert re.fullmatch(r"Route T-[a-f0-9]{8} to payments\.", recovered)
         assert agent.invoke("What was the last routing note?", config).text == recovered
         print(

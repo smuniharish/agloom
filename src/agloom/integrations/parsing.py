@@ -4,21 +4,36 @@ from __future__ import annotations
 
 from collections import Counter
 from collections.abc import Awaitable, Callable, Mapping
-from typing import Any
+from typing import Any, Protocol, runtime_checkable
 
 from langchain.agents.middleware import AgentMiddleware, ToolCallRequest
 from langchain_core.messages import ToolMessage
 from langgraph.types import Command
 from parsefabric import (
+    Aggregate,
     ParseContext,
     ParseEngine,
     Parser,
     ParseRequest,
+    ParseResult,
 )
+from pydantic import Field
 
 from agloom._asynchrony import async_only
-from agloom.errors import ConfigurationError
+from agloom.integrations._config import IntegrationConfig, config_compat
 from agloom.integrations._shared import sync_unsupported
+
+
+@runtime_checkable
+class _ParseEngine(Protocol):
+    async def parse(self, request: ParseRequest) -> ParseResult: ...
+
+
+class ToolOutputParsingConfig(IntegrationConfig):
+    """Tool-name-to-parser mapping and an optional application-owned parse engine."""
+
+    parsers: Mapping[str, Parser[Aggregate]] = Field(min_length=1)
+    engine: _ParseEngine | None = None
 
 
 class ToolOutputParsingMiddleware(AgentMiddleware):
@@ -35,21 +50,14 @@ class ToolOutputParsingMiddleware(AgentMiddleware):
     `ainvoke_loop`.
 
     Args:
-        parsers: The parser of each tool, by tool name.
-        engine: The parse engine; a default `ParseEngine` if omitted.
-
-    Raises:
-        ConfigurationError: If no parser is configured.
+        config: At least one parser, and optionally a custom parse engine.
     """
 
-    def __init__(
-        self, parsers: Mapping[str, Parser[Any]], *, engine: ParseEngine | None = None
-    ) -> None:
+    @config_compat(ToolOutputParsingConfig, "parsers", method=True)
+    def __init__(self, config: ToolOutputParsingConfig) -> None:
         super().__init__()
-        if not parsers:
-            raise ConfigurationError("ToolOutputParsingMiddleware needs parsers")
-        self._parsers = dict(parsers)
-        self._engine = engine or ParseEngine()
+        self._parsers = dict(config.parsers)
+        self._engine = config.engine or ParseEngine()
 
     @property
     def name(self) -> str:

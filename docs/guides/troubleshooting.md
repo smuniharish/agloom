@@ -56,12 +56,12 @@ when the agent runs.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
-| [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) | The run stopped at an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(config)`. See [Know the kinds of pauses](human-in-the-loop.md#know-the-kinds-of-pauses). |
+| [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) | The run stopped at an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(ResumeRequest(config=config))`. See [Know the kinds of pauses](human-in-the-loop.md#know-the-kinds-of-pauses). |
 | [`PolicyViolationError`](../api/errors.md#agloom.PolicyViolationError) | The policy denied a call; `.tool_name` and `.rule` identify it | Add an allowing rule if the call should be permitted, or use `on_denied="inform_model"`. See [Write policies](writing-policies.md#handle-denials). |
 | [`PolicyConfigurationError`](../api/errors.md#agloom.PolicyConfigurationError) | An approval rule matched a tool not declared consequential, no idempotency key could be derived, or a consequential tool returned a graph `Command` | Declare the tool in `consequential=`, fix its key, and return plain results |
 | `ApprovalRequired` (agentbarrier) | An approval rule matched and the agent has no checkpointer | Add a checkpointer so approvals pause and resume |
 | `ActionOutcomeUnknown` (agentbarrier) | A consequential tool raised and the agent has no checkpointer (or a direct `execute` call) | Check the external system and reconcile the action. See [Failures and reconciliation](../concepts/policies.md#failures-and-reconciliation). |
-| A tool is never offered to the model | The policy denies it for every call, or capability routing filtered it out | Check `policy.visible(name)` and `agent.route_capabilities(task)`. See [Capabilities](../concepts/capabilities.md). |
+| A tool is never offered to the model | The policy denies it for every call, or capability routing filtered it out | Check `policy.visible(name)` and `agent.route_capabilities(CapabilityRouteRequest(task=task))`. See [Capabilities](../concepts/capabilities.md). |
 | No MCP tools appear | The server was registered without discovery | Register with `refresh=RefreshPolicy(on_register=True)`. See [MCP](../integrations/mcp.md). |
 
 ## Limits, cancellation, and loops

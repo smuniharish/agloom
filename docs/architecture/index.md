@@ -23,6 +23,10 @@ external service connections.
 
 ## Request lifecycle
 
+Agloom's own execution, routing, and continuation methods accept typed request
+objects. LangChain `Runnable` methods and A2A SDK callbacks retain their
+framework-provided signatures.
+
 ![Request lifecycle](../assets/diagrams/request-lifecycle-light.png#only-light)
 ![Request lifecycle](../assets/diagrams/request-lifecycle-dark.png#only-dark)
 

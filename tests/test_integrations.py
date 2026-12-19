@@ -55,9 +55,11 @@ from agloom import (
     ExecutionPaused,
     LoopConfig,
     LoopEvaluationError,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     ObservabilityConfig,
+    ResumeRequest,
     TopologyConfig,
     behavior_signals,
     create_agent,
@@ -112,7 +114,10 @@ def test_langchain_human_review_of_tool_calls(
     assert restocked == []
     edited = {"name": "restock", "args": {"sku": "SKU-778", "units": 20}}
     answer = agent.resume(
-        config, {"decisions": [{"type": "edit", "edited_action": edited}]}
+        ResumeRequest(
+            config=config,
+            value={"decisions": [{"type": "edit", "edited_action": edited}]},
+        )
     )
     assert answer.text == "done: restocked 20 of SKU-778"
     assert restocked == [("SKU-778", 20)]
@@ -158,7 +163,7 @@ def test_behaviorweave_stops_repeated_calls_and_the_loop(
             topology=TopologyConfig(pattern="react"),
         )
     )
-    result = agent.invoke_loop("Check A-1")
+    result = agent.invoke_loop(LoopInvocationRequest(input="Check A-1"))
     assert checked == ["A-1"]
     assert (
         result.state.termination_reason is LoopTerminationReason.BEHAVIOR_INTERVENTION
@@ -297,7 +302,10 @@ async def test_feedback_and_refresh_drive_the_loop(
     )
     try:
         result = await agent.ainvoke_loop(
-            "Write the report", {"configurable": {"thread_id": "thread-7"}}
+            LoopInvocationRequest(
+                input="Write the report",
+                config={"configurable": {"thread_id": "thread-7"}},
+            )
         )
     finally:
         await engine.close()
@@ -423,12 +431,14 @@ class TestFeedbackDurability:
         with pytest.raises(Crash):
             await self._agent(
                 first, FaultyFeedback(manager, "acknowledge"), saver
-            ).ainvoke_loop("Summarize", config)
+            ).ainvoke_loop(LoopInvocationRequest(input="Summarize", config=config))
         assert await self._status(manager, feedback_id) == "acknowledged"
         assert self._applied(first) == 0
 
         restarted = model(self._respond())
-        result = await self._agent(restarted, manager, saver).aresume(config)
+        result = await self._agent(restarted, manager, saver).aresume(
+            ResumeRequest(config=config)
+        )
         assert result.text == "summary"
         assert self._applied(restarted) == 1
         assert await self._status(manager, feedback_id) == "handled"
@@ -442,12 +452,16 @@ class TestFeedbackDurability:
         faulty = FaultyFeedback(manager)
         first = model(self._respond(fail_first_assessment=True))
         with pytest.raises(LoopEvaluationError):
-            await self._agent(first, faulty, saver).ainvoke_loop("Summarize", config)
+            await self._agent(first, faulty, saver).ainvoke_loop(
+                LoopInvocationRequest(input="Summarize", config=config)
+            )
         assert await self._status(manager, feedback_id) == "acknowledged"
 
         restarted = model(self._respond())
         resumed = FaultyFeedback(manager)
-        result = await self._agent(restarted, resumed, saver).aresume(config)
+        result = await self._agent(restarted, resumed, saver).aresume(
+            ResumeRequest(config=config)
+        )
         assert result.text == "summary"
         assert faulty.acknowledged == [feedback_id]
         assert resumed.acknowledged == []

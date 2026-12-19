@@ -20,7 +20,7 @@ practice and links to the pages for each integration.
 | What | How Agloom uses it |
 |---|---|
 | Checkpointers | Any LangGraph checkpointer in `CheckpointConfig(checkpointer=..., authorizer=...)` for durable pauses, resume, and memory; SQLite and PostgreSQL are the validated storage backends ([Memory and checkpoints](../concepts/memory.md)) |
-| Interrupts | Approvals, breakpoints (`interrupt_before`/`interrupt_after`), and loop pauses are LangGraph pauses on a checkpointed thread; continue with `agent.resume(config, value)` ([Human-in-the-loop and resume](../guides/human-in-the-loop.md)) |
+| Interrupts | Approvals, breakpoints (`interrupt_before`/`interrupt_after`), and loop pauses are LangGraph pauses on a checkpointed thread; continue with `agent.resume(ResumeRequest(config=config, value=value))` ([Human-in-the-loop and resume](../guides/human-in-the-loop.md)) |
 | Streaming | LangGraph stream modes: `messages` for tokens, `custom` for Agloom events, `updates` for loop progress ([Stream output](../guides/streaming.md)) |
 | Composition | Call an agent from a node of your own `StateGraph`; with the enclosing graph's checkpointer, its pauses surface as your graph's interrupts ([Agents inside another graph](../guides/human-in-the-loop.md#agents-inside-another-graph)) |
 

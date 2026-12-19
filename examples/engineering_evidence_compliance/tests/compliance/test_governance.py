@@ -24,7 +24,7 @@ from backend.compliance.governance import (
 )
 from backend.compliance.mcp_servers import EVERYTHING, FILESYSTEM, PLAYWRIGHT
 
-from agloom import PolicyManager
+from agloom import PolicyExecutionRequest, PolicyManager
 
 POLICY = runtime_policy(approval_ttl_seconds=600)
 
@@ -122,8 +122,16 @@ async def test_failing_audit_is_recorded_exactly_once(manager: PolicyManager) ->
         published.append("audit-1")
         return {"recorded_at": "2026-10-06T00:00:00+00:00"}
 
-    first = await manager.aexecute(RECORD_AUDIT, record("fail"), publish)
-    second = await manager.aexecute(RECORD_AUDIT, record("fail"), publish)
+    first = await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RECORD_AUDIT, arguments=record("fail"), operation=publish
+        )
+    )
+    second = await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RECORD_AUDIT, arguments=record("fail"), operation=publish
+        )
+    )
 
     assert first == second
     assert published == ["audit-1"]
@@ -137,12 +145,30 @@ async def test_pass_waits_for_approval_then_runs_once(manager: PolicyManager) ->
         return {"recorded_at": "2026-10-06T00:00:00+00:00"}
 
     with pytest.raises(ApprovalRequired) as pending:
-        await manager.aexecute(RECORD_AUDIT, record("pass", "audit-2"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RECORD_AUDIT,
+                arguments=record("pass", "audit-2"),
+                operation=publish,
+            )
+        )
     manager.store.decide(
         pending.value.action.action_id, Decision.APPROVE, decided_by="officer"
     )
-    await manager.aexecute(RECORD_AUDIT, record("pass", "audit-2"), publish)
-    await manager.aexecute(RECORD_AUDIT, record("pass", "audit-2"), publish)
+    await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RECORD_AUDIT,
+            arguments=record("pass", "audit-2"),
+            operation=publish,
+        )
+    )
+    await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RECORD_AUDIT,
+            arguments=record("pass", "audit-2"),
+            operation=publish,
+        )
+    )
 
     assert published == ["audit-2"]
 
@@ -152,13 +178,25 @@ async def test_rejected_pass_never_runs(manager: PolicyManager) -> None:
         raise AssertionError("a rejected certification must not be recorded")
 
     with pytest.raises(ApprovalRequired) as pending:
-        await manager.aexecute(RECORD_AUDIT, record("pass", "audit-3"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RECORD_AUDIT,
+                arguments=record("pass", "audit-3"),
+                operation=publish,
+            )
+        )
     manager.store.decide(
         pending.value.action.action_id, Decision.REJECT, decided_by="officer"
     )
 
     with pytest.raises(ApprovalRejected):
-        await manager.aexecute(RECORD_AUDIT, record("pass", "audit-3"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RECORD_AUDIT,
+                arguments=record("pass", "audit-3"),
+                operation=publish,
+            )
+        )
 
 
 async def test_failed_record_fails_closed_until_reconciled(
@@ -172,10 +210,22 @@ async def test_failed_record_fails_closed_until_reconciled(
         raise ConnectionError("compliance register unavailable")
 
     with pytest.raises(ActionOutcomeUnknown) as failed:
-        await manager.aexecute(RECORD_AUDIT, record("fail", "audit-4"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RECORD_AUDIT,
+                arguments=record("fail", "audit-4"),
+                operation=publish,
+            )
+        )
     assert isinstance(failed.value.__cause__, ConnectionError)
     with pytest.raises(ActionOutcomeUnknown) as unknown:
-        await manager.aexecute(RECORD_AUDIT, record("fail", "audit-4"), publish)
+        await manager.aexecute(
+            PolicyExecutionRequest(
+                tool_name=RECORD_AUDIT,
+                arguments=record("fail", "audit-4"),
+                operation=publish,
+            )
+        )
     assert unknown.value.action.action_id == failed.value.action.action_id
     manager.store.reconcile(
         unknown.value.action.action_id,
@@ -184,7 +234,13 @@ async def test_failed_record_fails_closed_until_reconciled(
         reason="The register row exists",
         result=receipt,
     )
-    replayed = await manager.aexecute(RECORD_AUDIT, record("fail", "audit-4"), publish)
+    replayed = await manager.aexecute(
+        PolicyExecutionRequest(
+            tool_name=RECORD_AUDIT,
+            arguments=record("fail", "audit-4"),
+            operation=publish,
+        )
+    )
 
     assert replayed == receipt
     assert attempts == ["audit-4"]

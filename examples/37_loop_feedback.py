@@ -28,7 +28,14 @@ from feedback_manager import (
     SubmitFeedbackRequest,
 )
 
-from agloom import AgentConfig, LoopConfig, LoopPolicy, ModelLoopEvaluator, create_agent
+from agloom import (
+    AgentConfig,
+    LoopConfig,
+    LoopInvocationRequest,
+    LoopPolicy,
+    ModelLoopEvaluator,
+    create_agent,
+)
 
 THREAD = "release-notes-1-0-1"
 
@@ -63,9 +70,11 @@ async def main() -> None:
     )
 
     result = await agent.ainvoke_loop(
-        "Write a three-bullet release note covering the policy engine, loop "
-        "budgets, and MCP capability routing.",
-        {"configurable": {"thread_id": THREAD}},
+        LoopInvocationRequest(
+            input="Write a three-bullet release note covering the policy engine, loop "
+            "budgets, and MCP capability routing.",
+            config={"configurable": {"thread_id": THREAD}},
+        )
     )
 
     state = result.state

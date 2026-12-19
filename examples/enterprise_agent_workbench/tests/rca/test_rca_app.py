@@ -19,11 +19,13 @@ from langchain_core.messages import AIMessage, ToolMessage
 
 from agloom import (
     AgentEvent,
+    CapabilityExecutionRequest,
     EventName,
     ExecutionError,
     Observer,
     PolicyManager,
     PolicyViolationError,
+    StructuredOutputConfig,
 )
 
 INCIDENT = "INC-2026-041"
@@ -346,7 +348,10 @@ def test_analyst_wiring(store: IncidentStore, monkeypatch: pytest.MonkeyPatch) -
     assert captured["limits"].max_depth == 0
     assert captured["policy"] is policy
     assert list(captured["observers"]) == [observer]
-    assert captured["structured"] == (RcaReport, {})
+    structured, options = captured["structured"]
+    assert isinstance(structured, StructuredOutputConfig)
+    assert structured.parser.target is RcaReport
+    assert options == {}
 
 
 def test_real_pipeline_produces_a_validated_report(
@@ -417,7 +422,9 @@ def test_direct_evidence_requests_are_policy_checked(
         with pytest.raises(PolicyViolationError):
             asyncio.run(
                 analyst.agent.aexecute_capability(
-                    "get_logs", {"incident_id": "INC-1999-001"}
+                    CapabilityExecutionRequest(
+                        name="get_logs", input={"incident_id": "INC-1999-001"}
+                    )
                 )
             )
     finally:

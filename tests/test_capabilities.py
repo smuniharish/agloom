@@ -40,11 +40,13 @@ from agloom import (
     CapabilityFilter,
     CapabilityKind,
     CapabilityResolutionError,
+    CapabilityRouteRequest,
     CapabilitySelection,
     ConfigurationError,
     DefaultCapabilityRouter,
     InMemoryCapabilityRegistry,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     PolicyConfigurationError,
     PolicyManager,
@@ -624,7 +626,12 @@ class TestRegistryTools:
         registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
         scripted = model(_calls_refund)
         agent = _registry_agent(scripted, registry)
-        assert "refund_order" in agent.route_capabilities("refund").tool_names
+        assert (
+            "refund_order"
+            in agent.route_capabilities(
+                CapabilityRouteRequest(task="refund")
+            ).tool_names
+        )
         assert agent.invoke("Refund A-1").text == "Done: refunded A-1"
         assert "refund_order" in scripted.calls[0].tools
 
@@ -696,7 +703,10 @@ class TestRegistryTools:
         registry = InMemoryCapabilityRegistry(tool_descriptors([refund_order]))
         scripted = model(lambda call: "No refunds.")
         agent = _registry_agent(scripted, registry, policy=policy)
-        assert "refund_order" not in agent.route_capabilities("refund").names
+        assert (
+            "refund_order"
+            not in agent.route_capabilities(CapabilityRouteRequest(task="refund")).names
+        )
         assert agent.invoke("Refund A-1").text == "No refunds."
         assert "refund_order" not in scripted.calls[0].tools
 
@@ -747,7 +757,9 @@ class TestRegistryTools:
         )
         scripted = model(_calls_refund)
         agent = _registry_agent(scripted, registry)
-        selection = agent.route_capabilities("billing refund")
+        selection = agent.route_capabilities(
+            CapabilityRouteRequest(task="billing refund")
+        )
         assert "billing_service" in selection.names
         assert "billing_service" not in selection.tool_names
         agent.invoke("Refund A-1")
@@ -780,9 +792,9 @@ async def test_duplicate_capability_names_are_rejected_not_overwritten(
         )
     )
     with pytest.raises(ConfigurationError, match="'langchain' and 'shadow'"):
-        agent.route_capabilities("look up order 7")
+        agent.route_capabilities(CapabilityRouteRequest(task="look up order 7"))
     with pytest.raises(ConfigurationError, match="share the name"):
-        await agent.aroute_capabilities("look up order 7")
+        await agent.aroute_capabilities(CapabilityRouteRequest(task="look up order 7"))
 
 
 class InjectTools(AgentMiddleware):
@@ -1050,7 +1062,9 @@ class TestProviderNativeTools:
                 ]
             )
 
-        result = await self.react(model(respond)).ainvoke_loop("Go")
+        result = await self.react(model(respond)).ainvoke_loop(
+            LoopInvocationRequest(input="Go")
+        )
         assert result.result.text == "done"
         assert result.state.budget.tool_calls == 3
 

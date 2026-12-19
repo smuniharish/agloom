@@ -76,10 +76,18 @@ finally:
 
 The providers are **never installed globally**, so a host's own providers are
 untouched. One `Telemetry` can serve many agents across threads and event
-loops. `telemetry.force_flush()` exports pending data, and
-`telemetry.shutdown()` (or a `with` block) flushes and releases the exporters
-once; agents never shut them down. Exporter failures are logged by the
-OpenTelemetry SDK and never reach agent execution.
+loops. `telemetry.force_flush()` attempts both providers and returns `False`
+and logs to `agloom.observability` if either fails.
+`telemetry.shutdown()` (or a `with` block) attempts to flush and release both
+providers once; agents never shut them down. It propagates provider exceptions
+after both attempts, as an `ExceptionGroup` in tracer-then-meter order if both
+raise. Later shutdown calls do nothing, even if an earlier call raised.
+Exporter failures during agent execution are logged by the OpenTelemetry SDK.
+
+The lifecycle methods are synchronous. Async hosts can register
+`telemetry.shutdown` with `AsyncExitStack.callback()`, or use
+`await asyncio.to_thread(telemetry.shutdown)` if shutdown must not block the
+event loop.
 
 `agent.close()` still shuts down its observers if explainability flushing
 fails and propagates that error. The application must separately close any

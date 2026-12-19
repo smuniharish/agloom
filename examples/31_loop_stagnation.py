@@ -20,6 +20,7 @@ from agloom import (
     AgentConfig,
     DefaultLoopObserver,
     LoopConfig,
+    LoopInvocationRequest,
     LoopObservation,
     LoopPolicy,
     LoopTerminationReason,
@@ -62,7 +63,9 @@ def main() -> None:
         )
     )
 
-    result = agent.invoke_loop("Get the carrier tracking number for order A-2040.")
+    result = agent.invoke_loop(
+        LoopInvocationRequest(input="Get the carrier tracking number for order A-2040.")
+    )
 
     state = result.state
     assert state.termination_reason is LoopTerminationReason.STAGNATION

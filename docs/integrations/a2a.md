@@ -22,19 +22,34 @@ Describe the agent with an SDK `AgentCard` and create the SDK request handler:
 ```python
 from a2a.types import AgentSkill
 
-from agloom import create_a2a_agent_card, create_a2a_handler
+from agloom import (
+    A2AAgentCardConfig,
+    A2AHandlerConfig,
+    create_a2a_agent_card,
+    create_a2a_handler,
+)
 
 card = create_a2a_agent_card(
-    name="Reviewer",
-    description="Reviews reports.",
-    url="https://agents.example.com/reviewer",
-    version="1.0.0",
-    skills=[
-        AgentSkill(id="review", name="Review", description="Reviews a report", tags=["review"])
-    ],
+    A2AAgentCardConfig(
+        name="Reviewer",
+        description="Reviews reports.",
+        url="https://agents.example.com/reviewer",
+        version="1.0.0",
+        skills=(
+            AgentSkill(id="review", name="Review", description="Reviews a report", tags=["review"]),
+        ),
+    )
 )
-handler = create_a2a_handler(agent, policy, card)
+handler = create_a2a_handler(
+    A2AHandlerConfig(agent=agent, policy=policy, agent_card=card)
+)
 ```
+
+If migrating from `create_a2a_handler(agent, policy, card)`, move those
+arguments and any options into `A2AHandlerConfig`. The old separate arguments
+are still accepted with a `DeprecationWarning`, as are the old forms of the card,
+executor, in-process dispatch, and remote tool helpers. SDK signatures are
+unchanged.
 
 The supplied policy must be the same `PolicyManager` configured on the agent.
 The card advertises the A2A 1.0 JSON-RPC binding and `text/plain` modes, which
@@ -63,8 +78,9 @@ app = Starlette(
 
 The executor fails closed: a request whose caller is not authenticated is
 rejected before the agent runs. The SDK maps the Starlette `request.user` set by
-your authentication backend to the call context. Pass `authorize=` to decide
-which authenticated callers may use the agent; it receives the SDK
+your authentication backend to the call context. Set `authorize` on the handler
+or executor configuration to decide which authenticated callers may use the
+agent; it receives the SDK
 `ServerCallContext` and may be synchronous or asynchronous. Only a result that
 is exactly `True` allows the call. `allow_anonymous=True` disables the
 authentication check for trusted, private deployments.
@@ -85,9 +101,10 @@ agent execution and cancellation, while the task store scopes task lookups.
 Conversation history needs a checkpointer on the agent
 (`CheckpointConfig(checkpointer=..., authorizer=...)`); with a durable one,
 history also survives a restart. An agent without a checkpointer answers every
-message on its own (`Agent.persistent` is `False`). Pass
-`require_history=True` to `create_a2a_handler` or `AgloomAgentExecutor` to
-refuse that setup with a `ConfigurationError`.
+message on its own (`Agent.persistent` is `False`). Set `require_history=True`
+in `A2AHandlerConfig` or `A2AExecutorConfig` to refuse that setup with a
+`ConfigurationError`. If constructing the executor directly, use
+`AgloomAgentExecutor(A2AExecutorConfig(agent=agent, policy=policy))`.
 
 ### Content modes
 
@@ -98,9 +115,9 @@ instead of advertising content the agent would never receive.
 
 ### Push notifications
 
-To advertise push notifications, build the card with
-`push_notifications=True` and pass both `push_config_store=` and
-`push_sender=` (SDK implementations) to `create_a2a_handler`. Advertising them
+To advertise push notifications, set `push_notifications=True` in
+`A2AAgentCardConfig` and provide both `push_config_store` and `push_sender`
+(SDK implementations) in `A2AHandlerConfig`. Advertising them
 without both raises `ConfigurationError`.
 
 ## In-process dispatch
@@ -112,13 +129,15 @@ handler with an authenticated `A2AUser`:
 from a2a.server.context import ServerCallContext
 from a2a.types import Message, Part, Role, SendMessageRequest
 
-from agloom import A2AUser, invoke_in_process
+from agloom import A2AInvocationRequest, A2AUser, invoke_in_process
 
 request = SendMessageRequest(
     message=Message(role=Role.ROLE_USER, parts=[Part(text="Review this report")])
 )
 context = ServerCallContext(user=A2AUser("reports-service"))
-response = await invoke_in_process(handler, request, context)
+response = await invoke_in_process(
+    A2AInvocationRequest(request_handler=handler, request=request, context=context)
+)
 ```
 
 This uses the SDK's request, task, and message semantics without a network
@@ -132,7 +151,12 @@ the application:
 ```python
 from a2a.client import ClientCallContext, create_client
 
-from agloom import AgentConfig, a2a_send_message_tool, create_agent
+from agloom import (
+    A2ASendMessageToolConfig,
+    AgentConfig,
+    a2a_send_message_tool,
+    create_agent,
+)
 
 async with await create_client(agent_card_or_url) as client:
     agent = create_agent(
@@ -140,8 +164,10 @@ async with await create_client(agent_card_or_url) as client:
             model=model,
             tools=[
                 a2a_send_message_tool(
-                    client,
-                    client_context=ClientCallContext(timeout=30),
+                    A2ASendMessageToolConfig(
+                        client=client,
+                        client_context=ClientCallContext(timeout=30),
+                    )
                 )
             ],
             policy=policy,

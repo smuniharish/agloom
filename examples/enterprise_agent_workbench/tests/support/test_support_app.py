@@ -17,7 +17,14 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage, BaseMessage, HumanMessage, ToolMessage
 from xstructured import XStructuredError
 
-from agloom import AgentEvent, EventName, ExecutionError, Observer, PolicyManager
+from agloom import (
+    AgentEvent,
+    EventName,
+    ExecutionError,
+    Observer,
+    PolicyManager,
+    StructuredOutputConfig,
+)
 
 RETURNS = service.Draft(
     answer="Unused items can be returned within 30 days. [POL-RETURNS]",
@@ -430,7 +437,10 @@ def test_drafter_wiring_and_scoped_tools(
     (guardrail,) = captured["middleware"]
     assert isinstance(guardrail, BehaviorWeaveMiddleware)
     assert guardrail.on_decision is service.record_behavior
-    assert captured["structured"] == (service.Draft, {})
+    structured, options = captured["structured"]
+    assert isinstance(structured, StructuredOutputConfig)
+    assert structured.parser.target is service.Draft
+    assert options == {}
     tools = {item.name: item for item in captured["tools"]}
     token_customer = service.active_customer.set("CUST-1024")
     token_order = service.active_order.set("ORD-5001")

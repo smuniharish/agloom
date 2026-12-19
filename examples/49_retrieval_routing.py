@@ -24,8 +24,10 @@ from retrievalloom import (
 from agloom import (
     AgentConfig,
     CapabilityConfig,
+    CapabilityRouteRequest,
     ConfigurationError,
     RetrievalLoomCapabilityRouter,
+    RetrievalLoomRouterConfig,
     TopologyConfig,
     create_agent,
 )
@@ -69,7 +71,9 @@ async def main() -> None:
             assert call.tools == ("search_returns",)
             return call_tool("search_returns", query="standard returns")
 
-        router = RetrievalLoomCapabilityRouter(engine, max_results=1)
+        router = RetrievalLoomCapabilityRouter(
+            RetrievalLoomRouterConfig(engine=engine, max_results=1)
+        )
         try:
             agent = create_agent(
                 AgentConfig(
@@ -87,7 +91,7 @@ async def main() -> None:
             await router.aclose()
 
         try:
-            await agent.aroute_capabilities(request)
+            await agent.aroute_capabilities(CapabilityRouteRequest(task=request))
         except ConfigurationError as error:
             rejected = str(error)
         else:

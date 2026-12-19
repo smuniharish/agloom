@@ -10,7 +10,13 @@ import time
 from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
-from agloom import Agent, AgentEvent, CancellationError, LoopResult
+from agloom import (
+    Agent,
+    AgentEvent,
+    CancellationError,
+    LoopInvocationRequest,
+    LoopResult,
+)
 from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import BaseMessage
 
@@ -166,7 +172,9 @@ class RunExecution:
         )
         try:
             outcome = await agent.ainvoke_loop(
-                None if resuming else scope.objective, config
+                LoopInvocationRequest(
+                    input=None if resuming else scope.objective, config=config
+                )
             )
         except CancellationError:
             return await self._stopped(run, run_workspace, counter)

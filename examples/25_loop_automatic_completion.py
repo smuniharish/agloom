@@ -15,6 +15,7 @@ from _support import real_model, verified_text
 from agloom import (
     AgentConfig,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     create_agent,
@@ -26,7 +27,9 @@ OBJECTIVE = "List exactly three benefits of code review as a numbered list."
 def main() -> None:
     model = real_model()
 
-    one_shot = create_agent(AgentConfig(model=model)).invoke_loop(OBJECTIVE)
+    one_shot = create_agent(AgentConfig(model=model)).invoke_loop(
+        LoopInvocationRequest(input=OBJECTIVE)
+    )
     assert one_shot.state.iteration == 1
     assert one_shot.state.termination_reason is LoopTerminationReason.ONE_SHOT_COMPLETE
     print(f"Default policy: {one_shot.state.termination_reason} after 1 iteration")
@@ -34,7 +37,7 @@ def main() -> None:
     agent = create_agent(
         AgentConfig(model=model, loop=LoopConfig(policy=LoopPolicy(max_iterations=4)))
     )
-    result = agent.invoke_loop(OBJECTIVE)
+    result = agent.invoke_loop(LoopInvocationRequest(input=OBJECTIVE))
 
     state = result.state
     assert state.termination_reason in {

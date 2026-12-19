@@ -29,6 +29,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from agloom import CapabilityRouteRequest, LoopInvocationRequest
+
 Promise = tuple[str, Callable[[Any], None]]
 
 
@@ -249,7 +251,9 @@ def evaluator_drives_a_loop(candidate: Any) -> None:
             loop=LoopConfig(policy=LoopPolicy(max_iterations=2), evaluator=candidate),
         )
     )
-    state = agent.invoke_loop("Report the order status.").state
+    state = agent.invoke_loop(
+        LoopInvocationRequest(input="Report the order status.")
+    ).state
     assert state.termination_reason is not None, "the loop did not terminate"
 
 
@@ -313,7 +317,7 @@ def filter_routes_requests(candidate: Any) -> None:
             ),
         )
     )
-    agent.route_capabilities("Where is order A-1?")
+    agent.route_capabilities(CapabilityRouteRequest(task="Where is order A-1?"))
 
 
 FILTER: list[Promise] = [

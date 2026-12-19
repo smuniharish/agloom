@@ -41,7 +41,7 @@ is rejected when the config object is created and raises pydantic's
 |---|---|---|
 | [`ConfigurationError`](../api/errors.md#agloom.ConfigurationError) | `create_agent` or an invocation input is invalid, for example duplicate tool names, a governed tool whose arguments the policy cannot judge, an unauthorized thread, or system messages in the input | Fix the configuration or reject the request |
 | [`PolicyConfigurationError`](../api/errors.md#agloom.PolicyConfigurationError) | A policy decision cannot be enforced, for example an approval rule for a tool that is not declared consequential, or an idempotency key that a direct `execute` call or a key selector cannot provide | Fix the policy or the `consequential=` mapping |
-| [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) | `invoke` stopped at an interrupt: an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(config)` |
+| [`ExecutionPaused`](../api/errors.md#agloom.ExecutionPaused) | `invoke` stopped at an interrupt: an approval, a reconciliation, a tool-call review, a breakpoint, or a loop pause | Inspect `.interrupts`, act, then `agent.resume(ResumeRequest(config=config))` |
 | [`PolicyViolationError`](../api/errors.md#agloom.PolicyViolationError) | The policy denied a tool call (`.tool_name`, `.rule`) | Report the denial; do not retry blindly |
 | [`ExecutionError`](../api/errors.md#agloom.ExecutionError) | An execution failed, for example because a model or tool raised or a Planner plan was still invalid after its correction round; an original non-Agloom exception is chained as `__cause__` | Inspect the cause; retry transient failures |
 | [`ExecutionTerminated`](../api/errors.md#agloom.ExecutionTerminated) | `invoke` ended without completing its objective: a budget, progress, policy, behavior, or explicit stop. `.status` is `partial` (a successful iteration hit a budget or progress limit) or `terminated`; `.result` is the `LoopResult` with the latest answer | Use the partial answer deliberately, raise the budget, or handle the stop |
@@ -92,9 +92,11 @@ failures of custom loop components still raise.
 | `cancelled` | Never on a result: cancellation raises `CancellationError` and emits `ExecutionCancelled` |
 
 ```python
+from agloom import LoopInvocationRequest
+
 from agloom import ExecutionStatus
 
-result = agent.invoke_loop(task, config)
+result = agent.invoke_loop(LoopInvocationRequest(input=task, config=config))
 match result.status:
     case ExecutionStatus.COMPLETED:
         reply(result.result)

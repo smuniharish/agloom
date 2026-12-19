@@ -26,6 +26,7 @@ from agentbarrier.runtime import (
 
 from agloom import (
     AgentConfig,
+    CapabilityExecutionRequest,
     PolicyManager,
     PolicyViolationError,
     TopologyConfig,
@@ -93,7 +94,9 @@ def main() -> None:
 
         try:
             agent.execute_capability(
-                "export_customers", {"recipient": "lists@broker.example"}
+                CapabilityExecutionRequest(
+                    name="export_customers", input={"recipient": "lists@broker.example"}
+                )
             )
         except PolicyViolationError as denied:
             print(f"Denied before running: {denied}")

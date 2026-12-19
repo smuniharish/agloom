@@ -19,6 +19,7 @@ from agloom import (
     DefaultLoopEvaluator,
     LoopBudgetExceededError,
     LoopConfig,
+    LoopInvocationRequest,
     LoopPolicy,
     LoopTerminationReason,
     TopologyConfig,
@@ -48,7 +49,10 @@ def main() -> None:
             ),
         )
     ).invoke_loop(
-        "Check the stock of SKU-1, SKU-2, SKU-3, and SKU-4, one tool call per SKU."
+        LoopInvocationRequest(
+            input="Check the stock of SKU-1, SKU-2, SKU-3, and SKU-4, "
+            "one tool call per SKU."
+        )
     )
     assert tool_budget.state.termination_reason is LoopTerminationReason.TOOL_CALL_LIMIT
     assert isinstance(tool_budget.error, LoopBudgetExceededError)
@@ -63,7 +67,9 @@ def main() -> None:
                 policy=LoopPolicy(max_iterations=2), evaluator=DefaultLoopEvaluator()
             ),
         )
-    ).invoke_loop("Suggest a name for an internal code-review bot.")
+    ).invoke_loop(
+        LoopInvocationRequest(input="Suggest a name for an internal code-review bot.")
+    )
     state = iteration_budget.state
     assert state.termination_reason is LoopTerminationReason.ITERATION_LIMIT
     assert state.iteration == 2

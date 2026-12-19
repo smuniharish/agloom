@@ -29,6 +29,7 @@ from agentbarrier.runtime import (
 from agloom import (
     AgentConfig,
     AgentEvent,
+    CapabilityExecutionRequest,
     EventName,
     ObservabilityConfig,
     PolicyManager,
@@ -125,7 +126,11 @@ def main() -> None:
 
         (action,) = [a for a in store.list_actions() if a.result_available]
         assert action.idempotency_key == "globex:g-1042", action.idempotency_key
-        agent.execute_capability("create_purchase_order", dict(action.arguments))
+        agent.execute_capability(
+            CapabilityExecutionRequest(
+                name="create_purchase_order", input=dict(action.arguments)
+            )
+        )
         assert orders == ["Globex:G-1042"], "an invoice is never ordered twice"
         print(
             f"Recorded under key {action.idempotency_key!r} by rule "

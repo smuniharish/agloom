@@ -17,7 +17,13 @@ from _offline import DemoModel, ModelCall, call_tool
 from isolattice import NetworkAccess, PodmanBackend, Sandbox, SandboxPolicy
 from langchain_core.messages import ToolMessage
 
-from agloom import AgentConfig, TopologyConfig, create_agent, sandbox_tool
+from agloom import (
+    AgentConfig,
+    SandboxToolConfig,
+    TopologyConfig,
+    create_agent,
+    sandbox_tool,
+)
 
 
 async def main() -> None:
@@ -25,17 +31,19 @@ async def main() -> None:
     if not connection:
         raise SystemExit("Set AGLOOM_PODMAN_CONNECTION to a rootless connection name.")
     runner = sandbox_tool(
-        Sandbox(
-            backend=PodmanBackend(
-                connection=connection, image="docker.io/library/alpine:3.22"
-            )
-        ),
-        policy=SandboxPolicy(
-            network=NetworkAccess.NONE,
-            read_only_root=True,
-            execution_timeout=5,
-        ),
-        max_output_chars=256,
+        SandboxToolConfig(
+            sandbox=Sandbox(
+                backend=PodmanBackend(
+                    connection=connection, image="docker.io/library/alpine:3.22"
+                )
+            ),
+            policy=SandboxPolicy(
+                network=NetworkAccess.NONE,
+                read_only_root=True,
+                execution_timeout=5,
+            ),
+            max_output_chars=256,
+        )
     )
 
     async def count_rows(text: str) -> str:

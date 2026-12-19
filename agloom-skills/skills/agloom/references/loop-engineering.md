@@ -6,6 +6,8 @@ default `LoopPolicy()` is one iteration with no extra model calls. Raise
 budget runs out.
 
 ```python
+from agloom import LoopInvocationRequest
+
 from agloom import AgentConfig, LoopConfig, LoopPolicy, ModelLoopEvaluator, create_agent
 
 agent = create_agent(
@@ -26,7 +28,7 @@ agent = create_agent(
         ),
     )
 )
-result = await agent.ainvoke_loop("Summarize the incident with sources")
+result = await agent.ainvoke_loop(LoopInvocationRequest(input="Summarize the incident with sources"))
 result.result  # final AIMessage, or None when paused
 result.state.termination_reason  # for example objective_satisfied
 result.state.history  # one entry per iteration
@@ -100,7 +102,7 @@ is reported, and the model evaluator never overrides them.
 - With `allow_human_intervention=True` and a checkpointer, the loop can pause
   for a person (for example when a result asks for help, an evaluator
   recommends it, or progress stagnates) with a `LOOP_INTERRUPT` payload. Resume
-  with `agent.resume(config, "feedback text")`.
+  with `agent.resume(ResumeRequest(config=config, value="feedback text"))`.
 - With `feedback=FeedbackManager(...)` (async only), notes targeted at the
   thread apply from the next iteration on.
 - Human feedback is standing: it applies to every later iteration (the last

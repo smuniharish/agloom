@@ -1,5 +1,11 @@
 # Policy
 
+Use `PolicyExecutionRequest` for direct sync or async execution. The older
+three-argument forms still delegate to the same policy checks and emit
+`DeprecationWarning`.
+
+::: agloom.PolicyExecutionRequest
+
 [`PolicyManager`](#agloom.PolicyManager) governs every tool call of an agent
 with an [agentbarrier](https://pypi.org/project/agentbarrier/) runtime policy.
 See [Policies and approvals](../concepts/policies.md) and
@@ -51,7 +57,7 @@ The `type` of the LangGraph interrupt payload raised when a consequential tool
 raised in a checkpointed run, so its outcome is unknown. The payload also
 carries `action_id`, `tool`, `arguments`, `error` (the type of the exception
 the tool raised), `namespace`, and `organization_id`. After an operator
-reconciles the action in agentbarrier, `agent.resume(config)` retries the
+reconciles the action in agentbarrier, `agent.resume(ResumeRequest(config=config))` retries the
 call: a committed result is replayed, a not-committed action runs exactly
 once, and an unreconciled action pauses the run again. See
 [Failures and reconciliation](../concepts/policies.md#failures-and-reconciliation).

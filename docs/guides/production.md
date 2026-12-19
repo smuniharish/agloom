@@ -171,6 +171,8 @@ on PostgreSQL:
   again.
 
 ```python
+from agloom import ResumeRequest
+
 from agloom import APPROVAL_INTERRUPT, RECONCILIATION_INTERRUPT, ExecutionPaused
 
 PAUSED_STATUS = {
@@ -184,7 +186,7 @@ async def execute_run(agent, run_id: str, task: str) -> str:
     snapshot = await agent.aget_state(config)
     try:
         if snapshot.next or snapshot.interrupts:
-            answer = await agent.aresume(config)
+            answer = await agent.aresume(ResumeRequest(config=config))
         else:
             answer = await agent.ainvoke(task, config)
     except ExecutionPaused as paused:

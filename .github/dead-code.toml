@@ -1,0 +1,84 @@
+default-confidence = 90
+# Check unreferenced functions, classes, and attributes too in the library and tooling.
+full-confidence-scan = ["src/agloom/", "scripts/"]
+
+# Pydantic discovers validators; an overriding method implements a base contract.
+ignore-decorators = ["@field_validator", "@model_validator", "@override"]
+
+# Exceptions match a file and a diagnostic, not a global symbol name.
+[exceptions."scripts/check_site_links.py"]
+"unused method 'handle_starttag'" = "HTMLParser dispatches this callback."
+
+[exceptions."src/agloom/__init__.py"]
+"unused function '__dir__'" = "Python's dir() discovers lazy public exports through this hook."
+"unused function '__getattr__'" = "Python resolves lazy public exports through this hook."
+
+[exceptions."src/agloom/_frozen.py"]
+"unused variable 'reverse'" = "This override rejects mutation through the inherited list API."
+
+[exceptions."src/agloom/integrations/__init__.py"]
+"unused function '__dir__'" = "Python's dir() discovers lazy integration exports through this hook."
+"unused function '__getattr__'" = "Python resolves lazy integration exports through this hook."
+
+[exceptions."src/agloom/integrations/middleware.py"]
+"unused function '__getattr__'" = "Python resolves middleware exports lazily through this hook."
+
+[exceptions."src/agloom/loop/models.py"]
+"unused variable 'refresh_required'" = "Field in the serialized loop-result contract."
+"unused variable 'human_intervention_required'" = "Field in the serialized loop-result contract."
+
+[exceptions."src/agloom/models.py"]
+"unused variable 'rationale'" = "Part of the structured model-output schema."
+
+[exceptions."src/agloom/observability/logging.py"]
+"unused variable 'event_kw'" = "Keyword payload in the structlog-compatible Protocol signature."
+
+[exceptions."src/agloom/observability/telemetry.py"]
+"unused variable 'exc_type'" = "Context manager protocol argument."
+"unused variable 'traceback'" = "Context manager protocol argument."
+"unused variable 'exc'" = "Context manager protocol argument."
+
+[exceptions."src/agloom/policy/_arguments.py"]
+"unused attribute '__setitem__'" = "Python uses this override for item assignment."
+
+[exceptions."src/agloom/topology/supervisor.py"]
+"unused variable 'contributions'" = "LangGraph discovers this state channel and its reducer from annotations."
+
+[exceptions."src/agloom/topology/swarm.py"]
+"unused variable 'contributions'" = "LangGraph discovers this state channel and its reducer from annotations."
+
+[exceptions."examples/a2ui_support_desk/tests/test_explorer.py"]
+"unused variable 'kw'" = "Stub accepts the same keyword options as the explorer model factory."
+
+[exceptions."examples/agui_incident_console/tests/test_app.py"]
+"unused variable 'kw'" = "Stub accepts the same keyword options as the application model factory."
+
+[exceptions."examples/engineering_evidence_compliance/backend/egress.py"]
+"unused variable 'exc_type'" = "Context manager protocol argument."
+"unused variable 'traceback'" = "Context manager protocol argument."
+
+[exceptions."examples/openui_agui_analytics/tests/test_app.py"]
+"unused variable 'kw'" = "Stub accepts the same keyword options as the application model factory."
+
+[exceptions."examples/openui_analytics_studio/tests/test_app.py"]
+"unused variable 'kw'" = "Stub accepts the same keyword options as the application model factory."
+
+[exceptions."examples/project_engineering_studio/tests/evidence/test_app.py"]
+"unused variable 'observability_on'" = "Stubs retain the backend callable's keyword argument."
+
+[exceptions."examples/project_engineering_studio/tests/product/test_safety_and_validation.py"]
+"unreachable code after 'raise'" = "Unreached yield makes a generator context manager whose enter fails."
+
+[exceptions."tests/test_agent.py"]
+"unused variable 'kw'" = "Controller stubs accept arbitrary keyword arguments from the agent."
+"unreachable code after 'return'" = "Unreached yield models an empty async input stream."
+
+[exceptions."tests/test_ecosystem.py"]
+"unused variable 'to'" = "Required keyword argument for the test transport's callable."
+
+[exceptions."tests/test_opentelemetry.py"]
+"unused variable 'metrics_data'" = "Required MetricExporter keyword in the failure-injection double."
+
+[exceptions."tests/test_policy.py"]
+"unused variable 'account_id'" = "Tool argument is exposed in the generated authorization schema."
+"unused variable 'force'" = "Tool argument is exposed in the generated authorization schema."

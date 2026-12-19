@@ -38,7 +38,7 @@ reports live in process memory; nothing is written to disk.
 - Agloom **ReAct** agent; the conversation ID is the LangGraph `thread_id`.
   Read-only tools: `order_status` (only the order the backend verified for the
   customer and question) and `policy_lookup`.
-- Structured drafts with `agent.with_structured_output(Draft)` (xstructured).
+- Structured drafts with `agent.with_structured_output(StructuredOutputConfig(parser=ParserRequest(target=Draft)))` (xstructured).
   A malformed or ungrounded draft gets one correction round, then 502. Order
   fields in responses always come from the store.
 - `stop-repeated-lookup` guardrail: a BehaviorWeave `repeated_tool_call`
@@ -63,7 +63,7 @@ reports live in process memory; nothing is written to disk.
   model's calls.
 - Agloom **pipeline** topology with stages `hypothesize`, `verify` and
   `report`; every stage can call `get_incident`, `get_logs` and `get_metrics`.
-- Typed `RcaReport` through `agent.with_structured_output(RcaReport)`. The
+- Typed `RcaReport` through `agent.with_structured_output(StructuredOutputConfig(parser=ParserRequest(target=RcaReport)))`. The
   server checks that every evidence ID belongs to the selected incident, fills
   in authoritative citation text and timestamps, and rejects fabricated
   citation metadata. A failing report gets one correction round, then 502.

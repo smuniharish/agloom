@@ -12,6 +12,7 @@ from agloom import (
     DefaultLoopEvaluator,
     LoopAction,
     LoopBudget,
+    LoopObservation,
     LoopPolicy,
     LoopState,
 )
@@ -326,6 +327,29 @@ def test_observer_streams_deterministic_criterion_progress(tmp_path):
             "message": "1 of 2 acceptance criteria passed.",
         }
     ]
+
+
+def test_failed_iteration_keeps_evidence_without_claiming_loop_progress(tmp_path):
+    workspace = SafeWorkspace(tmp_path / "workspace")
+    workspace.write("frontend/src/App.tsx", "export default function App() {}")
+    store = MemoryStudioStore()
+    observer = observer_for(workspace, [APP_CRITERION], store)
+
+    observation = observer.observe(iteration=1, error=OSError("workspace write failed"))
+
+    [evidence] = store.evidence_for_run(observer.run_id)
+    assert evidence.passed
+    # The loop runner validates observations; a progress claim would mask the error.
+    assert LoopObservation.model_validate(observation.model_dump()) is not None
+    assert observation.error_type == "OSError"
+    assert observation.objective_progress is None
+    assert observation.objective_complete is None
+    assert observation.validation_passed is None
+    assert observation.quality is None
+    assert observation.metadata["passed_criteria"] == 1
+    decision = _decide(observation)
+    assert decision.action is LoopAction.FAIL
+    assert "OSError" in decision.reason
 
 
 def test_allowed_frontend_installs_without_scripts_then_builds(tmp_path, monkeypatch):

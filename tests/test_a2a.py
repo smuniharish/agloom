@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
-from typing import Any
+from typing import Any, get_type_hints
 
 import httpx
 import pytest
@@ -49,6 +50,7 @@ from google.protobuf.struct_pb2 import Struct, Value
 from langchain_core.messages import AIMessage
 from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
+from pydantic import ValidationError
 from starlette.applications import Starlette
 from starlette.authentication import (
     AuthCredentials,
@@ -68,6 +70,11 @@ from agloom import (
 )
 from agloom._asynchrony import runs_only_asynchronously
 from agloom.a2a import (
+    A2AAgentCardConfig,
+    A2AExecutorConfig,
+    A2AHandlerConfig,
+    A2AInvocationRequest,
+    A2ASendMessageToolConfig,
     A2AUser,
     AgloomAgentExecutor,
     _thread_id,
@@ -80,8 +87,18 @@ from agloom.errors import ConfigurationError
 from agloom.policy.manager import PolicyManager
 from helpers import ScriptedChatModel, tool_call
 
+# Keep exercising the established behavior through legacy callers while checking
+# their warnings explicitly in the compatibility test below.
+pytestmark = pytest.mark.filterwarnings(
+    "ignore:^Passing arguments to .* separately is deprecated:DeprecationWarning"
+)
+_require_canonical_inputs = pytest.mark.filterwarnings(
+    "error:^Passing arguments to .* separately is deprecated:DeprecationWarning"
+)
+
 
 def test_a2a_adapters_are_public_exports() -> None:
+    import agloom
     from agloom import (
         AgloomAgentExecutor as PublicExecutor,
     )
@@ -99,6 +116,41 @@ def test_a2a_adapters_are_public_exports() -> None:
     assert public_send_message_tool is a2a_send_message_tool
     assert public_create_handler is create_a2a_handler
     assert public_invoke_in_process is invoke_in_process
+    for model in (
+        A2AAgentCardConfig,
+        A2AExecutorConfig,
+        A2AHandlerConfig,
+        A2AInvocationRequest,
+        A2ASendMessageToolConfig,
+    ):
+        assert getattr(agloom, model.__name__) is model
+
+
+@pytest.mark.parametrize(
+    ("operation", "parameter", "model"),
+    [
+        (AgloomAgentExecutor, "config", A2AExecutorConfig),
+        (create_a2a_agent_card, "config", A2AAgentCardConfig),
+        (create_a2a_handler, "config", A2AHandlerConfig),
+        (invoke_in_process, "invocation", A2AInvocationRequest),
+        (a2a_send_message_tool, "config", A2ASendMessageToolConfig),
+    ],
+)
+def test_a2a_public_signatures(operation, parameter, model) -> None:
+    subject = operation.__init__ if operation is AgloomAgentExecutor else operation
+    assert tuple(inspect.signature(operation).parameters) == (parameter,)
+    assert get_type_hints(subject)[parameter] is model
+
+
+def test_a2a_sdk_callback_signatures_are_unchanged() -> None:
+    for callback in (AgloomAgentExecutor.execute, AgloomAgentExecutor.cancel):
+        assert tuple(inspect.signature(callback).parameters) == (
+            "self",
+            "context",
+            "event_queue",
+        )
+        assert inspect.iscoroutinefunction(callback)
+    assert inspect.iscoroutinefunction(invoke_in_process)
 
 
 class _CaptureQueue(EventQueue):
@@ -208,11 +260,114 @@ def _card() -> AgentCard:
     )
 
 
+def test_a2a_input_models_validate_fields(policy: PolicyManager) -> None:
+    cases = [
+        (
+            A2AExecutorConfig,
+            {"agent": _Agent(policy), "policy": policy, "allow_anonymous": "true"},
+            "allow_anonymous",
+        ),
+        (
+            A2AAgentCardConfig,
+            {
+                "name": "a",
+                "description": "d",
+                "url": "u",
+                "version": "1",
+                "skills": ["bad"],
+            },
+            "skills",
+        ),
+        (
+            A2AHandlerConfig,
+            {"agent": _Agent(policy), "policy": policy, "agent_card": "bad"},
+            "agent_card",
+        ),
+        (
+            A2AInvocationRequest,
+            {"request_handler": object(), "request": "bad", "context": _caller()},
+            "request",
+        ),
+        (
+            A2ASendMessageToolConfig,
+            {"client": _MockA2AClient(), "client_context": "bad"},
+            "client_context",
+        ),
+    ]
+    for model, values, field in cases:
+        with pytest.raises(ValidationError, match=field):
+            model(**values)
+
+
+@_require_canonical_inputs
+async def test_a2a_legacy_calls_warn_and_delegate(policy: PolicyManager) -> None:
+    agent = _Agent(policy)
+    skill = AgentSkill(id="review", name="Review", description="Review text.")
+
+    with pytest.warns(DeprecationWarning, match="A2AAgentCardConfig"):
+        card = create_a2a_agent_card(
+            name="Reviewer",
+            description="Review text",
+            url="http://a/a2a",
+            version="1",
+            skills=[skill],
+        )
+    assert card == create_a2a_agent_card(
+        A2AAgentCardConfig(
+            name=card.name,
+            description=card.description,
+            url=card.supported_interfaces[0].url,
+            version=card.version,
+            skills=(skill,),
+        )
+    )
+    with pytest.warns(DeprecationWarning, match="A2AExecutorConfig"):
+        executor = AgloomAgentExecutor(agent=agent, policy=policy)
+    assert isinstance(executor, AgloomAgentExecutor)
+    with pytest.warns(DeprecationWarning, match="A2AHandlerConfig") as warnings:
+        handler = create_a2a_handler(agent, policy=policy, agent_card=card)
+    assert len(warnings) == 1
+    assert warnings[0].filename == __file__
+    request = SendMessageRequest(message=_user_message(Part(text="legacy")))
+    try:
+        with pytest.warns(DeprecationWarning, match="A2AInvocationRequest"):
+            result = await invoke_in_process(
+                request_handler=handler, request=request, context=_caller()
+            )
+        assert isinstance(result, Task)
+        assert result.artifacts[0].parts[0].text == "A2A answer"
+    finally:
+        await handler.aclose()
+    with pytest.warns(DeprecationWarning, match="A2ASendMessageToolConfig"):
+        tool = a2a_send_message_tool(_MockA2AClient(), name="legacy_remote")
+    assert tool.name == "legacy_remote"
+    with pytest.raises(TypeError, match="accepts one A2ASendMessageToolConfig"):
+        a2a_send_message_tool(
+            A2ASendMessageToolConfig(client=_MockA2AClient()), name="mixed"
+        )
+
+
+def test_a2a_legacy_argument_errors_are_explicit(policy: PolicyManager) -> None:
+    agent = _Agent(policy)
+    card = _card()
+    with pytest.raises(TypeError, match="at most 3 legacy positional arguments"):
+        create_a2a_handler(agent, policy, card, object())
+    with pytest.raises(TypeError, match="multiple values for 'policy'"):
+        create_a2a_handler(agent, policy, policy=policy, agent_card=card)
+    with pytest.raises(TypeError, match="unexpected keyword 'unknown'"):
+        create_a2a_handler(agent, policy, card, unknown=True)
+    with pytest.raises(TypeError, match="missing required arguments: agent_card"):
+        create_a2a_handler(agent, policy)
+
+
+@_require_canonical_inputs
 async def test_executor_maps_sdk_message_to_task_artifact_and_status(
     policy: PolicyManager,
 ) -> None:
     agent = _Agent(policy)
-    executor = AgloomAgentExecutor(agent, policy)  # type: ignore[arg-type]
+    executor = AgloomAgentExecutor(
+        A2AExecutorConfig(agent=agent, policy=policy)  # type: ignore[arg-type]
+    )
     queue = _CaptureQueue()
     incoming = _user_message(Part(text="first"), Part(text="second"))
 
@@ -475,17 +630,24 @@ async def test_executor_propagates_cancellation_and_publishes_canceled_state(
     assert queue.events[-1].status.state == TaskState.TASK_STATE_CANCELED
 
 
+@_require_canonical_inputs
 async def test_official_handler_and_in_process_path_use_sdk_request_semantics(
     policy: PolicyManager,
 ) -> None:
     agent = _Agent(policy)
-    handler = create_a2a_handler(agent, policy, _card())  # type: ignore[arg-type]
+    handler = create_a2a_handler(
+        config=A2AHandlerConfig(agent=agent, policy=policy, agent_card=_card())  # type: ignore[arg-type]
+    )
     request = SendMessageRequest(
         message=_user_message(Part(text="request through SDK handler"))
     )
 
     try:
-        result = await invoke_in_process(handler, request, _caller())
+        result = await invoke_in_process(
+            A2AInvocationRequest(
+                request_handler=handler, request=request, context=_caller()
+            )
+        )
     finally:
         await handler.aclose()
 
@@ -560,6 +722,7 @@ async def test_executor_rejects_empty_text_and_missing_parts(
             await executor.execute(_context(message), _CaptureQueue())
 
 
+@_require_canonical_inputs
 async def test_remote_tool_maps_sdk_request_and_extracts_message_response() -> None:
     client = _MockA2AClient(
         responses=[
@@ -573,7 +736,9 @@ async def test_remote_tool_maps_sdk_request_and_extracts_message_response() -> N
         ]
     )
     client_context = ClientCallContext(timeout=5)
-    tool = a2a_send_message_tool(client, client_context=client_context)  # type: ignore[arg-type]
+    tool = a2a_send_message_tool(
+        A2ASendMessageToolConfig(client=client, client_context=client_context)  # type: ignore[arg-type]
+    )
 
     result = await tool.ainvoke(
         {

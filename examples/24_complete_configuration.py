@@ -72,6 +72,7 @@ from agloom import (
     LoopPolicy,
     ObservabilityConfig,
     PolicyManager,
+    ResumeRequest,
     Telemetry,
     TelemetryConfig,
     TopologyConfig,
@@ -247,7 +248,7 @@ async def run_support_case(
             print(f"Approval needed: {approval['tool']} {approval['arguments']}")
             store.decide(approval["action_id"], Decision.APPROVE, decided_by="lead")
 
-            answer = await agent.aresume(config)
+            answer = await agent.aresume(ResumeRequest(config=config))
             assert answer.text == "Refunded $250.00 for order A-1001 (request RF-1001)."
             print(answer.text)
 
