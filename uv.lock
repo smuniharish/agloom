@@ -122,7 +122,7 @@ examples = [
 
 [package.metadata]
 requires-dist = [
-    { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.4.0,<2" },
+    { name = "a2a-sdk", extras = ["http-server"], specifier = ">=1.4.1,<2" },
     { name = "agentbarrier", specifier = ">=1.1.0,<2" },
     { name = "agentbarrier", extras = ["postgres-binary"], marker = "extra == 'postgres'", specifier = ">=1.1.0,<2" },
     { name = "agskillmanager", specifier = ">=3.0.1,<4" },
