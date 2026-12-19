@@ -25,7 +25,7 @@ keywords = [
   "tool-governance",
 ]
 classifiers = [
-  "Development Status :: 3 - Alpha",
+  "Development Status :: 5 - Production/Stable",
   "Framework :: AsyncIO",
   "Intended Audience :: Developers",
   "Operating System :: OS Independent",
